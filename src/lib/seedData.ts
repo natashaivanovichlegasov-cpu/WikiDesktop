@@ -26,10 +26,10 @@ export const INITIAL_SEED_PAGES: SeedWikiPageInput[] = [
     id: 'page-inicio',
     slug: 'inicio',
     namespace: 'sistema',
-    title: 'Wiki Not Pédia — WazzimaGiygg Core',
+    title: 'Wiki Desktop',
     subtitle: 'Enciclopédia colaborativa desktop para documentação histórica, lore e pesquisa aberta.',
     summary: 'Criação da página principal do arquivo central',
-    infoboxTitle: 'WazzimaGiygg Core',
+    infoboxTitle: 'Wiki Desktop',
     infoboxType: 'Portal Principal',
     infoboxStatus: 'Ativo',
     infoboxOrigin: 'wazzimagiygg.com',
@@ -39,7 +39,7 @@ export const INITIAL_SEED_PAGES: SeedWikiPageInput[] = [
     tags: ['portal', 'wazzimagiygg', 'indice', 'core'],
     categories: ['Sistema', 'Documentação Central'],
     status: 'published',
-    content: `Bem-vindo ao **Wiki Not Pédia**, o núcleo enciclopédico do ambiente desktop **WazzimaGiygg Core**. Este espaço reúne o melhor de três tradições editoriais: o rigor de histórico e revisões do **MediaWiki**, o sistema modular de namespaces, notas e avaliação do **Wikidot**, e os infoboxes estruturados e atividade comunitária do **Fandom**.
+    content: `Bem-vindo ao **Wiki Desktop**, um núcleo enciclopédico colaborativo em ambiente de área de trabalho. Este espaço reúne o melhor de três tradições editoriais: o rigor de histórico e revisões do **MediaWiki**, o sistema modular de namespaces, notas e avaliação do **Wikidot**, e os infoboxes estruturados e atividade comunitária do **Fandom**.
 
 [[note]]
 Todas as páginas, revisões, discussões e preferências da sua área de trabalho são salvas diretamente no **Firebase Firestore** com autenticação via conta Google.
@@ -70,7 +70,7 @@ Nosso compromisso editorial é preservar fontes verificáveis, manter um histór
 
 == Recursos Integrados ==
 
-|| Recurso || Inspiração || Função no WazzimaGiygg Core ||
+|| Recurso || Inspiração || Função no Wiki Desktop ||
 || Histórico e Diff || MediaWiki || Compara revisões linha por linha e restaura versões ||
 || Avaliação (+1 / -1) || Wikidot || Mede a relevância e clareza documental de cada verbete ||
 || Infobox Lateral || Fandom || Resume metadados, código de arquivo e imagem de capa ||
@@ -114,7 +114,7 @@ Veja também o registro completo em [[arquivo:refutacao-chronus|Dossiê de Refut
 
 == Relação com o Core Desktop ==
 
-O ambiente **WazzimaGiygg Core** transforma a wiki em um sistema operacional leve no navegador. Consulte [[artigo:arquitetura-desktop|Arquitetura do Desktop Core]] para entender os módulos da barra de tarefas e janelas flutuantes.`,
+O ambiente **Wiki Desktop** transforma a wiki em um sistema operacional leve no navegador. Consulte [[artigo:arquitetura-desktop|Arquitetura do Desktop Core]] para entender os módulos da barra de tarefas e janelas flutuantes.`,
   },
   {
     id: 'page-arquivo-chronus',
@@ -162,7 +162,7 @@ WazzimaGiygg **não** pratica vandalismo digital e **não** realiza ameaças por
     namespace: 'guia',
     title: 'Guia de Sintaxe Wikitext',
     subtitle: 'Referência rápida de formatação inspirada em Wikidot, MediaWiki e Fandom.',
-    summary: 'Documentação da sintaxe suportada pelo renderizador do WazzimaGiygg Core',
+    summary: 'Documentação da sintaxe suportada pelo renderizador do Wiki Desktop',
     infoboxTitle: 'Sintaxe Wiki',
     infoboxType: 'Manual Técnico',
     infoboxStatus: 'Estável',
@@ -173,7 +173,7 @@ WazzimaGiygg **não** pratica vandalismo digital e **não** realiza ameaças por
     tags: ['guia', 'sintaxe', 'wikidot', 'mediawiki', 'ajuda'],
     categories: ['Guias', 'Documentação Central'],
     status: 'published',
-    content: `O editor do **WazzimaGiygg Core** aceita uma sintaxe híbrida limpa, combinando marcações clássicas de **MediaWiki**, blocos de aviso do **Wikidot** e links internos automáticos.
+    content: `O editor do **Wiki Desktop** aceita uma sintaxe híbrida limpa, combinando marcações clássicas de **MediaWiki**, blocos de aviso do **Wikidot** e links internos automáticos.
 
 == Títulos e Índice Automático ==
 
@@ -229,20 +229,20 @@ Experimente todas essas marcações em tempo real no **Laboratório Wiki** acess
     infoboxTitle: 'Desktop Core',
     infoboxType: 'Arquitetura UI',
     infoboxStatus: 'Ativo',
-    infoboxOrigin: 'WazzimaGiygg Core',
+    infoboxOrigin: 'Wiki Desktop',
     infoboxEra: 'Edição Web',
     infoboxCode: 'ART-010',
     infoboxBanner: ASSETS.desktopWallpaper,
     tags: ['desktop', 'interface', 'firebase', 'typescript'],
     categories: ['Tecnologia', 'Sistema'],
     status: 'published',
-    content: `A interface do **WazzimaGiygg Core** reproduz a sensação tátil de um sistema operacional de mesa diretamente no navegador, utilizando **React**, **TypeScript** e **Firebase Firestore**.
+    content: `A interface do **Wiki Desktop** reproduz a sensação tátil de um sistema operacional de mesa diretamente no navegador, utilizando **React**, **TypeScript** e **Firebase Firestore**.
 
 == Componentes Principais ==
 
 - **Área de Trabalho com Ícones Arrastáveis**: reposicione seus atalhos livremente; as coordenadas são salvas automaticamente na sua conta em \`privateUsers/{uid}/desktopIcons\`.
 - **Gerenciador de Janelas**: suporte a múltiplas janelas simultâneas com arraste, redimensionamento, minimização, maximização e alternância pela barra de tarefas.
-- **Barra de Tarefas**: reúne os menus **Iniciar**, **Wiki Not Pédia** e **Ferramentas**, além de ícones de janelas minimizadas, botão de organizar todas as janelas, sino de notificações e relógio digital.
+- **Barra de Tarefas**: reúne os menus **Iniciar**, **Wiki Desktop** e **Ferramentas**, além de ícones de janelas minimizadas, botão de organizar todas as janelas, sino de notificações e relógio digital.
 
 == Segurança e Privacidade ==
 
@@ -267,7 +267,7 @@ Volte para [[inicio|Página Inicial]] ou consulte [[sistema:diretrizes-editoriai
     tags: ['regras', 'sistema', 'curadoria', 'editorial'],
     categories: ['Sistema', 'Guias'],
     status: 'published',
-    content: `Para manter a credibilidade do **Wiki Not Pédia**, todos os colaboradores devem observar os seguintes princípios ao criar ou editar artigos:
+    content: `Para manter a credibilidade do **Wiki Desktop**, todos os colaboradores devem observar os seguintes princípios ao criar ou editar artigos:
 
 == 1. Clareza e Resumo de Edição ==
 

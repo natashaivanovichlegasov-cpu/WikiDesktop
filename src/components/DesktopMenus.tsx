@@ -110,13 +110,13 @@ export function DesktopMenus({
             <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-300/80 bg-white p-0.5 shadow-xs">
               <img
                 src={ASSETS.coreEmblem}
-                alt="Logotipo WazzimaGiygg Core"
+                alt="Logotipo Wiki Desktop"
                 referrerPolicy="no-referrer"
                 className="h-full w-full object-contain"
               />
             </div>
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold">WazzimaGiygg Core</p>
+              <p className="truncate text-sm font-semibold">Wiki Desktop</p>
               <p className="truncate text-xs text-slate-500 dark:text-slate-400">
                 Desktop Wiki · MediaWiki / Wikidot / Fandom
               </p>
@@ -236,13 +236,13 @@ export function DesktopMenus({
             <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-300/80 bg-white p-0.5 shadow-xs">
               <img
                 src={ASSETS.coreEmblem}
-                alt="Logotipo Wiki Not Pédia"
+                alt="Logotipo Wiki Desktop"
                 referrerPolicy="no-referrer"
                 className="h-full w-full object-contain"
               />
             </div>
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold">Wiki Not Pédia</p>
+              <p className="truncate text-sm font-semibold">Wiki Desktop</p>
               <p className="text-xs text-slate-500 tabular-nums dark:text-slate-400">
                 {pages.length} páginas publicadas no acervo
               </p>

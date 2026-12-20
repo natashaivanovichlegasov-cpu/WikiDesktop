@@ -63,7 +63,7 @@ function formatErrorMessage(raw: string): {
   }
   return {
     stopCode: 'CRITICAL_SYSTEM_EXCEPTION',
-    message: raw || 'Erro inesperado na execução do WazzimaGiygg Core.',
+    message: raw || 'Erro inesperado na execução do Wiki Desktop.',
   };
 }
 
@@ -165,7 +165,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   handleCopyReport = (): void => {
     const report = [
-      'WazzimaGiygg Core — Relatório de Erro (Tela Azul)',
+      'Wiki Desktop — Relatório de Erro (Tela Azul)',
       `Código de parada: ${this.state.stopCode}`,
       `Título: ${this.state.errorTitle}`,
       `Origem: ${this.state.source}`,
@@ -196,7 +196,7 @@ export class ErrorBoundary extends Component<Props, State> {
             </p>
 
             <h1 className="max-w-3xl text-2xl font-normal leading-snug sm:text-3xl">
-              O WazzimaGiygg Core encontrou um problema inesperado e interrompeu a
+              O Wiki Desktop encontrou um problema inesperado e interrompeu a
               operação para proteger o sistema.
             </h1>
 

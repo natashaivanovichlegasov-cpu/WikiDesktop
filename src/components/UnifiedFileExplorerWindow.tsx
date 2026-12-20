@@ -84,7 +84,7 @@ const DEFAULT_SYSTEM_CONFIG_FILES = [
     description: 'Configuração lógica do banco Firestore (somente leitura)',
     content: JSON.stringify(
       {
-        sistema: 'WazzimaGiygg Core',
+        sistema: 'Wiki Desktop',
         classificacaoJson: 'Arquivo de Texto',
         classificacaoColecoes: 'Pasta',
         classificacaoExtensoes: 'Arquivo de Aplicação Editável',
@@ -100,7 +100,7 @@ const DEFAULT_SYSTEM_CONFIG_FILES = [
     description: 'Manifesto de módulos ativos da plataforma desktop',
     content: JSON.stringify(
       {
-        name: 'WazzimaGiygg Core',
+        name: 'Wiki Desktop',
         modules: ['MediaWiki', 'Wikidot', 'Fandom', 'DesktopOS', 'UnifiedExplorer'],
         namespaces: ['artigo', 'arquivo', 'lore', 'guia', 'sistema', 'rascunho'],
       },
@@ -468,12 +468,12 @@ export function UnifiedFileExplorerWindow({
       return [
         {
           key: 'root-wiki-home',
-          name: 'Wiki Not Pédia (Início)',
+          name: 'Wiki Desktop (Início)',
           kind: 'shortcut',
           typeLabel: 'Atalho de Navegação',
           sizeLabel: `${pages.length} artigos`,
           modifiedLabel: 'Portal',
-          description: 'Abrir o portal principal da enciclopédia WazzimaGiygg Core',
+          description: 'Abrir o portal principal da enciclopédia Wiki Desktop',
           externalAction: 'wiki-home',
           icon: <BookOpen className="h-4 w-4 text-sky-500" />,
         },
@@ -956,7 +956,7 @@ export function UnifiedFileExplorerWindow({
     const data = JSON.stringify(
       {
         exportedAt: new Date().toISOString(),
-        source: 'WazzimaGiygg Core',
+        source: 'Wiki Desktop',
         pages: pages.map((p) => ({
           slug: p.slug,
           namespace: p.namespace,

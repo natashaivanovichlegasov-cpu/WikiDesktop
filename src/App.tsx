@@ -352,7 +352,7 @@ function DesktopOSApp() {
             allAccessiblePages.find((p) => p.id === opts?.pageId) ??
             pages.find((p) => p.slug === 'inicio') ??
             pages[0];
-          const title = targetPage?.title || 'Wiki Not Pédia';
+          const title = targetPage?.title || 'Wiki Desktop';
           if (existingWiki && !existingWiki.minimized) {
             setActiveWindowId(existingWiki.id);
             return prev.map((w) =>
@@ -390,7 +390,7 @@ function DesktopOSApp() {
         const offset = (prev.length % 5) * 26;
 
         const defaults: Record<WindowKind, { title: string; w: number; h: number }> = {
-          wiki: { title: 'Wiki Not Pédia', w: Math.min(1080, vw - 120), h: Math.min(680, vh - 48) },
+          wiki: { title: 'Wiki Desktop', w: Math.min(1080, vw - 120), h: Math.min(680, vh - 48) },
           explorer: { title: 'Índice & Categorias', w: Math.min(860, vw - 120), h: Math.min(560, vh - 72) },
           recent: { title: 'Mudanças Recentes', w: Math.min(720, vw - 120), h: Math.min(520, vh - 72) },
           contributors: { title: 'Contribuidores', w: Math.min(680, vw - 120), h: Math.min(480, vh - 80) },
@@ -669,7 +669,7 @@ function DesktopOSApp() {
   if (!authReady) {
     return (
       <div className="flex h-full w-full items-center justify-center bg-[#0b111c] text-sm text-slate-300">
-        Iniciando WazzimaGiygg Core...
+        Iniciando Wiki Desktop...
       </div>
     );
   }
@@ -795,7 +795,7 @@ function DesktopOSApp() {
                   setWindows((prev) =>
                     prev.map((w) =>
                       w.id === win.id
-                        ? { ...w, pageId, title: p?.title || 'Wiki Not Pédia' }
+                        ? { ...w, pageId, title: p?.title || 'Wiki Desktop' }
                         : w
                     )
                   );

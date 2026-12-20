@@ -24,7 +24,7 @@ export interface EcosystemRepositoryInfo {
 export const SYSTEM_FOLDER_METADATA = {
   folderName: 'sistema',
   location: 'Raiz (/) › sistema',
-  typeLabel: 'Pasta de Sistema (WazzimaGiygg Core)',
+  typeLabel: 'Pasta de Sistema (Wiki Desktop)',
   ecosystemName: 'Ecossistema WazzimaGiygg',
   portalUrl: 'https://wazzimagiygg.com',
   corePortalUrl: 'https://core.wazzimagiygg.com',

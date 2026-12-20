@@ -74,7 +74,7 @@ export async function ensureUserProfiles(user: User): Promise<{
         displayName: safeName,
         photoURL: safePhoto,
         role: desiredRole,
-        bio: 'Colaborador do WazzimaGiygg Core.',
+        bio: 'Colaborador do Wiki Desktop.',
         editsCount: 0,
         updatedAt: serverTimestamp(),
       };
@@ -323,8 +323,8 @@ export async function seedInitialWikiIfEmpty(user: User): Promise<boolean> {
   const welcomeNotifRef = doc(db, 'notifications', `welcome-${user.uid.slice(0, 20)}`);
   batch.set(welcomeNotifRef, {
     recipientId: user.uid,
-    actorName: 'WazzimaGiygg Core',
-    title: 'Bem-vindo ao Wiki Not Pédia',
+    actorName: 'Wiki Desktop',
+    title: 'Bem-vindo ao Wiki Desktop',
     message: 'O acervo inicial foi carregado com sucesso. Clique em qualquer verbete ou crie uma nova página.',
     pageId: 'page-inicio',
     read: false,

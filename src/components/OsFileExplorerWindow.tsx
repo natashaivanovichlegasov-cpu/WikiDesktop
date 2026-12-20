@@ -84,7 +84,7 @@ const DEFAULT_SYSTEM_CONFIG_FILES = [
     description: 'Configuração lógica do banco Firestore (somente leitura)',
     content: JSON.stringify(
       {
-        sistema: 'WazzimaGiygg Core',
+        sistema: 'Wiki Desktop',
         classificacaoJson: 'Arquivo de Texto',
         classificacaoColecoes: 'Pasta',
         classificacaoExtensoes: 'Arquivo de Aplicação Editável',
@@ -100,7 +100,7 @@ const DEFAULT_SYSTEM_CONFIG_FILES = [
     description: 'Manifesto de módulos ativos da plataforma desktop',
     content: JSON.stringify(
       {
-        name: 'WazzimaGiygg Core',
+        name: 'Wiki Desktop',
         modules: ['MediaWiki', 'Wikidot', 'Fandom', 'DesktopOS', 'FileExplorer'],
         namespaces: ['artigo', 'arquivo', 'lore', 'guia', 'sistema', 'rascunho'],
       },

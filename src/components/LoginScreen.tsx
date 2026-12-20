@@ -26,7 +26,7 @@ export function LoginScreen({ onLogin, loading, error }: LoginScreenProps) {
           <div className="mb-4 flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl border border-slate-300/80 bg-white p-1.5 shadow-lg">
             <img
               src={ASSETS.coreEmblem}
-              alt="Logotipo WazzimaGiygg Core"
+              alt="Logotipo Wiki Desktop"
               referrerPolicy="no-referrer"
               className="h-full w-full object-contain"
             />
@@ -35,11 +35,11 @@ export function LoginScreen({ onLogin, loading, error }: LoginScreenProps) {
             className="text-2xl font-bold tracking-tight text-white"
             style={{ textWrap: 'balance' }}
           >
-            Wiki Not Pedia WZZM
+            Wiki Desktop
           </h1>
           <p className="mt-2 max-w-xs text-sm leading-relaxed text-slate-300">
             O login é obrigatório para entrar na página. Conecte-se com sua conta Google para
-            acessar o <strong className="font-medium text-white">WazzimaGiygg Core</strong>.
+            acessar o <strong className="font-medium text-white">Wiki Desktop</strong>.
           </p>
         </div>
 

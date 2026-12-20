@@ -38,7 +38,7 @@ export const WALLPAPERS: Record<
 export const DEFAULT_DESKTOP_SHORTCUTS: DesktopShortcutDef[] = [
   {
     id: 'wiki-home',
-    label: 'Wiki Not Pédia',
+    label: 'Wiki Desktop',
     icon: 'book',
     actionKind: 'wiki',
     pageSlug: 'inicio',

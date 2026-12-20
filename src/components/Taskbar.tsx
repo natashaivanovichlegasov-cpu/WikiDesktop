@@ -88,7 +88,7 @@ export function Taskbar({
               className="h-full w-full object-contain"
             />
           </span>
-          <span className="hidden sm:inline">Wiki Not Pédia</span>
+          <span className="hidden sm:inline">Wiki Desktop</span>
         </button>
 
         <button

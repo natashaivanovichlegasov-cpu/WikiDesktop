@@ -903,7 +903,7 @@ export function SettingsWindow({
     const data = JSON.stringify(
       {
         exportedAt: new Date().toISOString(),
-        source: 'WazzimaGiygg Core',
+        source: 'Wiki Desktop',
         pages: pages.map((p) => ({
           slug: p.slug,
           namespace: p.namespace,
@@ -1610,7 +1610,7 @@ export function NewPageWindow({
         infoboxTitle: title.trim(),
         infoboxType: TEMPLATES[namespace].infoboxType,
         infoboxStatus: status === 'draft' ? 'Rascunho' : 'Ativo',
-        infoboxOrigin: 'WazzimaGiygg Core',
+        infoboxOrigin: 'Wiki Desktop',
         infoboxEra: 'Registro Atual',
         infoboxCode: `${namespace.slice(0, 3).toUpperCase()}-${String(
           Math.floor(Math.random() * 899) + 100

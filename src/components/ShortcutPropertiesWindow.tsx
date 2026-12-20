@@ -25,7 +25,7 @@ interface ShortcutPropertiesWindowProps {
 
 const SHORTCUT_DESCRIPTIONS: Record<string, string> = {
   'wiki-home':
-    'Abre a página principal da Wiki Not Pédia WZZM com infoboxes, namespaces, sumário automático e links internos.',
+    'Abre a página principal do Wiki Desktop com infoboxes, namespaces, sumário automático e links internos.',
   'explorer-index':
     'Abre o Índice Geral e as Categorias da wiki dentro do Navegador de Arquivos unificado.',
   'archive-manifesto':

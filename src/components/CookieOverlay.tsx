@@ -23,14 +23,14 @@ export function CookieOverlay({ onAccept }: CookieOverlayProps) {
               Aviso de Cookies Obrigatórios
             </h2>
             <p className="text-xs text-slate-400">
-              WazzimaGiygg Core · Autenticação e Preferências
+              Wiki Desktop · Autenticação e Preferências
             </p>
           </div>
         </div>
 
         <p className="mb-4 text-sm leading-relaxed text-slate-300">
           Para garantir o funcionamento adequado e a segurança do sistema{' '}
-          <strong className="font-semibold text-white">WazzimaGiygg Core</strong>,
+          <strong className="font-semibold text-white">Wiki Desktop</strong>,
           utilizamos armazenamento local e cookies essenciais que são{' '}
           <strong className="font-semibold text-white">obrigatórios</strong> para sua
           experiência.
