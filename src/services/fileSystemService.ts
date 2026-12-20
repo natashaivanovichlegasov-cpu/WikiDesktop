@@ -138,7 +138,7 @@ export const INITIAL_EXTENSIONS: InitialExtensionSeed[] = [
       {
         defaultWidthPx: 288,
         showAuthorRow: true,
-        fallbackBanner: '/src/assets/images/wiki_core_emblem_1797775602368.jpg',
+        fallbackBanner: '/assets/aistudio/image_a68d2bb7.png',
         fields: ['codigo', 'tipo', 'situacao', 'origem', 'epoca'],
       },
       null,

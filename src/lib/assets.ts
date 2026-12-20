@@ -4,7 +4,7 @@ export const ASSETS = {
   desktopWallpaper: '/src/assets/images/desktop_wallpaper_1797775602376.jpg',
   loginBackdrop: '/src/assets/images/login_backdrop_1797775602202.jpg',
   featuredArchive: '/src/assets/images/wiki_featured_archive_1797775601379.jpg',
-  coreEmblem: '/src/assets/images/wiki_core_emblem_1797775602368.jpg',
+  coreEmblem: '/assets/aistudio/image_a68d2bb7.png',
 } as const;
 
 export const WALLPAPERS: Record<

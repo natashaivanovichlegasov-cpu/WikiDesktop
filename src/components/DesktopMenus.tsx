@@ -24,6 +24,7 @@ import type {
   WikiPage,
   WindowKind,
 } from '../types/wiki';
+import { ASSETS } from '../lib/assets';
 import { NAMESPACE_LABELS } from '../lib/wikitext';
 
 interface DesktopMenusProps {
@@ -105,11 +106,21 @@ export function DesktopMenus({
 
       {activeMenu === 'start' && (
         <div id="startMenu" className={`${panelClass} left-2.5 w-80`}>
-          <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-            <p className="text-sm font-semibold">WazzimaGiygg Core</p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Desktop Wiki · MediaWiki / Wikidot / Fandom
-            </p>
+          <div className="flex items-center gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-300/80 bg-white p-0.5 shadow-xs">
+              <img
+                src={ASSETS.coreEmblem}
+                alt="Logotipo WazzimaGiygg Core"
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-contain"
+              />
+            </div>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold">WazzimaGiygg Core</p>
+              <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                Desktop Wiki · MediaWiki / Wikidot / Fandom
+              </p>
+            </div>
           </div>
 
           <div className="space-y-0.5 p-2">
@@ -221,11 +232,21 @@ export function DesktopMenus({
 
       {activeMenu === 'admin' && (
         <div id="adminMenu" className={`${panelClass} left-20 w-80`}>
-          <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-            <p className="text-sm font-semibold">Wiki Not Pédia</p>
-            <p className="text-xs text-slate-500 tabular-nums dark:text-slate-400">
-              {pages.length} páginas publicadas no acervo
-            </p>
+          <div className="flex items-center gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-300/80 bg-white p-0.5 shadow-xs">
+              <img
+                src={ASSETS.coreEmblem}
+                alt="Logotipo Wiki Not Pédia"
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-contain"
+              />
+            </div>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold">Wiki Not Pédia</p>
+              <p className="text-xs text-slate-500 tabular-nums dark:text-slate-400">
+                {pages.length} páginas publicadas no acervo
+              </p>
+            </div>
           </div>
 
           <div className="max-h-72 space-y-1 overflow-y-auto p-2">

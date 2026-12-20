@@ -23,12 +23,12 @@ export function LoginScreen({ onLogin, loading, error }: LoginScreenProps) {
 
       <div className="relative z-10 w-full max-w-md rounded-2xl border border-slate-700/60 bg-slate-900/80 p-8 shadow-2xl backdrop-blur-xl">
         <div className="mb-6 flex flex-col items-center text-center">
-          <div className="mb-4 h-16 w-16 overflow-hidden rounded-2xl border border-slate-600/60 bg-slate-950 shadow-lg">
+          <div className="mb-4 flex h-16 w-16 items-center justify-center overflow-hidden rounded-2xl border border-slate-300/80 bg-white p-1.5 shadow-lg">
             <img
               src={ASSETS.coreEmblem}
-              alt="Emblema WazzimaGiygg Core"
+              alt="Logotipo WazzimaGiygg Core"
               referrerPolicy="no-referrer"
-              className="h-full w-full object-cover"
+              className="h-full w-full object-contain"
             />
           </div>
           <h1

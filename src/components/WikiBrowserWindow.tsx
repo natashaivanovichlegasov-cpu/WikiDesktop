@@ -509,6 +509,17 @@ export function WikiBrowserWindow({
     <div className="flex h-full flex-col">
       {/* Address / Search Bar */}
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 bg-slate-50/90 px-3 py-2 dark:border-slate-800 dark:bg-slate-900/70">
+        <div
+          title="Wiki Not Pédia — Logotipo"
+          className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-slate-300/80 bg-white p-0.5 shadow-xs dark:border-slate-700"
+        >
+          <img
+            src={ASSETS.coreEmblem}
+            alt="Logotipo da Wiki"
+            referrerPolicy="no-referrer"
+            className="h-full w-full object-contain"
+          />
+        </div>
         <div className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono-wiki text-[11px] text-slate-600 dark:border-slate-700/80 dark:bg-slate-950/70 dark:text-slate-300">
           <span className="shrink-0 text-slate-400">wiki://</span>
           <span className="truncate font-medium text-slate-900 dark:text-white">
@@ -785,12 +796,15 @@ export function WikiBrowserWindow({
                       />
                     </div>
                   ) : page.infoboxBanner ? (
-                    <div className="flex h-28 items-center justify-center border-b border-slate-200 bg-slate-800/80 text-xs text-slate-300 dark:border-slate-800">
-                      <img
-                        src={ASSETS.coreEmblem}
-                        alt="Emblema"
-                        className="h-14 w-14 rounded-lg opacity-80"
-                      />
+                    <div className="flex h-28 items-center justify-center border-b border-slate-200 bg-slate-100 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-800/80">
+                      <div className="flex h-16 w-16 items-center justify-center rounded-xl border border-slate-300 bg-white p-1.5 shadow-sm">
+                        <img
+                          src={ASSETS.coreEmblem}
+                          alt="Logotipo da Wiki"
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-contain"
+                        />
+                      </div>
                     </div>
                   ) : null}
 

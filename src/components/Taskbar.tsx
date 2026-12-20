@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
   Rocket,
-  BookOpen,
   Wrench,
   Layers,
   Bell,
   Sun,
   Moon,
 } from 'lucide-react';
+import { ASSETS } from '../lib/assets';
 import type { DesktopWindowState, ThemeMode } from '../types/wiki';
 
 interface TaskbarProps {
@@ -80,7 +80,14 @@ export function Taskbar({
               : 'hover:bg-slate-200/80 dark:hover:bg-slate-800'
           }`}
         >
-          <BookOpen className="h-3.5 w-3.5" />
+          <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded bg-white p-0.5 ring-1 ring-slate-300/70">
+            <img
+              src={ASSETS.coreEmblem}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-contain"
+            />
+          </span>
           <span className="hidden sm:inline">Wiki Not Pédia</span>
         </button>
 
