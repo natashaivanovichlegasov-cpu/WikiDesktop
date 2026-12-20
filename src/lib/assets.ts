@@ -130,4 +130,12 @@ export const DEFAULT_DESKTOP_SHORTCUTS: DesktopShortcutDef[] = [
     defaultX: 240,
     defaultY: 28,
   },
+  {
+    id: 'bureaucrat-admin',
+    label: 'Admin. Burocrata',
+    icon: 'shieldAlert',
+    actionKind: 'usermgmt',
+    defaultX: 240,
+    defaultY: 132,
+  },
 ];

@@ -1,0 +1,1154 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bold,
+  Italic,
+  Underline,
+  Strikethrough,
+  Highlighter,
+  Superscript,
+  Subscript,
+  Palette,
+  Heading2,
+  Heading3,
+  Heading4,
+  List,
+  ListOrdered,
+  CheckSquare,
+  Quote,
+  Code,
+  FileCode2,
+  Link2,
+  ExternalLink,
+  Image as ImageIcon,
+  Table2,
+  AlignCenter,
+  AlignRight,
+  AlignJustify,
+  Minus,
+  Undo2,
+  Redo2,
+  Info,
+  AlertTriangle,
+  Lightbulb,
+  BookMarked,
+  ChevronDown,
+  ChevronRight,
+  HelpCircle,
+  SplitSquareHorizontal,
+  Eye,
+  Edit3,
+  RemoveFormatting,
+  Maximize2,
+  Minimize2,
+  Omega,
+  BookmarkPlus,
+} from 'lucide-react';
+import { extractWikiLinks, extractWikiReferences, isSafeUrl } from '../lib/wikitext';
+import { WikiRenderer } from './WikiRenderer';
+import type { WikiPage } from '../types/wiki';
+
+type EditorViewMode = 'write' | 'split' | 'preview';
+type ActivePopover =
+  | 'color'
+  | 'link'
+  | 'extlink'
+  | 'image'
+  | 'table'
+  | 'blocks'
+  | 'symbols'
+  | null;
+
+interface RichWikiEditorProps {
+  value: string;
+  onChange: (next: string) => void;
+  allPages: WikiPage[];
+  onNavigateSlug?: (slugOrTitle: string) => void;
+  placeholder?: string;
+  minHeightClass?: string;
+  defaultViewMode?: EditorViewMode;
+  maxLength?: number;
+}
+
+const COLOR_SWATCHES = [
+  { label: 'Azul Celeste', hex: '#0284c7' },
+  { label: 'Esmeralda', hex: '#059669' },
+  { label: 'Âmbar', hex: '#d97706' },
+  { label: 'Carmesim', hex: '#e11d48' },
+  { label: 'Índigo', hex: '#4f46e5' },
+  { label: 'Violeta', hex: '#7c3aed' },
+  { label: 'Ciano', hex: '#0891b2' },
+  { label: 'Ardósia', hex: '#64748b' },
+];
+
+const SPECIAL_SYMBOLS = [
+  '§',
+  '¶',
+  '—',
+  '–',
+  '•',
+  '→',
+  '←',
+  '↔',
+  '★',
+  '☆',
+  '©',
+  '®',
+  '™',
+  '±',
+  '×',
+  '÷',
+  '≠',
+  '≤',
+  '≥',
+  '≈',
+  '∞',
+  '«',
+  '»',
+  '°',
+];
+
+export function RichWikiEditor({
+  value,
+  onChange,
+  allPages,
+  onNavigateSlug = () => {},
+  placeholder = 'Comece a escrever seu verbete usando a barra de formatação acima...',
+  minHeightClass = 'min-h-[340px]',
+  defaultViewMode = 'split',
+  maxLength = 120000,
+}: RichWikiEditorProps) {
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+
+  const [viewMode, setViewMode] = useState<EditorViewMode>(defaultViewMode);
+  const [popover, setPopover] = useState<ActivePopover>(null);
+  const [showHelp, setShowHelp] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+
+  // Undo/redo stacks
+  const [undoStack, setUndoStack] = useState<string[]>([]);
+  const [redoStack, setRedoStack] = useState<string[]>([]);
+
+  // Popover form state
+  const [linkQuery, setLinkQuery] = useState('');
+  const [linkLabel, setLinkLabel] = useState('');
+  const [extUrl, setExtUrl] = useState('https://');
+  const [extLabel, setExtLabel] = useState('');
+  const [imgUrl, setImgUrl] = useState('https://');
+  const [imgAlt, setImgAlt] = useState('');
+  const [tblRows, setTblRows] = useState(3);
+  const [tblCols, setTblCols] = useState(3);
+  const [tblSyntax, setTblSyntax] = useState<'wikidot' | 'markdown'>('wikidot');
+
+  // Close popovers on outside click
+  useEffect(() => {
+    if (!popover) return;
+    const onDown = (e: MouseEvent) => {
+      if (toolbarRef.current && !toolbarRef.current.contains(e.target as Node)) {
+        setPopover(null);
+      }
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [popover]);
+
+  // Close expanded mode with Escape
+  useEffect(() => {
+    if (!expanded && !popover) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (popover) setPopover(null);
+        else if (expanded) setExpanded(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [expanded, popover]);
+
+  const commitChange = (next: string) => {
+    const capped = next.slice(0, maxLength);
+    if (capped === value) return;
+    setUndoStack((prev) => [...prev.slice(-49), value]);
+    setRedoStack([]);
+    onChange(capped);
+  };
+
+  const handleUndo = () => {
+    if (undoStack.length === 0) return;
+    const previous = undoStack[undoStack.length - 1];
+    setUndoStack((prev) => prev.slice(0, -1));
+    setRedoStack((prev) => [...prev.slice(-49), value]);
+    onChange(previous);
+  };
+
+  const handleRedo = () => {
+    if (redoStack.length === 0) return;
+    const next = redoStack[redoStack.length - 1];
+    setRedoStack((prev) => prev.slice(0, -1));
+    setUndoStack((prev) => [...prev.slice(-49), value]);
+    onChange(next);
+  };
+
+  const wrapSelection = (before: string, after = '', fallback = 'texto') => {
+    const el = textareaRef.current;
+    if (!el) {
+      commitChange(`${value}${value.endsWith('\n') || !value ? '' : '\n'}${before}${fallback}${after}`);
+      return;
+    }
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    const selected = value.slice(start, end) || fallback;
+    const next = value.slice(0, start) + before + selected + after + value.slice(end);
+    commitChange(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(start + before.length, start + before.length + selected.length);
+    });
+  };
+
+  const insertBlock = (snippet: string, cursorOffset = 0) => {
+    const el = textareaRef.current;
+    if (!el) {
+      const sep = value && !value.endsWith('\n') ? '\n\n' : '';
+      commitChange(`${value}${sep}${snippet}\n`);
+      return;
+    }
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    const before = value.slice(0, start);
+    const after = value.slice(end);
+    const lead = before && !before.endsWith('\n\n') ? (before.endsWith('\n') ? '\n' : '\n\n') : '';
+    const trail = after && !after.startsWith('\n') ? '\n\n' : '';
+    const next = before + lead + snippet + trail + after;
+    commitChange(next);
+    const pos = before.length + lead.length + (cursorOffset || snippet.length);
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(pos, pos);
+    });
+  };
+
+  const prefixLines = (prefix: string) => {
+    const el = textareaRef.current;
+    if (!el) {
+      commitChange(`${value}\n${prefix}Item`);
+      return;
+    }
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    const lineStart = value.lastIndexOf('\n', Math.max(0, start - 1)) + 1;
+    const lineEndIdx = value.indexOf('\n', end);
+    const lineEnd = lineEndIdx === -1 ? value.length : lineEndIdx;
+    const segment = value.slice(lineStart, lineEnd) || 'Item';
+    const transformed = segment
+      .split('\n')
+      .map((line, idx) =>
+        prefix === '1. ' ? `${idx + 1}. ${line.replace(/^(\d+\.|[-*])\s+/, '')}` : `${prefix}${line}`
+      )
+      .join('\n');
+    commitChange(value.slice(0, lineStart) + transformed + value.slice(lineEnd));
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(lineStart, lineStart + transformed.length);
+    });
+  };
+
+  const clearInlineFormatting = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    const start = el.selectionStart;
+    const end = el.selectionEnd;
+    if (start === end) return;
+    const cleaned = value
+      .slice(start, end)
+      .replace(/\[\[color:[^|\]]+\|([^\]]+)\]\]/gi, '$1')
+      .replace(/'''([^']+)'''/g, '$1')
+      .replace(/''([^']+)''/g, '$1')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/__([^_]+)__/g, '$1')
+      .replace(/~~([^~]+)~~/g, '$1')
+      .replace(/==([^=]+)==/g, '$1')
+      .replace(/\*([^*]+)\*/g, '$1')
+      .replace(/\^([^^]+)\^/g, '$1')
+      .replace(/~([^~]+)~/g, '$1')
+      .replace(/`([^`]+)`/g, '$1');
+    commitChange(value.slice(0, start) + cleaned + value.slice(end));
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(start, start + cleaned.length);
+    });
+  };
+
+  const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod) {
+      const k = e.key.toLowerCase();
+      if (k === 'b') {
+        e.preventDefault();
+        wrapSelection('**', '**', 'negrito');
+        return;
+      }
+      if (k === 'i') {
+        e.preventDefault();
+        wrapSelection('*', '*', 'itálico');
+        return;
+      }
+      if (k === 'u') {
+        e.preventDefault();
+        wrapSelection('__', '__', 'sublinhado');
+        return;
+      }
+      if (k === 'k') {
+        e.preventDefault();
+        e.stopPropagation();
+        setPopover((p) => (p === 'link' ? null : 'link'));
+        return;
+      }
+      if (k === 'z' && !e.shiftKey) {
+        if (undoStack.length > 0) {
+          e.preventDefault();
+          handleUndo();
+        }
+        return;
+      }
+      if (k === 'y' || (k === 'z' && e.shiftKey)) {
+        if (redoStack.length > 0) {
+          e.preventDefault();
+          handleRedo();
+        }
+        return;
+      }
+    }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const el = textareaRef.current;
+      if (!el) return;
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      commitChange(value.slice(0, start) + '  ' + value.slice(end));
+      requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(start + 2, start + 2);
+      });
+    }
+  };
+
+  const matchingPages = useMemo(() => {
+    const q = linkQuery.trim().toLowerCase();
+    return allPages
+      .filter(
+        (p) =>
+          !q ||
+          p.title.toLowerCase().includes(q) ||
+          p.slug.toLowerCase().includes(q)
+      )
+      .slice(0, 8);
+  }, [allPages, linkQuery]);
+
+  const stats = useMemo(() => {
+    const trimmed = value.trim();
+    const words = trimmed ? trimmed.split(/\s+/).length : 0;
+    const chars = value.length;
+    const readMin = Math.max(1, Math.ceil(words / 200));
+    const linksCount = extractWikiLinks(value).length;
+    const refsCount = extractWikiReferences(value).length;
+    return { words, chars, readMin, linksCount, refsCount };
+  }, [value]);
+
+  const handleInsertTable = () => {
+    const rows = Math.max(2, Math.min(10, tblRows));
+    const cols = Math.max(2, Math.min(8, tblCols));
+    const headerCells = Array.from({ length: cols }, (_, i) => `Coluna ${i + 1}`);
+    const bodyRows = Array.from({ length: rows - 1 }, (_, r) =>
+      Array.from({ length: cols }, (_, c) => `Dado ${r + 1}.${c + 1}`)
+    );
+
+    if (tblSyntax === 'markdown') {
+      const lines = [
+        `| ${headerCells.join(' | ')} |`,
+        `| ${headerCells.map(() => '---').join(' | ')} |`,
+        ...bodyRows.map((row) => `| ${row.join(' | ')} |`),
+      ];
+      insertBlock(lines.join('\n'));
+    } else {
+      const lines = [
+        `|| ${headerCells.join(' || ')} ||`,
+        ...bodyRows.map((row) => `|| ${row.join(' || ')} ||`),
+      ];
+      insertBlock(lines.join('\n'));
+    }
+    setPopover(null);
+  };
+
+  const btnCls =
+    'inline-flex h-7 min-w-[28px] items-center justify-center rounded-md px-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-200/80 hover:text-slate-950 disabled:opacity-35 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white';
+  const btnActiveCls = 'bg-sky-500/20 text-sky-700 dark:text-sky-300';
+  const dividerCls = 'mx-0.5 h-5 w-px bg-slate-300/80 dark:bg-slate-700/80';
+
+  const containerCls = expanded
+    ? 'fixed inset-3 z-[980] flex flex-col overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#0f1724]'
+    : 'flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-950';
+
+  return (
+    <div className={containerCls}>
+      {/* Formatting Toolbar */}
+      <div
+        ref={toolbarRef}
+        className="relative flex flex-wrap items-center gap-0.5 border-b border-slate-200 bg-slate-50 px-2 py-1.5 dark:border-slate-800 dark:bg-slate-900"
+      >
+        {/* History */}
+        <button
+          type="button"
+          title="Desfazer (Ctrl+Z)"
+          aria-label="Desfazer"
+          disabled={undoStack.length === 0}
+          onClick={handleUndo}
+          className={btnCls}
+        >
+          <Undo2 className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Refazer (Ctrl+Y)"
+          aria-label="Refazer"
+          disabled={redoStack.length === 0}
+          onClick={handleRedo}
+          className={btnCls}
+        >
+          <Redo2 className="h-3.5 w-3.5" />
+        </button>
+
+        <div className={dividerCls} />
+
+        {/* Headings */}
+        <button
+          type="button"
+          title="Seção H2 (== Seção ==)"
+          aria-label="Seção nível 2"
+          onClick={() => wrapSelection('== ', ' ==', 'Título da Seção')}
+          className={btnCls}
+        >
+          <Heading2 className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Subseção H3 (=== Subseção ===)"
+          aria-label="Subseção nível 3"
+          onClick={() => wrapSelection('=== ', ' ===', 'Subseção')}
+          className={btnCls}
+        >
+          <Heading3 className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Tópico H4 (==== Tópico ====)"
+          aria-label="Tópico nível 4"
+          onClick={() => wrapSelection('==== ', ' ====', 'Tópico')}
+          className={btnCls}
+        >
+          <Heading4 className="h-3.5 w-3.5" />
+        </button>
+
+        <div className={dividerCls} />
+
+        {/* Inline Emphasis */}
+        <button
+          type="button"
+          title="Negrito (Ctrl+B)"
+          aria-label="Negrito"
+          onClick={() => wrapSelection('**', '**', 'negrito')}
+          className={btnCls}
+        >
+          <Bold className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Itálico (Ctrl+I)"
+          aria-label="Itálico"
+          onClick={() => wrapSelection('*', '*', 'itálico')}
+          className={btnCls}
+        >
+          <Italic className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Sublinhado (Ctrl+U)"
+          aria-label="Sublinhado"
+          onClick={() => wrapSelection('__', '__', 'sublinhado')}
+          className={btnCls}
+        >
+          <Underline className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Tachado (~~texto~~)"
+          aria-label="Tachado"
+          onClick={() => wrapSelection('~~', '~~', 'tachado')}
+          className={btnCls}
+        >
+          <Strikethrough className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Marca-texto (==destaque==)"
+          aria-label="Marca-texto"
+          onClick={() => wrapSelection('==', '==', 'destaque')}
+          className={btnCls}
+        >
+          <Highlighter className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Sobrescrito (^texto^)"
+          aria-label="Sobrescrito"
+          onClick={() => wrapSelection('^', '^', '2')}
+          className={btnCls}
+        >
+          <Superscript className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Subscrito (~texto~)"
+          aria-label="Subscrito"
+          onClick={() => wrapSelection('~', '~', '2')}
+          className={btnCls}
+        >
+          <Subscript className="h-3.5 w-3.5" />
+        </button>
+
+        {/* Color Picker Popover */}
+        <button
+          type="button"
+          title="Cor do texto"
+          aria-label="Cor do texto"
+          onClick={() => setPopover((p) => (p === 'color' ? null : 'color'))}
+          className={`${btnCls} ${popover === 'color' ? btnActiveCls : ''}`}
+        >
+          <Palette className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Limpar formatação da seleção"
+          aria-label="Limpar formatação"
+          onClick={clearInlineFormatting}
+          className={btnCls}
+        >
+          <RemoveFormatting className="h-3.5 w-3.5" />
+        </button>
+
+        <div className={dividerCls} />
+
+        {/* Alignment */}
+        <button
+          type="button"
+          title="Centralizar bloco"
+          aria-label="Centralizar"
+          onClick={() =>
+            wrapSelection('[[center]]\n', '\n[[/center]]', 'Texto centralizado')
+          }
+          className={btnCls}
+        >
+          <AlignCenter className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Alinhar à direita"
+          aria-label="Alinhar à direita"
+          onClick={() =>
+            wrapSelection('[[right]]\n', '\n[[/right]]', 'Texto à direita')
+          }
+          className={btnCls}
+        >
+          <AlignRight className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Justificar parágrafo"
+          aria-label="Justificar"
+          onClick={() =>
+            wrapSelection('[[justify]]\n', '\n[[/justify]]', 'Texto justificado')
+          }
+          className={btnCls}
+        >
+          <AlignJustify className="h-3.5 w-3.5" />
+        </button>
+
+        <div className={dividerCls} />
+
+        {/* Lists & Structure */}
+        <button
+          type="button"
+          title="Lista com marcadores"
+          aria-label="Lista com marcadores"
+          onClick={() => prefixLines('- ')}
+          className={btnCls}
+        >
+          <List className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Lista numerada"
+          aria-label="Lista numerada"
+          onClick={() => prefixLines('1. ')}
+          className={btnCls}
+        >
+          <ListOrdered className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Lista de tarefas (Checklist)"
+          aria-label="Checklist"
+          onClick={() => prefixLines('- [ ] ')}
+          className={btnCls}
+        >
+          <CheckSquare className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Citação em bloco"
+          aria-label="Citação"
+          onClick={() => prefixLines('> ')}
+          className={btnCls}
+        >
+          <Quote className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Código inline"
+          aria-label="Código inline"
+          onClick={() => wrapSelection('`', '`', 'código')}
+          className={btnCls}
+        >
+          <Code className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Bloco de código"
+          aria-label="Bloco de código"
+          onClick={() => wrapSelection('```wikitext\n', '\n```', '// seu código aqui')}
+          className={btnCls}
+        >
+          <FileCode2 className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Linha horizontal (---)"
+          aria-label="Linha horizontal"
+          onClick={() => insertBlock('---')}
+          className={btnCls}
+        >
+          <Minus className="h-3.5 w-3.5" />
+        </button>
+
+        <div className={dividerCls} />
+
+        {/* Insert Wiki Elements */}
+        <button
+          type="button"
+          title="Inserir link interno (Ctrl+K)"
+          aria-label="Link interno"
+          onClick={() => setPopover((p) => (p === 'link' ? null : 'link'))}
+          className={`${btnCls} gap-1 ${popover === 'link' ? btnActiveCls : ''}`}
+        >
+          <Link2 className="h-3.5 w-3.5" />
+          <span className="hidden xl:inline">Link</span>
+        </button>
+        <button
+          type="button"
+          title="Inserir link externo"
+          aria-label="Link externo"
+          onClick={() => setPopover((p) => (p === 'extlink' ? null : 'extlink'))}
+          className={`${btnCls} ${popover === 'extlink' ? btnActiveCls : ''}`}
+        >
+          <ExternalLink className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Inserir imagem"
+          aria-label="Imagem"
+          onClick={() => setPopover((p) => (p === 'image' ? null : 'image'))}
+          className={`${btnCls} ${popover === 'image' ? btnActiveCls : ''}`}
+        >
+          <ImageIcon className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Inserir tabela"
+          aria-label="Tabela"
+          onClick={() => setPopover((p) => (p === 'table' ? null : 'table'))}
+          className={`${btnCls} ${popover === 'table' ? btnActiveCls : ''}`}
+        >
+          <Table2 className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          title="Blocos especiais (Nota, Aviso, Dica, Spoiler, Sumário)"
+          aria-label="Blocos especiais"
+          onClick={() => setPopover((p) => (p === 'blocks' ? null : 'blocks'))}
+          className={`${btnCls} gap-0.5 ${popover === 'blocks' ? btnActiveCls : ''}`}
+        >
+          <BookmarkPlus className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Blocos</span>
+          <ChevronDown className="h-3 w-3 opacity-70" />
+        </button>
+        <button
+          type="button"
+          title="Símbolos especiais"
+          aria-label="Símbolos especiais"
+          onClick={() => setPopover((p) => (p === 'symbols' ? null : 'symbols'))}
+          className={`${btnCls} ${popover === 'symbols' ? btnActiveCls : ''}`}
+        >
+          <Omega className="h-3.5 w-3.5" />
+        </button>
+
+        {/* Right Controls: Mode Toggle, Help, Expand */}
+        <div className="ml-auto flex items-center gap-0.5">
+          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-950">
+            <button
+              type="button"
+              title="Apenas editor"
+              aria-label="Apenas editor"
+              onClick={() => setViewMode('write')}
+              className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                viewMode === 'write'
+                  ? 'bg-sky-600 text-white'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Edit3 className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              title="Editor + prévia lado a lado"
+              aria-label="Modo dividido"
+              onClick={() => setViewMode('split')}
+              className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                viewMode === 'split'
+                  ? 'bg-sky-600 text-white'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+              }`}
+            >
+              <SplitSquareHorizontal className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              title="Apenas prévia"
+              aria-label="Apenas prévia"
+              onClick={() => setViewMode('preview')}
+              className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+                viewMode === 'preview'
+                  ? 'bg-sky-600 text-white'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Eye className="h-3 w-3" />
+            </button>
+          </div>
+          <button
+            type="button"
+            title="Guia rápido de formatação"
+            aria-label="Ajuda de sintaxe"
+            onClick={() => setShowHelp((h) => !h)}
+            className={`${btnCls} ${showHelp ? btnActiveCls : ''}`}
+          >
+            <HelpCircle className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            title={expanded ? 'Restaurar tamanho' : 'Expandir editor'}
+            aria-label={expanded ? 'Restaurar editor' : 'Expandir editor'}
+            onClick={() => setExpanded((ex) => !ex)}
+            className={btnCls}
+          >
+            {expanded ? (
+              <Minimize2 className="h-3.5 w-3.5" />
+            ) : (
+              <Maximize2 className="h-3.5 w-3.5" />
+            )}
+          </button>
+        </div>
+
+        {/* Popovers */}
+        {popover === 'color' && (
+          <div className="absolute top-full left-2 z-30 mt-1 w-56 rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+            <p className="mb-2 text-[11px] font-semibold">Cor do texto selecionado</p>
+            <div className="grid grid-cols-4 gap-1.5">
+              {COLOR_SWATCHES.map((sw) => (
+                <button
+                  key={sw.hex}
+                  type="button"
+                  title={sw.label}
+                  onClick={() => {
+                    wrapSelection(`[[color:${sw.hex}|`, ']]', 'texto colorido');
+                    setPopover(null);
+                  }}
+                  className="flex flex-col items-center gap-1 rounded-lg border border-slate-200 p-1.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                >
+                  <span
+                    className="h-4 w-4 rounded-full border border-black/15"
+                    style={{ backgroundColor: sw.hex }}
+                  />
+                  <span className="w-full truncate text-center text-[9px] text-slate-600 dark:text-slate-300">
+                    {sw.label.split(' ')[0]}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {popover === 'link' && (
+          <div className="absolute top-full left-2 z-30 mt-1 w-72 space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+            <p className="text-[11px] font-semibold">Inserir link interno da wiki</p>
+            <input
+              type="text"
+              autoFocus
+              value={linkQuery}
+              onChange={(e) => setLinkQuery(e.target.value)}
+              placeholder="Buscar página ou digitar slug..."
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            />
+            <input
+              type="text"
+              value={linkLabel}
+              onChange={(e) => setLinkLabel(e.target.value)}
+              placeholder="Texto visível (opcional)"
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            />
+            {matchingPages.length > 0 && (
+              <ul className="max-h-40 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+                {matchingPages.map((p) => (
+                  <li key={p.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const label = linkLabel.trim();
+                        const snippet = label ? `[[${p.slug}|${label}]]` : `[[${p.slug}|${p.title}]]`;
+                        wrapSelection(snippet, '', '');
+                        setLinkQuery('');
+                        setLinkLabel('');
+                        setPopover(null);
+                      }}
+                      className="flex w-full flex-col px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <span className="truncate text-xs font-medium">{p.title}</span>
+                      <span className="truncate font-mono-wiki text-[10px] text-slate-500">
+                        {p.slug}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <button
+              type="button"
+              disabled={!linkQuery.trim()}
+              onClick={() => {
+                const slug = linkQuery.trim();
+                const label = linkLabel.trim();
+                wrapSelection(label ? `[[${slug}|${label}]]` : `[[${slug}]]`, '', '');
+                setLinkQuery('');
+                setLinkLabel('');
+                setPopover(null);
+              }}
+              className="w-full rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-45"
+            >
+              Inserir link
+            </button>
+          </div>
+        )}
+
+        {popover === 'extlink' && (
+          <div className="absolute top-full left-2 z-30 mt-1 w-72 space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+            <p className="text-[11px] font-semibold">Inserir link externo</p>
+            <input
+              type="url"
+              autoFocus
+              value={extUrl}
+              onChange={(e) => setExtUrl(e.target.value)}
+              placeholder="https://exemplo.com"
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            />
+            <input
+              type="text"
+              value={extLabel}
+              onChange={(e) => setExtLabel(e.target.value)}
+              placeholder="Texto do link"
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            />
+            <button
+              type="button"
+              disabled={!isSafeUrl(extUrl)}
+              onClick={() => {
+                wrapSelection(`[${extLabel.trim() || extUrl.trim()}](${extUrl.trim()})`, '', '');
+                setExtUrl('https://');
+                setExtLabel('');
+                setPopover(null);
+              }}
+              className="w-full rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-45"
+            >
+              Inserir link externo
+            </button>
+          </div>
+        )}
+
+        {popover === 'image' && (
+          <div className="absolute top-full left-2 z-30 mt-1 w-72 space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+            <p className="text-[11px] font-semibold">Inserir imagem</p>
+            <input
+              type="text"
+              autoFocus
+              value={imgUrl}
+              onChange={(e) => setImgUrl(e.target.value)}
+              placeholder="https://... ou /assets/..."
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            />
+            <input
+              type="text"
+              value={imgAlt}
+              onChange={(e) => setImgAlt(e.target.value)}
+              placeholder="Legenda da imagem (opcional)"
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            />
+            <button
+              type="button"
+              disabled={!isSafeUrl(imgUrl, true)}
+              onClick={() => {
+                insertBlock(`![${imgAlt.trim()}](${imgUrl.trim()})`);
+                setImgUrl('https://');
+                setImgAlt('');
+                setPopover(null);
+              }}
+              className="w-full rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-45"
+            >
+              Inserir imagem
+            </button>
+          </div>
+        )}
+
+        {popover === 'table' && (
+          <div className="absolute top-full right-2 z-30 mt-1 w-64 space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+            <p className="text-[11px] font-semibold">Gerador de tabela</p>
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-500">Linhas</span>
+                <input
+                  type="number"
+                  min={2}
+                  max={10}
+                  value={tblRows}
+                  onChange={(e) => setTblRows(Number(e.target.value))}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="text-[10px] text-slate-500">Colunas</span>
+                <input
+                  type="number"
+                  min={2}
+                  max={8}
+                  value={tblCols}
+                  onChange={(e) => setTblCols(Number(e.target.value))}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </label>
+            </div>
+            <select
+              value={tblSyntax}
+              onChange={(e) => setTblSyntax(e.target.value as 'wikidot' | 'markdown')}
+              className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="wikidot">Sintaxe Wikidot (|| ||)</option>
+              <option value="markdown">Sintaxe Markdown (| |)</option>
+            </select>
+            <button
+              type="button"
+              onClick={handleInsertTable}
+              className="w-full rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
+            >
+              Inserir tabela {tblRows}×{tblCols}
+            </button>
+          </div>
+        )}
+
+        {popover === 'blocks' && (
+          <div className="absolute top-full right-2 z-30 mt-1 w-60 space-y-0.5 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+            {[
+              {
+                label: 'Nota informativa',
+                icon: <Info className="h-3.5 w-3.5 text-sky-500" />,
+                action: () =>
+                  insertBlock('[[note]]\nEscreva uma nota de destaque.\n[[/note]]'),
+              },
+              {
+                label: 'Dica prática',
+                icon: <Lightbulb className="h-3.5 w-3.5 text-emerald-500" />,
+                action: () =>
+                  insertBlock('[[tip]]\nCompartilhe uma dica útil aqui.\n[[/tip]]'),
+              },
+              {
+                label: 'Aviso editorial',
+                icon: <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />,
+                action: () =>
+                  insertBlock('[[warning]]\nAtenção: verifique fontes antes de editar.\n[[/warning]]'),
+              },
+              {
+                label: 'Registro de arquivo / Lore',
+                icon: <BookMarked className="h-3.5 w-3.5 text-indigo-500" />,
+                action: () =>
+                  insertBlock('[[lore]]\nTrecho histórico ou epígrafe de arquivo.\n[[/lore]]'),
+              },
+              {
+                label: 'Bloco recolhível (Spoiler)',
+                icon: <ChevronRight className="h-3.5 w-3.5 text-slate-500" />,
+                action: () =>
+                  insertBlock(
+                    '[[spoiler|Clique para expandir]]\nConteúdo oculto ou detalhes extras.\n[[/spoiler]]'
+                  ),
+              },
+              {
+                label: 'Sumário automático',
+                icon: <List className="h-3.5 w-3.5 text-cyan-500" />,
+                action: () => insertBlock('[[toc]]'),
+              },
+              {
+                label: 'Referência / Nota de rodapé',
+                icon: <BookmarkPlus className="h-3.5 w-3.5 text-sky-500" />,
+                action: () =>
+                  wrapSelection('[[ref|', ']]', 'Autor, Título da Fonte, 2026'),
+              },
+            ].map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => {
+                  item.action();
+                  setPopover(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {popover === 'symbols' && (
+          <div className="absolute top-full right-2 z-30 mt-1 w-60 rounded-xl border border-slate-200 bg-white p-2.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+            <p className="mb-1.5 text-[11px] font-semibold">Símbolos rápidos</p>
+            <div className="grid grid-cols-6 gap-1">
+              {SPECIAL_SYMBOLS.map((sym) => (
+                <button
+                  key={sym}
+                  type="button"
+                  onClick={() => {
+                    wrapSelection(sym, '', '');
+                    setPopover(null);
+                  }}
+                  className="flex h-8 items-center justify-center rounded-md border border-slate-200 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                >
+                  {sym}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Collapsible Syntax Quick Guide */}
+      {showHelp && (
+        <div className="grid shrink-0 grid-cols-2 gap-x-4 gap-y-1 border-b border-slate-200 bg-sky-50/70 px-3.5 py-2.5 text-[11px] sm:grid-cols-4 dark:border-slate-800 dark:bg-sky-500/10">
+          <span>
+            <code className="font-mono-wiki">**negrito**</code> /{' '}
+            <code className="font-mono-wiki">'''MW'''</code>
+          </span>
+          <span>
+            <code className="font-mono-wiki">*itálico*</code> /{' '}
+            <code className="font-mono-wiki">''MW''</code>
+          </span>
+          <span>
+            <code className="font-mono-wiki">__sublinhado__</code> ·{' '}
+            <code className="font-mono-wiki">~~tachado~~</code>
+          </span>
+          <span>
+            <code className="font-mono-wiki">==destaque==</code> ·{' '}
+            <code className="font-mono-wiki">^sup^ ~sub~</code>
+          </span>
+          <span>
+            <code className="font-mono-wiki">== H2 ==</code> ·{' '}
+            <code className="font-mono-wiki">=== H3 ===</code>
+          </span>
+          <span>
+            <code className="font-mono-wiki">[[slug|Rótulo]]</code> ·{' '}
+            <code className="font-mono-wiki">[[ref|Fonte]]</code>
+          </span>
+          <span>
+            <code className="font-mono-wiki">- [ ] tarefa</code> ·{' '}
+            <code className="font-mono-wiki">![alt](url)</code>
+          </span>
+          <span>
+            <code className="font-mono-wiki">[[spoiler|Título]]...[[/spoiler]]</code>
+          </span>
+        </div>
+      )}
+
+      {/* Editor + Live Preview Body */}
+      <div
+        className={`grid min-h-0 flex-1 ${
+          viewMode === 'split'
+            ? 'grid-cols-1 divide-y divide-slate-200 lg:grid-cols-2 lg:divide-x lg:divide-y-0 dark:divide-slate-800'
+            : 'grid-cols-1'
+        }`}
+      >
+        {viewMode !== 'preview' && (
+          <textarea
+            ref={textareaRef}
+            value={value}
+            maxLength={maxLength}
+            onChange={(e) => commitChange(e.target.value)}
+            onKeyDown={handleTextareaKeyDown}
+            placeholder={placeholder}
+            className={`w-full flex-1 resize-y bg-white p-4 font-mono-wiki text-xs leading-relaxed text-slate-900 focus:outline-none dark:bg-slate-950 dark:text-slate-100 ${
+              expanded ? 'h-full resize-none' : minHeightClass
+            }`}
+          />
+        )}
+        {viewMode !== 'write' && (
+          <div
+            className={`overflow-y-auto bg-slate-50/50 p-4 dark:bg-slate-900/40 ${
+              expanded ? 'h-full' : minHeightClass
+            }`}
+          >
+            {value.trim() ? (
+              <WikiRenderer
+                source={value}
+                allPages={allPages}
+                onNavigateSlug={onNavigateSlug}
+              />
+            ) : (
+              <p className="text-xs italic text-slate-400">
+                A prévia formatada aparecerá aqui em tempo real...
+              </p>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Bottom Status Bar */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/90 px-3 py-1.5 text-[11px] text-slate-500 tabular-nums dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400">
+        <div className="flex flex-wrap items-center gap-3">
+          <span>{stats.words} palavras</span>
+          <span>
+            {stats.chars.toLocaleString('pt-BR')} / {maxLength.toLocaleString('pt-BR')} car.
+          </span>
+          <span>~{stats.readMin} min de leitura</span>
+        </div>
+        <div className="flex items-center gap-3">
+          <span>{stats.linksCount} links internos</span>
+          <span>{stats.refsCount} referências</span>
+        </div>
+      </div>
+    </div>
+  );
+}

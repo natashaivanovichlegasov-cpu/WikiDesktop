@@ -21,7 +21,15 @@
         },
         "role": {
           "type": "string",
-          "enum": ["editor", "admin"]
+          "enum": ["editor", "bureaucrat", "admin"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "blocked", "banned"]
+        },
+        "statusReason": {
+          "type": "string",
+          "maxLength": 240
         },
         "bio": {
           "type": "string",
@@ -560,6 +568,69 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UserAuditLog": {
+      "title": "UserAuditLog",
+      "description": "Immutable governance log for user role, status, and moderation actions by admins and bureaucrats.",
+      "type": "object",
+      "properties": {
+        "targetUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "actorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "actorRole": {
+          "type": "string",
+          "enum": ["admin", "bureaucrat"]
+        },
+        "action": {
+          "type": "string",
+          "enum": ["role_change", "status_change", "profile_delete", "notice_sent"]
+        },
+        "previousValue": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "newValue": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "targetUid",
+        "targetName",
+        "actorId",
+        "actorName",
+        "actorRole",
+        "action",
+        "previousValue",
+        "newValue",
+        "reason",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -610,6 +681,10 @@
     "/extensions/{extId}": {
       "schema": { "$ref": "#/entities/ExtensionApp" },
       "description": "Editable application extension files displayed in sistema/extensões/extensões."
+    },
+    "/userAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/UserAuditLog" },
+      "description": "Immutable audit log of user management actions restricted to admins and bureaucrats."
     }
   }
 }

@@ -37,6 +37,9 @@ export const BLUEPRINT_LIMITS = {
   extDescriptionMax: 400,
   extConfigJsonMax: 20000,
   extSourceCodeMax: 60000,
+  statusReasonMax: 240,
+  auditValueMax: 120,
+  auditReasonMax: 300,
 } as const;
 
 export function truncate(value: string, max: number): string {

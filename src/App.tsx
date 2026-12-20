@@ -18,6 +18,10 @@ import {
   Database,
   FolderOpen,
   Info,
+  ShieldCheck,
+  ShieldAlert,
+  Ban,
+  LogOut,
 } from 'lucide-react';
 import { auth, googleProvider } from './lib/firebase';
 import { DEFAULT_DESKTOP_SHORTCUTS, WALLPAPERS } from './lib/assets';
@@ -25,6 +29,11 @@ import {
   seedInitialExtensionsIfMissing,
   subscribeExtensions,
 } from './services/fileSystemService';
+import {
+  fetchAndBootExtensions,
+  type ExtensionBootProgress,
+  type ExtensionBootReport,
+} from './services/extensionBootLoader';
 import {
   ensureUserProfiles,
   isUserAdminEmail,
@@ -64,8 +73,16 @@ import { NewPageWindow, SandboxWindow } from './components/SpecialToolsWindows';
 import { UnifiedFileExplorerWindow } from './components/UnifiedFileExplorerWindow';
 import { SystemPropertiesWindow } from './components/SystemPropertiesWindow';
 import { ShortcutPropertiesWindow } from './components/ShortcutPropertiesWindow';
-
-const COOKIE_STORAGE_KEY = 'wzzm_cookies_accepted';
+import { ExtensionBootScreen } from './components/ExtensionBootScreen';
+import { GlobalSearchPopup } from './components/GlobalSearchPopup';
+import { PrivacyComplianceWindow } from './components/PrivacyComplianceWindow';
+import { UserManagementWindow } from './components/UserManagementWindow';
+import {
+  COOKIE_LEGACY_KEY,
+  getStoredPrivacyConsent,
+  revokePrivacyConsent,
+  type PrivacyConsentPreferences,
+} from './lib/privacyCompliance';
 
 function shortcutIcon(kind: DesktopShortcutDef['icon']) {
   switch (kind) {
@@ -89,6 +106,8 @@ function shortcutIcon(kind: DesktopShortcutDef['icon']) {
       return <Database className="h-6 w-6 text-sky-300" />;
     case 'folder':
       return <FolderOpen className="h-6 w-6 text-amber-300" />;
+    case 'shieldAlert':
+      return <ShieldAlert className="h-6 w-6 text-amber-300" />;
   }
 }
 
@@ -114,13 +133,22 @@ function windowIcon(kind: WindowKind) {
       return <FolderOpen className="h-3.5 w-3.5" />;
     case 'properties':
       return <Info className="h-3.5 w-3.5" />;
+    case 'privacy':
+      return <ShieldCheck className="h-3.5 w-3.5" />;
+    case 'usermgmt':
+      return <ShieldAlert className="h-3.5 w-3.5" />;
   }
 }
 
 function DesktopOSApp() {
+  const [privacyConsent, setPrivacyConsent] = useState<PrivacyConsentPreferences | null>(
+    () => getStoredPrivacyConsent()
+  );
   const [cookiesAccepted, setCookiesAccepted] = useState<boolean>(() => {
+    const stored = getStoredPrivacyConsent();
+    if (stored) return true;
     try {
-      return window.localStorage.getItem(COOKIE_STORAGE_KEY) === 'true';
+      return window.localStorage.getItem(COOKIE_LEGACY_KEY) === 'true';
     } catch {
       return false;
     }
@@ -141,6 +169,13 @@ function DesktopOSApp() {
   const [recentChanges, setRecentChanges] = useState<RecentChange[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
+  const [extBootStatus, setExtBootStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [extBootReport, setExtBootReport] = useState<ExtensionBootReport | null>(null);
+  const [extBootProgress, setExtBootProgress] = useState<ExtensionBootProgress>({
+    loaded: 0,
+    total: 0,
+    currentName: '',
+  });
 
   const [iconPositions, setIconPositions] = useState<Record<string, { x: number; y: number }>>(() => {
     const initial: Record<string, { x: number; y: number }> = {};
@@ -153,7 +188,7 @@ function DesktopOSApp() {
   const [windows, setWindows] = useState<DesktopWindowState[]>([]);
   const [activeWindowId, setActiveWindowId] = useState<string | null>(null);
   const [activeMenu, setActiveMenu] = useState<
-    'start' | 'admin' | 'tools' | 'user' | 'notifications' | null
+    'start' | 'admin' | 'tools' | 'user' | 'notifications' | 'search' | null
   >(null);
   const [selectedIconId, setSelectedIconId] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
@@ -174,7 +209,16 @@ function DesktopOSApp() {
     moved: boolean;
   } | null>(null);
 
-  const isAdmin = isUserAdminEmail(user) || publicUser?.role === 'admin';
+  const isFounderEmail = isUserAdminEmail(user);
+  const accountStatus = publicUser?.status ?? 'active';
+  const isAccountBlocked = !isFounderEmail && accountStatus === 'blocked';
+  const isAccountBanned = !isFounderEmail && accountStatus === 'banned';
+  const isAccountRestricted = isAccountBlocked || isAccountBanned;
+  const isAdmin =
+    isFounderEmail || (!isAccountRestricted && publicUser?.role === 'admin');
+  const isBureaucrat =
+    !isAdmin && !isAccountRestricted && publicUser?.role === 'bureaucrat';
+  const canManageUsers = isAdmin || isBureaucrat;
 
   // Sync Tailwind dark mode class on <html>
   useEffect(() => {
@@ -182,6 +226,19 @@ function DesktopOSApp() {
     if (theme === 'dark') root.classList.add('dark');
     else root.classList.remove('dark');
   }, [theme]);
+
+  // Global Ctrl+K / Cmd+K shortcut to toggle floating taskbar search
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setContextMenu(null);
+        setActiveMenu((cur) => (cur === 'search' ? null : 'search'));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   // Listen to Firebase Auth state
   useEffect(() => {
@@ -197,17 +254,38 @@ function DesktopOSApp() {
         setRecentChanges([]);
         setNotifications([]);
         setWindows([]);
+        setExtBootStatus('idle');
+        setExtBootReport(null);
+        setExtBootProgress({ loaded: 0, total: 0, currentName: '' });
         initialWindowOpenedRef.current = false;
       }
     });
     return unsub;
   }, []);
 
-  // Bootstrap user profile, seed once, load icon coords, attach live listeners
+  const runExtensionBoot = useCallback(async () => {
+    setExtBootStatus('loading');
+    setExtBootReport(null);
+    setExtBootProgress({
+      loaded: 0,
+      total: 0,
+      currentName: 'Preparando extensões do sistema...',
+    });
+
+    const report = await fetchAndBootExtensions((progress) => {
+      setExtBootProgress(progress);
+    });
+    setExtBootReport(report);
+    setExtBootStatus(report.ok ? 'ready' : 'error');
+    return report;
+  }, []);
+
+  // Bootstrap user profile, seed once, load all extensions into memory, load icon coords, attach live listeners
   useEffect(() => {
     if (!authReady || !user || user.isAnonymous || !user.uid) return;
     let active = true;
     setDataLoading(true);
+    setExtBootStatus('loading');
 
     const bootstrap = async () => {
       try {
@@ -220,6 +298,11 @@ function DesktopOSApp() {
 
         await seedInitialWikiIfEmpty(user);
         await seedInitialExtensionsIfMissing(user);
+        if (!active) return;
+
+        await runExtensionBoot();
+        if (!active) return;
+
         const coords = await loadDesktopIcons(user.uid);
         if (!active) return;
         if (Object.keys(coords).length > 0) {
@@ -233,6 +316,22 @@ function DesktopOSApp() {
         }
       } catch (err) {
         console.error('Erro ao inicializar perfil/acervo:', err);
+        if (active) {
+          setExtBootStatus('error');
+          setExtBootReport({
+            ok: false,
+            totalExpected: 0,
+            totalLoaded: 0,
+            totalFailed: 1,
+            bootedAt: new Date().toLocaleString('pt-BR'),
+            durationMs: 0,
+            fatalError:
+              err instanceof Error
+                ? `Erro crítico durante inicialização das extensões: ${err.message}`
+                : 'Erro crítico durante inicialização das extensões.',
+            entries: [],
+          });
+        }
       }
     };
 
@@ -396,10 +495,12 @@ function DesktopOSApp() {
           contributors: { title: 'Contribuidores', w: Math.min(680, vw - 120), h: Math.min(480, vh - 80) },
           sandbox: { title: 'Laboratório Wikitext', w: Math.min(920, vw - 100), h: Math.min(560, vh - 72) },
           settings: { title: 'Configurações do Desktop', w: Math.min(700, vw - 120), h: Math.min(560, vh - 72) },
-          newpage: { title: 'Nova Página', w: Math.min(760, vw - 120), h: Math.min(580, vh - 72) },
+          newpage: { title: 'Nova Página', w: Math.min(1040, vw - 80), h: Math.min(660, vh - 56) },
           dbbrowser: { title: 'Banco Firebase — Administração', w: Math.min(980, vw - 100), h: Math.min(620, vh - 60) },
           filebrowser: { title: 'Navegador de Arquivos', w: Math.min(1020, vw - 96), h: Math.min(640, vh - 56) },
           properties: { title: 'Propriedades — sistema', w: Math.min(720, vw - 96), h: Math.min(600, vh - 56) },
+          privacy: { title: 'Central de Privacidade e Conformidade', w: Math.min(820, vw - 96), h: Math.min(620, vh - 56) },
+          usermgmt: { title: 'Gestão de Usuários (Admin / Burocrata)', w: Math.min(1040, vw - 80), h: Math.min(650, vh - 56) },
         };
 
         const d = defaults[effectiveKind];
@@ -469,13 +570,15 @@ function DesktopOSApp() {
     [allAccessiblePages, openWindow]
   );
 
-  const handleAcceptCookies = () => {
-    try {
-      window.localStorage.setItem(COOKIE_STORAGE_KEY, 'true');
-    } catch {
-      // Ignore storage quota issues
-    }
+  const handleAcceptCookies = (consent: PrivacyConsentPreferences) => {
+    setPrivacyConsent(consent);
     setCookiesAccepted(true);
+  };
+
+  const handleRevokeConsent = () => {
+    revokePrivacyConsent();
+    setPrivacyConsent(null);
+    setCookiesAccepted(false);
   };
 
   const handleGoogleLogin = async () => {
@@ -684,6 +787,60 @@ function DesktopOSApp() {
     );
   }
 
+  if (isAccountBanned) {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-[#0b111c] p-6 text-slate-100">
+        <div className="w-full max-w-md rounded-2xl border border-red-500/30 bg-slate-900/95 p-7 text-center shadow-2xl">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-red-500/30 bg-red-500/15 text-red-400">
+            <Ban className="h-7 w-7" />
+          </div>
+          <h1 className="mt-4 text-lg font-bold tracking-tight text-white">
+            Conta banida
+          </h1>
+          <p className="mt-2 text-xs leading-relaxed text-slate-300">
+            O acesso desta conta ao Wiki Desktop foi suspenso por um Administrador ou Burocrata.
+          </p>
+          {publicUser?.statusReason && (
+            <div className="mt-4 rounded-xl border border-slate-700/80 bg-slate-950/70 p-3 text-left text-xs text-slate-200">
+              <p className="text-[10px] font-semibold text-slate-400 uppercase">
+                Motivo registrado
+              </p>
+              <p className="mt-1 leading-relaxed">{publicUser.statusReason}</p>
+            </div>
+          )}
+          <p className="mt-4 font-mono-wiki text-[11px] text-slate-500">
+            {user.email || user.uid}
+          </p>
+          <button
+            type="button"
+            onClick={() => void handleLogout()}
+            className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-slate-700"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            Sair da conta
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (extBootStatus !== 'ready' || !extBootReport?.ok) {
+    return (
+      <ExtensionBootScreen
+        status={extBootStatus === 'error' ? 'error' : 'loading'}
+        progress={extBootProgress}
+        report={extBootReport}
+        onRetry={() => {
+          void (async () => {
+            await seedInitialExtensionsIfMissing(user);
+            await runExtensionBoot();
+          })();
+        }}
+        onLogout={() => void handleLogout()}
+      />
+    );
+  }
+
   const wp = WALLPAPERS[wallpaper];
   const unreadCount = notifications.filter((n) => !n.read).length;
 
@@ -717,7 +874,9 @@ function DesktopOSApp() {
 
       {/* Desktop Shortcut Icons Area */}
       <main id="desktop-area" className="desktop-area relative h-[calc(100%-48px)] w-full">
-        {DEFAULT_DESKTOP_SHORTCUTS.map((s) => {
+        {DEFAULT_DESKTOP_SHORTCUTS.filter(
+          (s) => s.actionKind !== 'usermgmt' || canManageUsers
+        ).map((s) => {
           const pos = iconPositions[s.id] ?? { x: s.defaultX, y: s.defaultY };
           const selected = selectedIconId === s.id;
           return (
@@ -785,6 +944,7 @@ function DesktopOSApp() {
             {win.kind === 'wiki' && (
               <WikiBrowserWindow
                 user={user}
+                publicUser={publicUser}
                 isAdmin={isAdmin}
                 page={allAccessiblePages.find((p) => p.id === win.pageId)}
                 allPages={allAccessiblePages}
@@ -832,7 +992,10 @@ function DesktopOSApp() {
             {win.kind === 'newpage' && (
               <NewPageWindow
                 user={user}
+                publicUser={publicUser}
+                allPages={allAccessiblePages}
                 initialSlugHint={newPageHint}
+                onNavigateSlug={handleNavigateSlug}
                 onCreated={(pageId) => {
                   handleCloseWindow(win.id);
                   openWindow('wiki', { pageId });
@@ -856,7 +1019,10 @@ function DesktopOSApp() {
                 watchlistIds={privateUser?.watchlist ?? []}
                 notifications={notifications}
                 onRefreshExtensions={() => {
-                  void seedInitialExtensionsIfMissing(user);
+                  void (async () => {
+                    await seedInitialExtensionsIfMissing(user);
+                    await runExtensionBoot();
+                  })();
                 }}
                 onOpenWikiPage={(pageId) => openWindow('wiki', { pageId })}
                 onOpenNewPage={() => openWindow('newpage')}
@@ -903,10 +1069,38 @@ function DesktopOSApp() {
                     onOpenSystemFolder={() =>
                       openWindow('filebrowser', { initialPath: 'sistema' })
                     }
+                    onOpenPrivacy={() => openWindow('privacy')}
                     onClose={() => handleCloseWindow(win.id)}
                   />
                 );
               })()}
+
+            {win.kind === 'privacy' && (
+              <PrivacyComplianceWindow
+                user={user}
+                publicUser={publicUser}
+                privateUser={privateUser}
+                wallpaper={wallpaper}
+                theme={theme}
+                drafts={drafts}
+                notifications={notifications}
+                consent={privacyConsent}
+                onConsentUpdated={(next) => setPrivacyConsent(next)}
+                onRevokeConsent={handleRevokeConsent}
+                onOpenUserProfile={() =>
+                  openWindow('filebrowser', { initialPath: 'usuario/perfil' })
+                }
+              />
+            )}
+
+            {win.kind === 'usermgmt' && (
+              <UserManagementWindow
+                user={user}
+                publicUser={publicUser}
+                isAdmin={isAdmin}
+                isBureaucrat={isBureaucrat}
+              />
+            )}
           </DesktopWindow>
         );
       })}
@@ -1032,13 +1226,27 @@ function DesktopOSApp() {
         </div>
       )}
 
+      {/* Floating Global Search Popup */}
+      <GlobalSearchPopup
+        open={activeMenu === 'search'}
+        onClose={() => setActiveMenu(null)}
+        pages={pages}
+        drafts={drafts}
+        extensions={extensions}
+        recentChanges={recentChanges}
+        canManageUsers={canManageUsers}
+        onOpenWindow={(kind, opts) => openWindow(kind, opts)}
+      />
+
       {/* Taskbar Popups */}
       <DesktopMenus
-        activeMenu={activeMenu}
+        activeMenu={activeMenu === 'search' ? null : activeMenu}
         onClose={() => setActiveMenu(null)}
         publicUser={publicUser}
         email={user.email || ''}
         isAdmin={isAdmin}
+        isBureaucrat={isBureaucrat}
+        canManageUsers={canManageUsers}
         pages={pages}
         notifications={notifications}
         watchlistIds={privateUser?.watchlist ?? []}

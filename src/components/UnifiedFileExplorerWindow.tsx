@@ -1825,7 +1825,11 @@ export function UnifiedFileExplorerWindow({
               <div className="flex justify-between px-3.5 py-2.5">
                 <dt className="text-slate-500">Função</dt>
                 <dd className="font-medium">
-                  {publicUser?.role === 'admin' ? 'Administrador' : 'Editor verificado'}
+                  {publicUser?.role === 'admin'
+                    ? 'Administrador'
+                    : publicUser?.role === 'bureaucrat'
+                    ? 'Burocrata'
+                    : 'Editor verificado'}
                 </dd>
               </div>
               <div className="flex justify-between px-3.5 py-2.5">
@@ -1884,7 +1888,11 @@ export function UnifiedFileExplorerWindow({
                       </div>
                       <p className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
                         <Shield className="h-3 w-3 text-sky-500" />
-                        {u.role === 'admin' ? 'Administrador' : 'Editor'}
+                        {u.role === 'admin'
+                          ? 'Administrador'
+                          : u.role === 'bureaucrat'
+                          ? 'Burocrata'
+                          : 'Editor'}
                       </p>
                       <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                         {u.bio}

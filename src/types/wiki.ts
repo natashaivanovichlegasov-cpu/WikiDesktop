@@ -16,14 +16,47 @@ export type ThemeMode = 'dark' | 'light';
 
 export type RecentChangeAction = 'create' | 'edit' | 'comment' | 'vote' | 'status';
 
+export type UserRole = 'editor' | 'bureaucrat' | 'admin';
+
+export type UserAccountStatus = 'active' | 'blocked' | 'banned';
+
+export type UserFunctionPreset =
+  | 'admin'
+  | 'bureaucrat'
+  | 'editor'
+  | 'blocked'
+  | 'banned';
+
+export type UserAuditAction =
+  | 'role_change'
+  | 'status_change'
+  | 'profile_delete'
+  | 'notice_sent';
+
 export interface PublicUser {
   uid: string;
   displayName: string;
   photoURL: string;
-  role: 'editor' | 'admin';
+  role: UserRole;
+  status?: UserAccountStatus;
+  statusReason?: string;
   bio: string;
   editsCount: number;
   updatedAt?: Timestamp | null;
+}
+
+export interface UserAuditLog {
+  id: string;
+  targetUid: string;
+  targetName: string;
+  actorId: string;
+  actorName: string;
+  actorRole: 'admin' | 'bureaucrat';
+  action: UserAuditAction;
+  previousValue: string;
+  newValue: string;
+  reason: string;
+  createdAt?: Timestamp | null;
 }
 
 export interface PrivateUser {
@@ -157,7 +190,9 @@ export type WindowKind =
   | 'newpage'
   | 'dbbrowser'
   | 'filebrowser'
-  | 'properties';
+  | 'properties'
+  | 'privacy'
+  | 'usermgmt';
 
 export interface DesktopWindowState {
   id: string;
@@ -190,7 +225,8 @@ export interface DesktopShortcutDef {
     | 'settings'
     | 'archive'
     | 'database'
-    | 'folder';
+    | 'folder'
+    | 'shieldAlert';
   actionKind: WindowKind;
   pageSlug?: string;
   explorerFilter?: 'all' | 'categories' | 'tags' | 'drafts' | 'watchlist';

@@ -46,9 +46,22 @@ import type {
 export function isUserAdminEmail(user: User | null): boolean {
   return Boolean(
     user &&
+      !user.isAnonymous &&
       user.email === ADMIN_EMAIL &&
       user.emailVerified === true
   );
+}
+
+export function isVerifiedLoggedInUser(user: User | null | undefined): user is User {
+  return Boolean(user && !user.isAnonymous && user.uid && user.emailVerified === true);
+}
+
+function assertCanEdit(user: User | null | undefined): asserts user is User {
+  if (!isVerifiedLoggedInUser(user)) {
+    throw new Error(
+      'É necessário estar conectado com uma conta Google verificada para criar ou editar conteúdo.'
+    );
+  }
 }
 
 export async function ensureUserProfiles(user: User): Promise<{
@@ -94,6 +107,8 @@ export async function ensureUserProfiles(user: User): Promise<{
         displayName: data.displayName,
         photoURL: data.photoURL,
         role: data.role,
+        status: data.status ?? 'active',
+        statusReason: data.statusReason ?? '',
         bio: data.bio,
         editsCount: data.editsCount ?? 0,
         updatedAt: data.updatedAt ?? null,
@@ -458,7 +473,7 @@ export async function fetchContributors(): Promise<PublicUser[]> {
   try {
     const q = query(
       collection(db, path),
-      where('role', 'in', ['editor', 'admin']),
+      where('role', 'in', ['editor', 'bureaucrat', 'admin']),
       limit(50)
     );
     const snap = await getDocs(q);
@@ -494,6 +509,7 @@ export async function createWikiPage(
   user: User,
   payload: CreatePagePayload
 ): Promise<string> {
+  assertCanEdit(user);
   const pageId = makeSafeDocId('page');
   const rawSlug = payload.slugInput?.trim() || `${payload.namespace}:${slugify(payload.title)}`;
   const slug = slugify(rawSlug.includes(':') ? rawSlug : `${payload.namespace}:${rawSlug}`);
@@ -598,6 +614,7 @@ export async function updateWikiPage(
   payload: UpdatePagePayload,
   actionType: RecentChangeAction = 'edit'
 ): Promise<void> {
+  assertCanEdit(user);
   const pageId = existingPage.id;
   const nextRev = existingPage.revisionCount + 1;
   const editorName = truncate(
@@ -740,6 +757,7 @@ export async function addDiscussionComment(
   topic: string,
   body: string
 ): Promise<void> {
+  assertCanEdit(user);
   const commentId = makeSafeDocId('talk');
   const authorName = truncate(
     user.displayName || user.email?.split('@')[0] || 'Colaborador',
@@ -827,6 +845,7 @@ export async function castWikiVote(
   currentVote: -1 | 0 | 1,
   targetValue: -1 | 1
 ): Promise<-1 | 0 | 1> {
+  assertCanEdit(user);
   const nextVote: -1 | 0 | 1 = currentVote === targetValue ? 0 : targetValue;
   const delta = nextVote - currentVote;
   if (delta === 0) return currentVote;

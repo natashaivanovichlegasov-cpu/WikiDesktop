@@ -16,6 +16,7 @@ import {
   SYSTEM_FOLDER_METADATA,
   WAZZIMAGIYGG_REPOSITORIES,
 } from '../lib/ecosystemInfo';
+import { getLastExtensionBootReport } from '../services/extensionBootLoader';
 
 type PropertiesTab = 'geral' | 'rodapes' | 'ecossistema' | 'repositorios';
 
@@ -23,6 +24,7 @@ interface SystemPropertiesWindowProps {
   extensionsCount: number;
   pagesCount: number;
   onOpenSystemFolder: () => void;
+  onOpenPrivacy?: () => void;
   onClose: () => void;
 }
 
@@ -30,6 +32,7 @@ export function SystemPropertiesWindow({
   extensionsCount,
   pagesCount,
   onOpenSystemFolder,
+  onOpenPrivacy,
   onClose,
 }: SystemPropertiesWindowProps) {
   const [activeTab, setActiveTab] = useState<PropertiesTab>('geral');
@@ -113,6 +116,21 @@ export function SystemPropertiesWindow({
                   {pagesCount} páginas indexadas
                 </dd>
               </div>
+              {(() => {
+                const boot = getLastExtensionBootReport();
+                if (!boot) return null;
+                return (
+                  <div className="grid grid-cols-[150px_1fr] gap-2 px-4 py-2.5">
+                    <dt className="font-medium text-slate-500 dark:text-slate-400">
+                      Memória (Boot)
+                    </dt>
+                    <dd className="tabular-nums">
+                      {boot.totalLoaded}/{boot.totalExpected} extensões carregadas na memória
+                      do navegador · {boot.durationMs} ms
+                    </dd>
+                  </div>
+                );
+              })()}
               <div className="grid grid-cols-[150px_1fr] gap-2 px-4 py-2.5">
                 <dt className="font-medium text-slate-500 dark:text-slate-400">Subpastas</dt>
                 <dd className="space-y-1">
@@ -455,14 +473,26 @@ export function SystemPropertiesWindow({
 
       {/* Footer actions */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-t border-slate-200 bg-slate-100/80 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-        <button
-          type="button"
-          onClick={onOpenSystemFolder}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-        >
-          <FolderOpen className="h-3.5 w-3.5 text-amber-500" />
-          Abrir pasta sistema
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onOpenSystemFolder}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          >
+            <FolderOpen className="h-3.5 w-3.5 text-amber-500" />
+            Abrir pasta sistema
+          </button>
+          {onOpenPrivacy && (
+            <button
+              type="button"
+              onClick={onOpenPrivacy}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <Shield className="h-3.5 w-3.5 text-emerald-500" />
+              Privacidade & LGPD
+            </button>
+          )}
+        </div>
         <button
           type="button"
           onClick={onClose}

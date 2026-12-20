@@ -13,6 +13,7 @@ import {
   Copy,
   Check,
   ExternalLink,
+  ShieldAlert,
 } from 'lucide-react';
 import type { DesktopShortcutDef } from '../types/wiki';
 
@@ -44,6 +45,8 @@ const SHORTCUT_DESCRIPTIONS: Record<string, string> = {
     'Abre o Navegador de Arquivos unificado na pasta Raiz (/) com atalho para todos os setores do sistema.',
   'db-browser':
     'Abre o gerenciamento do banco de dados Firebase Firestore com coleções como pastas e documentos como arquivos de texto (.json).',
+  'bureaucrat-admin':
+    'Abre a área restrita de Gestão de Usuários para Administradores e Burocratas editarem funções (de Administrador até Banido ou Bloqueado), enviarem avisos e consultarem logs de auditoria.',
 };
 
 const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
@@ -57,6 +60,8 @@ const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
   dbbrowser: 'Navegador Firebase (.json)',
   filebrowser: 'Navegador de Arquivos Unificado',
   properties: 'Janela de Propriedades',
+  privacy: 'Central de Privacidade e Conformidade',
+  usermgmt: 'Gestão de Usuários (Admin / Burocrata)',
 };
 
 function renderLargeIcon(kind: DesktopShortcutDef['icon']) {
@@ -81,6 +86,8 @@ function renderLargeIcon(kind: DesktopShortcutDef['icon']) {
       return <Database className="h-6 w-6 text-sky-500" />;
     case 'folder':
       return <FolderOpen className="h-6 w-6 text-amber-500" />;
+    case 'shieldAlert':
+      return <ShieldAlert className="h-6 w-6 text-amber-500" />;
   }
 }
 

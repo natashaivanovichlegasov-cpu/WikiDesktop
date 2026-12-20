@@ -1,17 +1,25 @@
 export interface TocHeading {
   id: string;
-  level: 2 | 3;
+  level: 2 | 3 | 4;
   text: string;
 }
 
+export type WikiAlign = 'center' | 'right' | 'justify';
+export type WikiCalloutVariant = 'note' | 'warning' | 'lore' | 'tip' | 'info';
+
 export type WikiBlock =
-  | { type: 'heading'; level: 2 | 3; id: string; text: string }
+  | { type: 'heading'; level: 2 | 3 | 4; id: string; text: string }
   | { type: 'paragraph'; text: string }
   | { type: 'list'; ordered: boolean; items: string[] }
+  | { type: 'checklist'; items: Array<{ checked: boolean; text: string }> }
   | { type: 'quote'; text: string }
-  | { type: 'callout'; variant: 'note' | 'warning' | 'lore'; text: string }
+  | { type: 'callout'; variant: WikiCalloutVariant; text: string }
+  | { type: 'spoiler'; title: string; content: string }
+  | { type: 'aligned'; align: WikiAlign; content: string }
   | { type: 'code'; language: string; code: string }
   | { type: 'table'; rows: string[][] }
+  | { type: 'image'; alt: string; url: string }
+  | { type: 'toc' }
   | { type: 'hr' };
 
 function headingId(text: string, idx: number): string {
@@ -25,25 +33,130 @@ function headingId(text: string, idx: number): string {
   return `sec-${slug || idx}`;
 }
 
+export function isSafeUrl(raw: string, allowRelativeAssets = false): boolean {
+  const u = raw.trim();
+  if (!u) return false;
+  if (allowRelativeAssets && (u.startsWith('/assets/') || u.startsWith('/src/assets/'))) {
+    return true;
+  }
+  try {
+    const parsed = new URL(u);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function isSafeColor(raw: string): boolean {
+  const c = raw.trim().toLowerCase();
+  if (/^#[0-9a-f]{3}([0-9a-f]{3})?$/.test(c)) return true;
+  return [
+    'red',
+    'crimson',
+    'rose',
+    'orange',
+    'amber',
+    'yellow',
+    'green',
+    'emerald',
+    'teal',
+    'cyan',
+    'sky',
+    'blue',
+    'indigo',
+    'violet',
+    'purple',
+    'pink',
+    'slate',
+    'gray',
+  ].includes(c);
+}
+
+const RESERVED_BRACKET_TAGS = new Set([
+  'note',
+  '/note',
+  'warning',
+  '/warning',
+  'lore',
+  '/lore',
+  'tip',
+  '/tip',
+  'info',
+  '/info',
+  'center',
+  '/center',
+  'right',
+  '/right',
+  'justify',
+  '/justify',
+  'spoiler',
+  '/spoiler',
+  'toc',
+  'ref',
+  '/ref',
+  'color',
+  '/color',
+]);
+
+export function extractWikiLinks(content: string): string[] {
+  const linkSet = new Set<string>();
+  const regex = /\[\[([^\]|#]+)(?:\|[^\]]+)?\]\]/g;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(content)) !== null) {
+    const target = m[1].trim().toLowerCase();
+    if (
+      target &&
+      !RESERVED_BRACKET_TAGS.has(target) &&
+      !target.startsWith('spoiler') &&
+      !target.startsWith('color:') &&
+      !target.startsWith('ref')
+    ) {
+      linkSet.add(target);
+    }
+  }
+  return Array.from(linkSet);
+}
+
+export function extractWikiReferences(content: string): string[] {
+  const refs: string[] = [];
+  const regex = /\[\[ref\|([^\]]+)\]\]/gi;
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(content)) !== null) {
+    const text = m[1].trim();
+    if (text) refs.push(text);
+  }
+  return refs;
+}
+
+function isMarkdownTableSeparator(line: string): boolean {
+  const trimmed = line.trim();
+  if (!trimmed.startsWith('|') || !trimmed.endsWith('|')) return false;
+  const cells = trimmed.slice(1, -1).split('|');
+  return cells.length > 0 && cells.every((c) => /^\s*:?-{2,}:?\s*$/.test(c));
+}
+
+function parseMarkdownTableRow(line: string): string[] {
+  return line
+    .trim()
+    .slice(1, -1)
+    .split('|')
+    .map((c) => c.trim());
+}
+
 export function parseWikiDocument(source: string): {
   blocks: WikiBlock[];
   toc: TocHeading[];
   links: string[];
+  references: string[];
 } {
   const lines = source.replace(/\r\n/g, '\n').split('\n');
   const blocks: WikiBlock[] = [];
   const toc: TocHeading[] = [];
   const linkSet = new Set<string>();
+  const references = extractWikiReferences(source);
 
-  const extractLinks = (text: string) => {
-    const regex = /\[\[([^\]|#]+)(?:\|[^\]]+)?\]\]/g;
-    let m: RegExpExecArray | null;
-    while ((m = regex.exec(text)) !== null) {
-      const target = m[1].trim().toLowerCase();
-      if (target && !['note', '/note', 'warning', '/warning', 'lore', '/lore', 'toc'].includes(target)) {
-        linkSet.add(target);
-      }
-    }
+  const collectLinks = (text: string) => {
+    for (const l of extractWikiLinks(text)) linkSet.add(l);
   };
 
   let i = 0;
@@ -64,6 +177,25 @@ export function parseWikiDocument(source: string): {
       continue;
     }
 
+    // Inline TOC directive
+    if (/^\[\[toc\]\]$/i.test(trimmed)) {
+      blocks.push({ type: 'toc' });
+      i++;
+      continue;
+    }
+
+    // Standalone image: ![alt](url)
+    const imgMatch = /^!\[([^\]]*)\]\(([^)\s]+)\)$/.exec(trimmed);
+    if (imgMatch && isSafeUrl(imgMatch[2], true)) {
+      blocks.push({
+        type: 'image',
+        alt: imgMatch[1].trim(),
+        url: imgMatch[2].trim(),
+      });
+      i++;
+      continue;
+    }
+
     // Code block ```lang
     if (trimmed.startsWith('```')) {
       const lang = trimmed.slice(3).trim();
@@ -78,10 +210,10 @@ export function parseWikiDocument(source: string): {
       continue;
     }
 
-    // Callout blocks [[note]]...[[/note]], [[warning]]...[[/warning]], [[lore]]...[[/lore]]
-    const calloutOpen = /^\[\[(note|warning|lore)\]\]$/i.exec(trimmed);
+    // Callout blocks [[note|warning|lore|tip|info]]...[[/...]]
+    const calloutOpen = /^\[\[(note|warning|lore|tip|info)\]\]$/i.exec(trimmed);
     if (calloutOpen) {
-      const variant = calloutOpen[1].toLowerCase() as 'note' | 'warning' | 'lore';
+      const variant = calloutOpen[1].toLowerCase() as WikiCalloutVariant;
       const closeTag = `[[/${variant}]]`;
       const buf: string[] = [];
       i++;
@@ -91,12 +223,58 @@ export function parseWikiDocument(source: string): {
       }
       if (i < lines.length) i++;
       const text = buf.join('\n').trim();
-      extractLinks(text);
+      collectLinks(text);
       blocks.push({ type: 'callout', variant, text });
       continue;
     }
 
-    // MediaWiki headings == H2 == / === H3 === or Markdown ## / ###
+    // Alignment blocks [[center|right|justify]]...[[/...]]
+    const alignOpen = /^\[\[(center|right|justify)\]\]$/i.exec(trimmed);
+    if (alignOpen) {
+      const align = alignOpen[1].toLowerCase() as WikiAlign;
+      const closeTag = `[[/${align}]]`;
+      const buf: string[] = [];
+      i++;
+      while (i < lines.length && lines[i].trim().toLowerCase() !== closeTag) {
+        buf.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      const content = buf.join('\n').trim();
+      collectLinks(content);
+      blocks.push({ type: 'aligned', align, content });
+      continue;
+    }
+
+    // Collapsible spoiler block [[spoiler|Title]]...[[/spoiler]]
+    const spoilerOpen = /^\[\[spoiler(?:\|([^\]]+))?\]\]$/i.exec(trimmed);
+    if (spoilerOpen) {
+      const title = (spoilerOpen[1] || 'Conteúdo recolhível').trim();
+      const buf: string[] = [];
+      i++;
+      while (i < lines.length && lines[i].trim().toLowerCase() !== '[[/spoiler]]') {
+        buf.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      const content = buf.join('\n').trim();
+      collectLinks(content);
+      blocks.push({ type: 'spoiler', title, content });
+      continue;
+    }
+
+    // Headings: H4, H3, H2 (MediaWiki ==== / === / == and Markdown #### / ### / ## / #)
+    const mwH4 = /^====\s*(.+?)\s*====$/.exec(trimmed);
+    const mdH4 = /^####\s+(.+)$/.exec(trimmed);
+    if (mwH4 || mdH4) {
+      const text = (mwH4?.[1] ?? mdH4?.[1] ?? '').trim();
+      const id = headingId(text, headingIdx++);
+      toc.push({ id, level: 4, text });
+      blocks.push({ type: 'heading', level: 4, id, text });
+      i++;
+      continue;
+    }
+
     const mwH3 = /^===\s*(.+?)\s*===$/.exec(trimmed);
     const mdH3 = /^###\s+(.+)$/.exec(trimmed);
     if (mwH3 || mdH3) {
@@ -109,7 +287,7 @@ export function parseWikiDocument(source: string): {
     }
 
     const mwH2 = /^==\s*(.+?)\s*==$/.exec(trimmed);
-    const mdH2 = /^##\s+(.+)$/.exec(trimmed);
+    const mdH2 = /^##?\s+(.+)$/.exec(trimmed);
     if (mwH2 || mdH2) {
       const text = (mwH2?.[1] ?? mdH2?.[1] ?? '').trim();
       const id = headingId(text, headingIdx++);
@@ -129,8 +307,32 @@ export function parseWikiDocument(source: string): {
           .slice(2, -2)
           .split('||')
           .map((c) => c.trim());
-        cells.forEach(extractLinks);
+        cells.forEach(collectLinks);
         rows.push(cells);
+        i++;
+      }
+      blocks.push({ type: 'table', rows });
+      continue;
+    }
+
+    // Markdown pipe table | cell | cell |
+    if (
+      trimmed.startsWith('|') &&
+      trimmed.endsWith('|') &&
+      i + 1 < lines.length &&
+      isMarkdownTableSeparator(lines[i + 1])
+    ) {
+      const rows: string[][] = [];
+      const header = parseMarkdownTableRow(trimmed);
+      header.forEach(collectLinks);
+      rows.push(header);
+      i += 2; // skip header and separator
+      while (i < lines.length) {
+        const t = lines[i].trim();
+        if (!(t.startsWith('|') && t.endsWith('|'))) break;
+        const row = parseMarkdownTableRow(t);
+        row.forEach(collectLinks);
+        rows.push(row);
         i++;
       }
       blocks.push({ type: 'table', rows });
@@ -144,9 +346,24 @@ export function parseWikiDocument(source: string): {
         buf.push(lines[i].trim().replace(/^>\s?/, ''));
         i++;
       }
-      const text = buf.join(' ').trim();
-      extractLinks(text);
+      const text = buf.join('\n').trim();
+      collectLinks(text);
       blocks.push({ type: 'quote', text });
+      continue;
+    }
+
+    // Checklist - [ ] / - [x]
+    if (/^[-*]\s+\[[ xX]\]\s+/.test(trimmed)) {
+      const items: Array<{ checked: boolean; text: string }> = [];
+      while (i < lines.length) {
+        const m = /^[-*]\s+\[([ xX])\]\s+(.+)$/.exec(lines[i].trim());
+        if (!m) break;
+        const text = m[2].trim();
+        collectLinks(text);
+        items.push({ checked: m[1].toLowerCase() === 'x', text });
+        i++;
+      }
+      blocks.push({ type: 'checklist', items });
       continue;
     }
 
@@ -154,8 +371,9 @@ export function parseWikiDocument(source: string): {
     if (/^[-*]\s+/.test(trimmed)) {
       const items: string[] = [];
       while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
+        if (/^[-*]\s+\[[ xX]\]\s+/.test(lines[i].trim())) break;
         const item = lines[i].trim().replace(/^[-*]\s+/, '');
-        extractLinks(item);
+        collectLinks(item);
         items.push(item);
         i++;
       }
@@ -168,7 +386,7 @@ export function parseWikiDocument(source: string): {
       const items: string[] = [];
       while (i < lines.length && /^(\d+\.|#)\s+/.test(lines[i].trim())) {
         const item = lines[i].trim().replace(/^(\d+\.|#)\s+/, '');
-        extractLinks(item);
+        collectLinks(item);
         items.push(item);
         i++;
       }
@@ -176,7 +394,7 @@ export function parseWikiDocument(source: string): {
       continue;
     }
 
-    // Paragraph (join contiguous plain lines)
+    // Paragraph (join contiguous plain lines, preserving explicit line breaks)
     const para: string[] = [];
     while (i < lines.length) {
       const t = lines[i].trim();
@@ -184,25 +402,32 @@ export function parseWikiDocument(source: string): {
         !t ||
         t.startsWith('```') ||
         t.startsWith('||') ||
+        (t.startsWith('|') &&
+          t.endsWith('|') &&
+          i + 1 < lines.length &&
+          isMarkdownTableSeparator(lines[i + 1])) ||
         t.startsWith('>') ||
-        t.startsWith('==') ||
-        t.startsWith('##') ||
+        /^={2,4}\s+.+?\s+={2,4}$/.test(t) ||
+        /^#{1,4}\s+/.test(t) ||
         /^[-*]\s+/.test(t) ||
         /^(\d+\.|#)\s+/.test(t) ||
         /^-{3,}$/.test(t) ||
-        /^\[\[(note|warning|lore)\]\]$/i.test(t)
+        /^\[\[toc\]\]$/i.test(t) ||
+        /^!\[[^\]]*\]\([^)\s]+\)$/.test(t) ||
+        /^\[\[(note|warning|lore|tip|info|center|right|justify)\]\]$/i.test(t) ||
+        /^\[\[spoiler(?:\|[^\]]+)?\]\]$/i.test(t)
       ) {
         break;
       }
       para.push(t);
       i++;
     }
-    const text = para.join(' ');
-    extractLinks(text);
+    const text = para.join('\n');
+    collectLinks(text);
     blocks.push({ type: 'paragraph', text });
   }
 
-  return { blocks, toc, links: Array.from(linkSet) };
+  return { blocks, toc, links: Array.from(linkSet), references };
 }
 
 export interface DiffLine {
@@ -261,22 +486,6 @@ export function computeLineDiff(oldText: string, newText: string): DiffLine[] {
     j++;
   }
   return result;
-}
-
-export function extractWikiLinks(content: string): string[] {
-  const linkSet = new Set<string>();
-  const regex = /\[\[([^\]|#]+)(?:\|[^\]]+)?\]\]/g;
-  let m: RegExpExecArray | null;
-  while ((m = regex.exec(content)) !== null) {
-    const target = m[1].trim().toLowerCase();
-    if (
-      target &&
-      !['note', '/note', 'warning', '/warning', 'lore', '/lore', 'toc'].includes(target)
-    ) {
-      linkSet.add(target);
-    }
-  }
-  return Array.from(linkSet);
 }
 
 export const NAMESPACE_LABELS: Record<string, string> = {

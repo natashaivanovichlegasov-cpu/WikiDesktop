@@ -6,6 +6,7 @@ import {
   Bell,
   Sun,
   Moon,
+  Search,
 } from 'lucide-react';
 import { ASSETS } from '../lib/assets';
 import type { DesktopWindowState, ThemeMode } from '../types/wiki';
@@ -13,10 +14,12 @@ import type { DesktopWindowState, ThemeMode } from '../types/wiki';
 interface TaskbarProps {
   windows: DesktopWindowState[];
   activeWindowId: string | null;
-  activeMenu: 'start' | 'admin' | 'tools' | 'user' | 'notifications' | null;
+  activeMenu: 'start' | 'admin' | 'tools' | 'user' | 'notifications' | 'search' | null;
   unreadCount: number;
   theme: ThemeMode;
-  onToggleMenu: (menu: 'start' | 'admin' | 'tools' | 'user' | 'notifications') => void;
+  onToggleMenu: (
+    menu: 'start' | 'admin' | 'tools' | 'user' | 'notifications' | 'search'
+  ) => void;
   onTaskbarWindowClick: (id: string) => void;
   onShowAllWindows: () => void;
   onToggleTheme: () => void;
@@ -68,6 +71,32 @@ export function Taskbar({
         >
           <Rocket className="h-3.5 w-3.5" />
           <span>Iniciar</span>
+        </button>
+
+        <button
+          id="globalSearchBtn"
+          type="button"
+          onClick={() => onToggleMenu('search')}
+          title="Pesquisa global (Ctrl+K)"
+          aria-label="Pesquisa global"
+          aria-expanded={activeMenu === 'search'}
+          className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-lg border px-2.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 md:w-48 lg:w-56 ${
+            activeMenu === 'search'
+              ? 'border-sky-500/60 bg-sky-600 text-white'
+              : 'border-slate-300/80 bg-white/80 text-slate-600 hover:bg-white hover:text-slate-900 dark:border-slate-700/80 dark:bg-slate-900/80 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white'
+          }`}
+        >
+          <Search className="h-3.5 w-3.5 shrink-0" />
+          <span className="hidden truncate md:inline">Buscar no sistema...</span>
+          <kbd
+            className={`ml-auto hidden rounded px-1 py-0.5 font-mono-wiki text-[10px] lg:inline-block ${
+              activeMenu === 'search'
+                ? 'bg-sky-500/40 text-white'
+                : 'border border-slate-300 bg-slate-100 text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
+            }`}
+          >
+            Ctrl+K
+          </kbd>
         </button>
 
         <button

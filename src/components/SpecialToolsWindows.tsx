@@ -24,6 +24,8 @@ import {
   Settings,
   Compass,
   FilePenLine,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -41,9 +43,11 @@ import { WALLPAPERS } from '../lib/assets';
 import {
   createWikiPage,
   fetchContributors,
+  isVerifiedLoggedInUser,
   updatePublicBio,
 } from '../services/wikiService';
 import { WikiRenderer } from './WikiRenderer';
+import { RichWikiEditor } from './RichWikiEditor';
 import { OsExplorerChrome } from './OsExplorerChrome';
 
 function useExplorerHistory(initialPath: string) {
@@ -756,7 +760,11 @@ export function ContributorsWindow() {
                   </div>
                   <p className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
                     <Shield className="h-3 w-3 text-sky-500" />
-                    {u.role === 'admin' ? 'Administrador' : 'Editor'}
+                    {u.role === 'admin'
+                      ? 'Administrador'
+                      : u.role === 'bureaucrat'
+                      ? 'Burocrata'
+                      : 'Editor'}
                   </p>
                   <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                     {u.bio}
@@ -814,19 +822,15 @@ export function SandboxWindow({ allPages, onNavigateSlug }: SandboxWindowProps) 
           Restaurar exemplo
         </button>
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-1 divide-y divide-slate-200 md:grid-cols-2 md:divide-x md:divide-y-0 dark:divide-slate-800">
-        <textarea
+      <div className="min-h-0 flex-1 overflow-y-auto p-3">
+        <RichWikiEditor
           value={source}
-          onChange={(e) => setSource(e.target.value)}
-          className="h-full min-h-[220px] w-full resize-none bg-white p-4 font-mono-wiki text-xs leading-relaxed text-slate-900 focus:outline-none dark:bg-slate-950/80 dark:text-slate-100"
+          onChange={setSource}
+          allPages={allPages}
+          onNavigateSlug={onNavigateSlug}
+          minHeightClass="min-h-[380px]"
+          defaultViewMode="split"
         />
-        <div className="h-full overflow-y-auto bg-slate-50/40 p-5 dark:bg-slate-900/30">
-          <WikiRenderer
-            source={source}
-            allPages={allPages}
-            onNavigateSlug={onNavigateSlug}
-          />
-        </div>
       </div>
     </div>
   );
@@ -1492,7 +1496,11 @@ export function SettingsWindow({
             <div className="flex justify-between px-3.5 py-2.5">
               <dt className="text-slate-500">Função</dt>
               <dd className="font-medium">
-                {publicUser?.role === 'admin' ? 'Administrador' : 'Editor verificado'}
+                {publicUser?.role === 'admin'
+                  ? 'Administrador'
+                  : publicUser?.role === 'bureaucrat'
+                  ? 'Burocrata'
+                  : 'Editor verificado'}
               </dd>
             </div>
             <div className="flex justify-between px-3.5 py-2.5">
@@ -1561,17 +1569,25 @@ const TEMPLATES: Record<
 
 interface NewPageWindowProps {
   user: User;
+  publicUser?: PublicUser | null;
+  allPages?: WikiPage[];
   initialSlugHint?: string;
+  onNavigateSlug?: (slugOrTitle: string) => void;
   onCreated: (pageId: string) => void;
   onCancel: () => void;
 }
 
 export function NewPageWindow({
   user,
+  publicUser,
+  allPages = [],
   initialSlugHint = '',
+  onNavigateSlug,
   onCreated,
   onCancel,
 }: NewPageWindowProps) {
+  const accountStatus = publicUser?.status ?? 'active';
+  const canCreate = isVerifiedLoggedInUser(user) && accountStatus === 'active';
   const [namespace, setNamespace] = useState<WikiNamespace>('artigo');
   const [title, setTitle] = useState(
     initialSlugHint.includes(':')
@@ -1583,6 +1599,14 @@ export function NewPageWindow({
   const [tags, setTags] = useState('');
   const [categories, setCategories] = useState('');
   const [content, setContent] = useState(TEMPLATES.artigo.body);
+  const [infoboxOpen, setInfoboxOpen] = useState(false);
+  const [infoboxTitle, setInfoboxTitle] = useState('');
+  const [infoboxCode, setInfoboxCode] = useState('');
+  const [infoboxType, setInfoboxType] = useState('');
+  const [infoboxStatus, setInfoboxStatus] = useState('');
+  const [infoboxOrigin, setInfoboxOrigin] = useState('');
+  const [infoboxEra, setInfoboxEra] = useState('');
+  const [infoboxBanner, setInfoboxBanner] = useState('');
   const [busy, setBusy] = useState(false);
 
   const previewSlug = `${namespace}:${slugify(
@@ -1597,7 +1621,7 @@ export function NewPageWindow({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim() || !canCreate) return;
     setBusy(true);
     try {
       const id = await createWikiPage(user, {
@@ -1607,15 +1631,17 @@ export function NewPageWindow({
         slugInput: previewSlug,
         summary: `Criação do verbete ${previewSlug}`,
         content,
-        infoboxTitle: title.trim(),
-        infoboxType: TEMPLATES[namespace].infoboxType,
-        infoboxStatus: status === 'draft' ? 'Rascunho' : 'Ativo',
-        infoboxOrigin: 'Wiki Desktop',
-        infoboxEra: 'Registro Atual',
-        infoboxCode: `${namespace.slice(0, 3).toUpperCase()}-${String(
-          Math.floor(Math.random() * 899) + 100
-        )}`,
-        infoboxBanner: '',
+        infoboxTitle: infoboxTitle.trim() || title.trim(),
+        infoboxType: infoboxType.trim() || TEMPLATES[namespace].infoboxType,
+        infoboxStatus: infoboxStatus.trim() || (status === 'draft' ? 'Rascunho' : 'Ativo'),
+        infoboxOrigin: infoboxOrigin.trim() || 'Wiki Desktop',
+        infoboxEra: infoboxEra.trim() || 'Registro Atual',
+        infoboxCode:
+          infoboxCode.trim() ||
+          `${namespace.slice(0, 3).toUpperCase()}-${String(
+            Math.floor(Math.random() * 899) + 100
+          )}`,
+        infoboxBanner: infoboxBanner.trim(),
         tags: parseCsvList(tags, 10),
         categories: parseCsvList(categories, 8),
         status,
@@ -1626,22 +1652,68 @@ export function NewPageWindow({
     }
   };
 
+  if (!canCreate) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
+        <Shield className="h-10 w-10 text-amber-500" />
+        <h3 className="text-base font-semibold">
+          {accountStatus === 'banned'
+            ? 'Conta banida'
+            : 'Criação de páginas bloqueada'}
+        </h3>
+        <p className="max-w-md text-xs text-slate-500 dark:text-slate-400">
+          {accountStatus === 'banned'
+            ? 'Sua conta está banida e não pode criar ou editar páginas no Wiki Desktop.'
+            : accountStatus === 'blocked'
+            ? 'Sua conta está temporariamente bloqueada para criar ou editar páginas no Wiki Desktop.'
+            : 'Somente usuários conectados com uma conta Google verificada podem criar novas páginas.'}
+        </p>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="rounded-lg border border-slate-300 px-4 py-1.5 text-xs font-medium dark:border-slate-700"
+        >
+          Fechar
+        </button>
+      </div>
+    );
+  }
+
   return (
     <form
       onSubmit={(e) => void handleSubmit(e)}
-      className="flex h-full flex-col overflow-y-auto p-5 md:p-6"
+      className="flex h-full flex-col overflow-y-auto p-4 md:p-6"
     >
-      <div className="mx-auto w-full max-w-3xl space-y-4">
-        <div>
-          <h3 className="text-lg font-bold text-slate-950 dark:text-white">
-            Criar Nova Página na Wiki
-          </h3>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
-            Endereço previsto:{' '}
-            <span className="font-mono-wiki text-sky-600 dark:text-sky-400">
-              wiki://{previewSlug}
-            </span>
-          </p>
+      <div className="mx-auto w-full max-w-5xl space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-lg font-bold text-slate-950 dark:text-white">
+              Criar Nova Página na Wiki
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Endereço previsto:{' '}
+              <span className="font-mono-wiki text-sky-600 dark:text-sky-400">
+                wiki://{previewSlug}
+              </span>
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onCancel}
+              className="rounded-lg border border-slate-300 px-3.5 py-1.5 text-xs font-medium dark:border-slate-700"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={busy || !title.trim()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-60"
+            >
+              <FilePlus className="h-3.5 w-3.5" />
+              {busy ? 'Criando...' : 'Criar página'}
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -1676,24 +1748,95 @@ export function NewPageWindow({
           className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
         />
 
-        <textarea
+        <RichWikiEditor
           value={content}
-          onChange={(e) => setContent(e.target.value)}
-          rows={11}
-          className="w-full resize-y rounded-xl border border-slate-200 bg-white p-3.5 font-mono-wiki text-xs leading-relaxed dark:border-slate-700 dark:bg-slate-950"
+          onChange={setContent}
+          allPages={allPages}
+          onNavigateSlug={onNavigateSlug}
+          minHeightClass="min-h-[340px]"
+          defaultViewMode="split"
         />
+
+        {/* Infobox Metadata Collapsible */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800">
+          <button
+            type="button"
+            onClick={() => setInfoboxOpen((o) => !o)}
+            className="flex w-full items-center justify-between px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200"
+          >
+            <span>Campos do Infobox Lateral (estilo Fandom)</span>
+            {infoboxOpen ? (
+              <ChevronUp className="h-4 w-4" />
+            ) : (
+              <ChevronDown className="h-4 w-4" />
+            )}
+          </button>
+          {infoboxOpen && (
+            <div className="grid grid-cols-1 gap-2.5 border-t border-slate-200 p-4 sm:grid-cols-2 lg:grid-cols-3 dark:border-slate-800">
+              <input
+                value={infoboxTitle}
+                onChange={(e) => setInfoboxTitle(e.target.value)}
+                placeholder="Título do Infobox (opcional)"
+                maxLength={100}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+              <input
+                value={infoboxCode}
+                onChange={(e) => setInfoboxCode(e.target.value)}
+                placeholder="Código (ex: WZZM-015)"
+                maxLength={40}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+              <input
+                value={infoboxType}
+                onChange={(e) => setInfoboxType(e.target.value)}
+                placeholder="Tipo / Classificação"
+                maxLength={60}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+              <input
+                value={infoboxStatus}
+                onChange={(e) => setInfoboxStatus(e.target.value)}
+                placeholder="Situação (ex: Ativo)"
+                maxLength={60}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+              <input
+                value={infoboxOrigin}
+                onChange={(e) => setInfoboxOrigin(e.target.value)}
+                placeholder="Origem / Fonte"
+                maxLength={120}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+              <input
+                value={infoboxEra}
+                onChange={(e) => setInfoboxEra(e.target.value)}
+                placeholder="Época / Período"
+                maxLength={80}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+              <input
+                value={infoboxBanner}
+                onChange={(e) => setInfoboxBanner(e.target.value)}
+                placeholder="URL da imagem de capa (https://... ou vazio)"
+                maxLength={240}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs sm:col-span-2 lg:col-span-3 dark:border-slate-700 dark:bg-slate-950"
+              />
+            </div>
+          )}
+        </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <input
             value={tags}
             onChange={(e) => setTags(e.target.value)}
-            placeholder="Tags (vírgula)"
+            placeholder="Tags separadas por vírgula (máx. 10)"
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
           />
           <input
             value={categories}
             onChange={(e) => setCategories(e.target.value)}
-            placeholder="Categorias (vírgula)"
+            placeholder="Categorias separadas por vírgula (máx. 8)"
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
           />
           <select
@@ -1704,24 +1847,6 @@ export function NewPageWindow({
             <option value="published">Publicar agora</option>
             <option value="draft">Salvar como rascunho privado</option>
           </select>
-        </div>
-
-        <div className="flex justify-end gap-2 pt-2">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium dark:border-slate-700"
-          >
-            Cancelar
-          </button>
-          <button
-            type="submit"
-            disabled={busy || !title.trim()}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-60"
-          >
-            <FilePlus className="h-3.5 w-3.5" />
-            {busy ? 'Criando...' : 'Criar página'}
-          </button>
         </div>
       </div>
     </form>

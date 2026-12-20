@@ -33,6 +33,8 @@ interface DesktopMenusProps {
   publicUser: PublicUser | null;
   email: string;
   isAdmin: boolean;
+  isBureaucrat: boolean;
+  canManageUsers: boolean;
   pages: WikiPage[];
   notifications: AppNotification[];
   watchlistIds: string[];
@@ -57,6 +59,8 @@ export function DesktopMenus({
   publicUser,
   email,
   isAdmin,
+  isBureaucrat,
+  canManageUsers,
   pages,
   notifications,
   watchlistIds,
@@ -204,6 +208,24 @@ export function DesktopMenus({
               <Settings className="h-4 w-4 text-slate-500 dark:text-slate-400" />
               <span>Configurações da Wiki</span>
             </button>
+            <button
+              type="button"
+              onClick={() => launch('privacy')}
+              className={itemClass}
+            >
+              <Shield className="h-4 w-4 text-emerald-500" />
+              <span>Privacidade, LGPD & Leis UE</span>
+            </button>
+            {canManageUsers && (
+              <button
+                type="button"
+                onClick={() => launch('usermgmt')}
+                className={itemClass}
+              >
+                <Shield className="h-4 w-4 text-amber-500" />
+                <span>Gestão de Usuários</span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50/80 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
@@ -212,7 +234,7 @@ export function DesktopMenus({
                 {publicUser?.displayName || 'Colaborador'}
               </p>
               <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                {isAdmin ? 'Administrador' : 'Editor'}
+                {isAdmin ? 'Administrador' : isBureaucrat ? 'Burocrata' : 'Editor'}
               </p>
             </div>
             <button
@@ -329,6 +351,16 @@ export function DesktopMenus({
               <History className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
               <span className="truncate">Artigos Recentes</span>
             </button>
+            {canManageUsers && (
+              <button
+                type="button"
+                onClick={() => launch('usermgmt')}
+                className={itemClass}
+              >
+                <Shield className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                <span className="truncate">Gestão de Usuários (Admin/Burocrata)</span>
+              </button>
+            )}
             <div className="my-1.5 h-px bg-slate-200 dark:bg-slate-800" />
             <p className="px-3 pt-1 pb-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
               Acesso rápido
@@ -453,6 +485,14 @@ export function DesktopMenus({
               <Settings className="h-4 w-4 text-slate-500" />
               <span>Preferências e Exportação</span>
             </button>
+            <button
+              type="button"
+              onClick={() => launch('privacy')}
+              className={itemClass}
+            >
+              <Shield className="h-4 w-4 text-emerald-500" />
+              <span>Privacidade, LGPD & Leis UE</span>
+            </button>
           </div>
         </div>
       )}
@@ -485,10 +525,24 @@ export function DesktopMenus({
             <div className="flex items-center justify-between px-3 py-1.5 text-xs text-slate-500 dark:text-slate-400">
               <span className="inline-flex items-center gap-1.5">
                 <Shield className="h-3.5 w-3.5 text-sky-500" />
-                {isAdmin ? 'Administrador' : 'Editor verificado'}
+                {isAdmin
+                  ? 'Administrador'
+                  : isBureaucrat
+                  ? 'Burocrata'
+                  : 'Editor verificado'}
               </span>
               <span className="tabular-nums">{publicUser?.editsCount ?? 0} edições</span>
             </div>
+            {canManageUsers && (
+              <button
+                type="button"
+                onClick={() => launch('usermgmt')}
+                className={itemClass}
+              >
+                <Shield className="h-4 w-4 text-amber-500" />
+                <span>Gestão de Usuários</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => launch('settings')}

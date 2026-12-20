@@ -17,7 +17,6 @@ import {
   Trash2,
   RotateCcw,
   Eye,
-  SplitSquareHorizontal,
   ArrowLeft,
   List,
   Link2,
@@ -28,6 +27,7 @@ import {
 import type {
   PageDiscussion,
   PageRevision,
+  PublicUser,
   WikiNamespace,
   WikiPage,
   WikiPageStatus,
@@ -49,13 +49,16 @@ import {
   fetchPageRevisions,
   getUserVoteOnPage,
   incrementPageView,
+  isVerifiedLoggedInUser,
   subscribePageDiscussions,
   updateWikiPage,
 } from '../services/wikiService';
 import { WikiRenderer } from './WikiRenderer';
+import { RichWikiEditor } from './RichWikiEditor';
 
 interface WikiBrowserWindowProps {
   user: User;
+  publicUser?: PublicUser | null;
   isAdmin: boolean;
   page: WikiPage | undefined;
   allPages: WikiPage[];
@@ -72,6 +75,7 @@ type WikiTab = 'read' | 'talk' | 'edit' | 'history' | 'source';
 
 export function WikiBrowserWindow({
   user,
+  publicUser,
   isAdmin,
   page,
   allPages,
@@ -122,11 +126,9 @@ export function WikiBrowserWindow({
   const [editInfoboxEra, setEditInfoboxEra] = useState('');
   const [editInfoboxCode, setEditInfoboxCode] = useState('');
   const [editInfoboxBanner, setEditInfoboxBanner] = useState('');
-  const [splitPreview, setSplitPreview] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const viewedIdsRef = useRef<Set<string>>(new Set());
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const articleScrollRef = useRef<HTMLDivElement | null>(null);
 
   const pageId = page?.id;
@@ -249,8 +251,14 @@ export function WikiBrowserWindow({
       .slice(0, 8);
   }, [searchQuery, allPages]);
 
+  const isLoggedInEditor = isVerifiedLoggedInUser(user);
+  const accountStatus = publicUser?.status ?? 'active';
+  const isAccountRestricted = accountStatus !== 'active';
+
   const canEdit = Boolean(
     page &&
+      isLoggedInEditor &&
+      !isAccountRestricted &&
       (isAdmin ||
         page.status === 'published' ||
         (page.status === 'draft' && page.authorId === user.uid))
@@ -258,6 +266,8 @@ export function WikiBrowserWindow({
 
   const canDelete = Boolean(
     page &&
+      isLoggedInEditor &&
+      !isAccountRestricted &&
       (isAdmin || (page.status === 'draft' && page.authorId === user.uid))
   );
 
@@ -286,28 +296,6 @@ export function WikiBrowserWindow({
       </div>
     );
   }
-
-  const insertSnippet = (before: string, after = '') => {
-    const el = textareaRef.current;
-    if (!el) {
-      setEditContent((cur) => `${cur}\n${before}${after}`);
-      return;
-    }
-    const start = el.selectionStart;
-    const end = el.selectionEnd;
-    const selected = editContent.slice(start, end) || 'texto';
-    const next =
-      editContent.slice(0, start) +
-      before +
-      selected +
-      after +
-      editContent.slice(end);
-    setEditContent(next);
-    requestAnimationFrame(() => {
-      el.focus();
-      el.setSelectionRange(start + before.length, start + before.length + selected.length);
-    });
-  };
 
   const handleSaveEdit = async () => {
     if (!canEdit || !editTitle.trim()) return;
@@ -593,7 +581,7 @@ export function WikiBrowserWindow({
             >
               <button
                 type="button"
-                disabled={votingBusy}
+                disabled={votingBusy || !isLoggedInEditor || isAccountRestricted}
                 onClick={() => void handleVote(1)}
                 aria-label="Votar positivo"
                 className={`p-1.5 transition-colors ${
@@ -609,7 +597,7 @@ export function WikiBrowserWindow({
               </span>
               <button
                 type="button"
-                disabled={votingBusy}
+                disabled={votingBusy || !isLoggedInEditor || isAccountRestricted}
                 onClick={() => void handleVote(-1)}
                 aria-label="Votar negativo"
                 className={`p-1.5 transition-colors ${
@@ -937,38 +925,48 @@ export function WikiBrowserWindow({
               </p>
             </div>
 
-            <form
-              onSubmit={(e) => void handleAddDiscussion(e)}
-              className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/60"
-            >
-              <input
-                type="text"
-                value={talkTopic}
-                onChange={(e) => setTalkTopic(e.target.value)}
-                placeholder="Assunto / tópico"
-                maxLength={140}
-                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-              />
-              <textarea
-                value={talkBody}
-                onChange={(e) => setTalkBody(e.target.value)}
-                placeholder="Escreva sua observação ou proposta editorial..."
-                rows={4}
-                maxLength={4000}
-                required
-                className="w-full resize-y rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-              />
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  disabled={talkBusy || !talkBody.trim()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-sky-500 disabled:opacity-60"
-                >
-                  <MessageSquare className="h-3.5 w-3.5" />
-                  {talkBusy ? 'Enviando...' : 'Publicar comentário'}
-                </button>
+            {!isLoggedInEditor || isAccountRestricted ? (
+              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-900 dark:text-amber-200">
+                {accountStatus === 'banned'
+                  ? 'Sua conta está banida e impedida de editar ou comentar no Wiki Desktop.'
+                  : accountStatus === 'blocked'
+                  ? 'Sua conta está temporariamente bloqueada para edições e comentários.'
+                  : 'Apenas usuários conectados com conta Google verificada podem publicar comentários.'}
               </div>
-            </form>
+            ) : (
+              <form
+                onSubmit={(e) => void handleAddDiscussion(e)}
+                className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/80 p-4 dark:border-slate-800 dark:bg-slate-900/60"
+              >
+                <input
+                  type="text"
+                  value={talkTopic}
+                  onChange={(e) => setTalkTopic(e.target.value)}
+                  placeholder="Assunto / tópico"
+                  maxLength={140}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+                <textarea
+                  value={talkBody}
+                  onChange={(e) => setTalkBody(e.target.value)}
+                  placeholder="Escreva sua observação ou proposta editorial..."
+                  rows={4}
+                  maxLength={4000}
+                  required
+                  className="w-full resize-y rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={talkBusy || !talkBody.trim()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-sky-500 disabled:opacity-60"
+                  >
+                    <MessageSquare className="h-3.5 w-3.5" />
+                    {talkBusy ? 'Enviando...' : 'Publicar comentário'}
+                  </button>
+                </div>
+              </form>
+            )}
 
             {discussions.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-xs text-slate-500 dark:border-slate-700 dark:text-slate-400">
@@ -1022,14 +1020,6 @@ export function WikiBrowserWindow({
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setSplitPreview((p) => !p)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
-                >
-                  <SplitSquareHorizontal className="h-3.5 w-3.5" />
-                  {splitPreview ? 'Ocultar prévia' : 'Ver prévia'}
-                </button>
-                <button
-                  type="button"
                   disabled={saving || !editTitle.trim()}
                   onClick={() => void handleSaveEdit()}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-sky-500 disabled:opacity-60"
@@ -1071,95 +1061,14 @@ export function WikiBrowserWindow({
               className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
             />
 
-            {/* Wikitext Toolbar */}
-            <div className="flex flex-wrap items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 p-1.5 dark:border-slate-800 dark:bg-slate-900">
-              <button
-                type="button"
-                onClick={() => insertSnippet('== ', ' ==')}
-                className="rounded px-2 py-1 text-xs font-medium hover:bg-slate-200 dark:hover:bg-slate-800"
-              >
-                Seção
-              </button>
-              <button
-                type="button"
-                onClick={() => insertSnippet('=== ', ' ===')}
-                className="rounded px-2 py-1 text-xs font-medium hover:bg-slate-200 dark:hover:bg-slate-800"
-              >
-                Subseção
-              </button>
-              <button
-                type="button"
-                onClick={() => insertSnippet('**', '**')}
-                className="rounded px-2 py-1 text-xs font-bold hover:bg-slate-200 dark:hover:bg-slate-800"
-              >
-                B
-              </button>
-              <button
-                type="button"
-                onClick={() => insertSnippet('*', '*')}
-                className="rounded px-2 py-1 text-xs italic hover:bg-slate-200 dark:hover:bg-slate-800"
-              >
-                I
-              </button>
-              <button
-                type="button"
-                onClick={() => insertSnippet('[[', '|Texto do link]]')}
-                className="rounded px-2 py-1 text-xs font-medium hover:bg-slate-200 dark:hover:bg-slate-800"
-              >
-                Link
-              </button>
-              <button
-                type="button"
-                onClick={() => insertSnippet('[[note]]\n', '\n[[/note]]')}
-                className="rounded px-2 py-1 text-xs font-medium hover:bg-slate-200 dark:hover:bg-slate-800"
-              >
-                Nota
-              </button>
-              <button
-                type="button"
-                onClick={() => insertSnippet('[[warning]]\n', '\n[[/warning]]')}
-                className="rounded px-2 py-1 text-xs font-medium hover:bg-slate-200 dark:hover:bg-slate-800"
-              >
-                Aviso
-              </button>
-              <button
-                type="button"
-                onClick={() => insertSnippet('|| Coluna A || Coluna B ||\n|| ', ' || Valor ||')}
-                className="rounded px-2 py-1 text-xs font-medium hover:bg-slate-200 dark:hover:bg-slate-800"
-              >
-                Tabela
-              </button>
-              <button
-                type="button"
-                onClick={() => insertSnippet('```wikitext\n', '\n```')}
-                className="rounded px-2 py-1 font-mono-wiki text-xs hover:bg-slate-200 dark:hover:bg-slate-800"
-              >
-                {'</>'}
-              </button>
-            </div>
-
-            <div
-              className={`grid gap-4 ${
-                splitPreview ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'
-              }`}
-            >
-              <textarea
-                ref={textareaRef}
-                value={editContent}
-                onChange={(e) => setEditContent(e.target.value)}
-                rows={16}
-                className="min-h-[360px] w-full resize-y rounded-xl border border-slate-200 bg-white p-4 font-mono-wiki text-xs leading-relaxed text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              />
-              {splitPreview && (
-                <div className="min-h-[360px] overflow-y-auto rounded-xl border border-slate-200 bg-slate-50/50 p-4 dark:border-slate-800 dark:bg-slate-900/40">
-                  <WikiRenderer
-                    source={editContent}
-                    allPages={allPages}
-                    onNavigateSlug={onNavigateSlug}
-                  />
-                </div>
-              )}
-            </div>
+            <RichWikiEditor
+              value={editContent}
+              onChange={setEditContent}
+              allPages={allPages}
+              onNavigateSlug={onNavigateSlug}
+              minHeightClass="min-h-[380px]"
+              defaultViewMode="split"
+            />
 
             {/* Infobox Metadata Collapsible */}
             <div className="rounded-xl border border-slate-200 dark:border-slate-800">
