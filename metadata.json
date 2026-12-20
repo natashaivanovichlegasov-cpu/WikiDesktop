@@ -1,0 +1,6 @@
+{
+  "name": "WazzimaGiygg Core",
+  "description": "Wiki desktop colaborativa inspirada em Wikidot, MediaWiki e Fandom com autenticação Google e persistência em Firebase Firestore.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

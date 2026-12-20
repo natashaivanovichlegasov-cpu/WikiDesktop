@@ -1,0 +1,615 @@
+{
+  "entities": {
+    "PublicUser": {
+      "title": "PublicUser",
+      "description": "Public contributor profile without PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "role": {
+          "type": "string",
+          "enum": ["editor", "admin"]
+        },
+        "bio": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "editsCount": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "photoURL", "role", "bio", "editsCount", "updatedAt"]
+    },
+    "PrivateUser": {
+      "title": "PrivateUser",
+      "description": "Private user account data including email and desktop preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "wallpaper": {
+          "type": "string",
+          "enum": ["horizon", "archive", "slate", "midnight"]
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["dark", "light"]
+        },
+        "cookiesAccepted": {
+          "type": "boolean"
+        },
+        "watchlist": {
+          "type": "array"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "wallpaper", "theme", "cookiesAccepted", "watchlist", "updatedAt"]
+    },
+    "DesktopIcon": {
+      "title": "DesktopIcon",
+      "description": "Persisted coordinate position for a user's desktop shortcut icon.",
+      "type": "object",
+      "properties": {
+        "iconId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["iconId", "x", "y", "updatedAt"]
+    },
+    "WikiPage": {
+      "title": "WikiPage",
+      "description": "Encyclopedic wiki page combining Wikidot, MediaWiki, and Fandom metadata.",
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z0-9_\\-:]+$"
+        },
+        "namespace": {
+          "type": "string",
+          "enum": ["artigo", "arquivo", "lore", "guia", "sistema", "rascunho"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "infoboxTitle": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "infoboxType": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "infoboxStatus": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "infoboxOrigin": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "infoboxEra": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "infoboxCode": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "infoboxBanner": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "tags": {
+          "type": "array"
+        },
+        "categories": {
+          "type": "array"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["published", "draft", "protected", "archived"]
+        },
+        "rating": {
+          "type": "integer"
+        },
+        "revisionCount": {
+          "type": "integer"
+        },
+        "viewsCount": {
+          "type": "integer"
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "lastEditorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastEditorName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "slug",
+        "namespace",
+        "title",
+        "subtitle",
+        "summary",
+        "content",
+        "infoboxTitle",
+        "infoboxType",
+        "infoboxStatus",
+        "infoboxOrigin",
+        "infoboxEra",
+        "infoboxCode",
+        "infoboxBanner",
+        "tags",
+        "categories",
+        "status",
+        "rating",
+        "revisionCount",
+        "viewsCount",
+        "authorId",
+        "authorName",
+        "lastEditorId",
+        "lastEditorName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PageRevision": {
+      "title": "PageRevision",
+      "description": "Immutable historical revision snapshot of a wiki page.",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "revisionNumber": {
+          "type": "integer"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "editorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "editorName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["pageId", "revisionNumber", "title", "content", "summary", "editorId", "editorName", "createdAt"]
+    },
+    "PageDiscussion": {
+      "title": "PageDiscussion",
+      "description": "Discussion thread comment on a wiki page Talk tab.",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "authorPhoto": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "body": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["pageId", "authorId", "authorName", "authorPhoto", "topic", "body", "createdAt", "updatedAt"]
+    },
+    "PageVote": {
+      "title": "PageVote",
+      "description": "Wikidot-style upvote (+1) or downvote (-1) for a wiki page.",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "voterId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "value": {
+          "type": "integer",
+          "enum": [-1, 1]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["pageId", "voterId", "value", "updatedAt"]
+    },
+    "RecentChange": {
+      "title": "RecentChange",
+      "description": "Activity log entry for Special:RecentChanges.",
+      "type": "object",
+      "properties": {
+        "pageId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pageSlug": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "pageTitle": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "namespace": {
+          "type": "string",
+          "enum": ["artigo", "arquivo", "lore", "guia", "sistema", "rascunho"]
+        },
+        "action": {
+          "type": "string",
+          "enum": ["create", "edit", "comment", "vote", "status"]
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "editorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "editorName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "pageStatus": {
+          "type": "string",
+          "enum": ["published", "draft", "protected", "archived"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "pageId",
+        "pageSlug",
+        "pageTitle",
+        "namespace",
+        "action",
+        "summary",
+        "editorId",
+        "editorName",
+        "pageStatus",
+        "createdAt"
+      ]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "User notification displayed in the taskbar bell popup.",
+      "type": "object",
+      "properties": {
+        "recipientId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "pageId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["recipientId", "actorName", "title", "message", "pageId", "read", "createdAt"]
+    },
+    "SeedMeta": {
+      "title": "SeedMeta",
+      "description": "One-time bootstrap flag preventing duplicate wiki seeding.",
+      "type": "object",
+      "properties": {
+        "seededBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "version": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["seededBy", "version", "createdAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Marker document granting admin privileges.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        }
+      },
+      "required": ["uid"]
+    },
+    "ExtensionApp": {
+      "title": "ExtensionApp",
+      "description": "Editable application extension stored under sistema/extensões/extensões.",
+      "type": "object",
+      "properties": {
+        "extId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "fileType": {
+          "type": "string",
+          "enum": ["application"]
+        },
+        "folderPath": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "configJson": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "sourceCode": {
+          "type": "string",
+          "maxLength": 60000
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "extId",
+        "name",
+        "fileName",
+        "fileType",
+        "folderPath",
+        "version",
+        "category",
+        "description",
+        "enabled",
+        "configJson",
+        "sourceCode",
+        "authorId",
+        "authorName",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Server-managed administrator UID allowlist."
+    },
+    "/publicUsers/{uid}": {
+      "schema": { "$ref": "#/entities/PublicUser" },
+      "description": "Public contributor profiles (no email/PII)."
+    },
+    "/privateUsers/{uid}": {
+      "schema": { "$ref": "#/entities/PrivateUser" },
+      "description": "Private user email and desktop settings."
+    },
+    "/privateUsers/{uid}/desktopIcons/{iconId}": {
+      "schema": { "$ref": "#/entities/DesktopIcon" },
+      "description": "Persisted positions for desktop shortcut icons."
+    },
+    "/pages/{pageId}": {
+      "schema": { "$ref": "#/entities/WikiPage" },
+      "description": "Primary wiki pages with MediaWiki, Wikidot, and Fandom metadata."
+    },
+    "/pages/{pageId}/revisions/{revisionId}": {
+      "schema": { "$ref": "#/entities/PageRevision" },
+      "description": "Immutable revision history for diffing and rollback."
+    },
+    "/pages/{pageId}/discussions/{commentId}": {
+      "schema": { "$ref": "#/entities/PageDiscussion" },
+      "description": "Talk page discussion comments."
+    },
+    "/pages/{pageId}/votes/{voterUid}": {
+      "schema": { "$ref": "#/entities/PageVote" },
+      "description": "Wikidot-style page votes."
+    },
+    "/recentChanges/{changeId}": {
+      "schema": { "$ref": "#/entities/RecentChange" },
+      "description": "Recent changes audit feed."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Taskbar notifications scoped to recipientId."
+    },
+    "/seedMeta/{docId}": {
+      "schema": { "$ref": "#/entities/SeedMeta" },
+      "description": "Bootstrap marker document for initial wiki content seeding."
+    },
+    "/extensions/{extId}": {
+      "schema": { "$ref": "#/entities/ExtensionApp" },
+      "description": "Editable application extension files displayed in sistema/extensões/extensões."
+    }
+  }
+}

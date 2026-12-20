@@ -1,0 +1,1074 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  BookOpen,
+  Compass,
+  Archive,
+  History,
+  FilePlus,
+  Code2,
+  Users,
+  Settings,
+  RefreshCw,
+  Database,
+  FolderOpen,
+  Info,
+} from 'lucide-react';
+import { auth, googleProvider } from './lib/firebase';
+import { DEFAULT_DESKTOP_SHORTCUTS, WALLPAPERS } from './lib/assets';
+import {
+  seedInitialExtensionsIfMissing,
+  subscribeExtensions,
+} from './services/fileSystemService';
+import {
+  ensureUserProfiles,
+  isUserAdminEmail,
+  loadDesktopIcons,
+  markNotificationRead,
+  deleteNotification,
+  resetDesktopIcons,
+  saveDesktopIconPosition,
+  seedInitialWikiIfEmpty,
+  subscribeNotifications,
+  subscribePublicPages,
+  subscribeRecentChanges,
+  subscribeUserDrafts,
+  updatePrivatePreferences,
+} from './services/wikiService';
+import type {
+  AppNotification,
+  DesktopShortcutDef,
+  DesktopWindowState,
+  ExtensionApp,
+  PrivateUser,
+  PublicUser,
+  RecentChange,
+  ThemeMode,
+  WallpaperId,
+  WikiPage,
+  WindowKind,
+} from './types/wiki';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { CookieOverlay } from './components/CookieOverlay';
+import { LoginScreen } from './components/LoginScreen';
+import { DesktopWindow } from './components/DesktopWindow';
+import { Taskbar } from './components/Taskbar';
+import { DesktopMenus } from './components/DesktopMenus';
+import { WikiBrowserWindow } from './components/WikiBrowserWindow';
+import { NewPageWindow, SandboxWindow } from './components/SpecialToolsWindows';
+import { UnifiedFileExplorerWindow } from './components/UnifiedFileExplorerWindow';
+import { SystemPropertiesWindow } from './components/SystemPropertiesWindow';
+import { ShortcutPropertiesWindow } from './components/ShortcutPropertiesWindow';
+
+const COOKIE_STORAGE_KEY = 'wzzm_cookies_accepted';
+
+function shortcutIcon(kind: DesktopShortcutDef['icon']) {
+  switch (kind) {
+    case 'book':
+      return <BookOpen className="h-6 w-6 text-sky-300" />;
+    case 'compass':
+      return <Compass className="h-6 w-6 text-indigo-300" />;
+    case 'archive':
+      return <Archive className="h-6 w-6 text-amber-300" />;
+    case 'history':
+      return <History className="h-6 w-6 text-emerald-300" />;
+    case 'filePlus':
+      return <FilePlus className="h-6 w-6 text-cyan-300" />;
+    case 'code':
+      return <Code2 className="h-6 w-6 text-sky-200" />;
+    case 'users':
+      return <Users className="h-6 w-6 text-slate-200" />;
+    case 'settings':
+      return <Settings className="h-6 w-6 text-slate-300" />;
+    case 'database':
+      return <Database className="h-6 w-6 text-sky-300" />;
+    case 'folder':
+      return <FolderOpen className="h-6 w-6 text-amber-300" />;
+  }
+}
+
+function windowIcon(kind: WindowKind) {
+  switch (kind) {
+    case 'wiki':
+      return <BookOpen className="h-3.5 w-3.5" />;
+    case 'explorer':
+      return <Compass className="h-3.5 w-3.5" />;
+    case 'recent':
+      return <History className="h-3.5 w-3.5" />;
+    case 'contributors':
+      return <Users className="h-3.5 w-3.5" />;
+    case 'sandbox':
+      return <Code2 className="h-3.5 w-3.5" />;
+    case 'settings':
+      return <Settings className="h-3.5 w-3.5" />;
+    case 'newpage':
+      return <FilePlus className="h-3.5 w-3.5" />;
+    case 'dbbrowser':
+      return <Database className="h-3.5 w-3.5" />;
+    case 'filebrowser':
+      return <FolderOpen className="h-3.5 w-3.5" />;
+    case 'properties':
+      return <Info className="h-3.5 w-3.5" />;
+  }
+}
+
+function DesktopOSApp() {
+  const [cookiesAccepted, setCookiesAccepted] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(COOKIE_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+
+  const [publicUser, setPublicUser] = useState<PublicUser | null>(null);
+  const [privateUser, setPrivateUser] = useState<PrivateUser | null>(null);
+  const [wallpaper, setWallpaper] = useState<WallpaperId>('horizon');
+  const [theme, setTheme] = useState<ThemeMode>('dark');
+
+  const [pages, setPages] = useState<WikiPage[]>([]);
+  const [drafts, setDrafts] = useState<WikiPage[]>([]);
+  const [extensions, setExtensions] = useState<ExtensionApp[]>([]);
+  const [recentChanges, setRecentChanges] = useState<RecentChange[]>([]);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [dataLoading, setDataLoading] = useState(true);
+
+  const [iconPositions, setIconPositions] = useState<Record<string, { x: number; y: number }>>(() => {
+    const initial: Record<string, { x: number; y: number }> = {};
+    for (const s of DEFAULT_DESKTOP_SHORTCUTS) {
+      initial[s.id] = { x: s.defaultX, y: s.defaultY };
+    }
+    return initial;
+  });
+
+  const [windows, setWindows] = useState<DesktopWindowState[]>([]);
+  const [activeWindowId, setActiveWindowId] = useState<string | null>(null);
+  const [activeMenu, setActiveMenu] = useState<
+    'start' | 'admin' | 'tools' | 'user' | 'notifications' | null
+  >(null);
+  const [selectedIconId, setSelectedIconId] = useState<string | null>(null);
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    targetShortcut?: DesktopShortcutDef;
+  } | null>(null);
+  const [newPageHint, setNewPageHint] = useState<string>('');
+
+  const zCounterRef = useRef(100);
+  const initialWindowOpenedRef = useRef(false);
+  const iconDragRef = useRef<{
+    id: string;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    moved: boolean;
+  } | null>(null);
+
+  const isAdmin = isUserAdminEmail(user) || publicUser?.role === 'admin';
+
+  // Sync Tailwind dark mode class on <html>
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'dark') root.classList.add('dark');
+    else root.classList.remove('dark');
+  }, [theme]);
+
+  // Listen to Firebase Auth state
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (u) => {
+      setUser(u);
+      setAuthReady(true);
+      if (!u) {
+        setPublicUser(null);
+        setPrivateUser(null);
+        setPages([]);
+        setDrafts([]);
+        setExtensions([]);
+        setRecentChanges([]);
+        setNotifications([]);
+        setWindows([]);
+        initialWindowOpenedRef.current = false;
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Bootstrap user profile, seed once, load icon coords, attach live listeners
+  useEffect(() => {
+    if (!authReady || !user || user.isAnonymous || !user.uid) return;
+    let active = true;
+    setDataLoading(true);
+
+    const bootstrap = async () => {
+      try {
+        const { publicUser: pub, privateUser: priv } = await ensureUserProfiles(user);
+        if (!active) return;
+        setPublicUser(pub);
+        setPrivateUser(priv);
+        setWallpaper(priv.wallpaper);
+        setTheme(priv.theme);
+
+        await seedInitialWikiIfEmpty(user);
+        await seedInitialExtensionsIfMissing(user);
+        const coords = await loadDesktopIcons(user.uid);
+        if (!active) return;
+        if (Object.keys(coords).length > 0) {
+          setIconPositions((prev) => {
+            const merged = { ...prev };
+            for (const [id, c] of Object.entries(coords)) {
+              merged[id] = { x: c.x, y: c.y };
+            }
+            return merged;
+          });
+        }
+      } catch (err) {
+        console.error('Erro ao inicializar perfil/acervo:', err);
+      }
+    };
+
+    void bootstrap();
+
+    const unsubPages = subscribePublicPages(
+      (list) => {
+        setPages(list);
+        setDataLoading(false);
+        if (!initialWindowOpenedRef.current && list.length > 0) {
+          initialWindowOpenedRef.current = true;
+          const home = list.find((p) => p.slug === 'inicio') ?? list[0];
+          openWindow('wiki', { pageId: home.id });
+        }
+      },
+      () => setDataLoading(false)
+    );
+    const unsubDrafts = subscribeUserDrafts(user.uid, setDrafts);
+    const unsubExtensions = subscribeExtensions(setExtensions);
+    const unsubChanges = subscribeRecentChanges(setRecentChanges);
+    const unsubNotifs = subscribeNotifications(user.uid, setNotifications);
+
+    return () => {
+      active = false;
+      unsubPages();
+      unsubDrafts();
+      unsubExtensions();
+      unsubChanges();
+      unsubNotifs();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authReady, user?.uid]);
+
+  const allAccessiblePages = [...pages, ...drafts];
+
+  const openWindow = useCallback(
+    (
+      kind: WindowKind,
+      opts?: {
+        pageId?: string;
+        initialTab?: 'read' | 'talk' | 'edit' | 'history' | 'source';
+        explorerFilter?: 'all' | 'categories' | 'tags' | 'drafts' | 'watchlist';
+        slugHint?: string;
+        initialPath?: string;
+        shortcutId?: string;
+      }
+    ) => {
+      if (opts?.slugHint !== undefined) setNewPageHint(opts.slugHint);
+      const nextZ = ++zCounterRef.current;
+
+      // Unify all OS-style browsers into a single 'filebrowser' window rooted at 'raiz'
+      let effectiveKind: WindowKind = kind;
+      let resolvedPath: string | undefined = opts?.initialPath;
+
+      if (kind === 'dbbrowser') {
+        effectiveKind = 'filebrowser';
+        resolvedPath = opts?.initialPath || 'firebase';
+      } else if (kind === 'explorer') {
+        effectiveKind = 'filebrowser';
+        if (opts?.explorerFilter === 'categories') resolvedPath = 'indice/categorias';
+        else if (opts?.explorerFilter === 'tags') resolvedPath = 'indice/tags';
+        else if (opts?.explorerFilter === 'drafts') resolvedPath = 'indice/rascunhos';
+        else if (opts?.explorerFilter === 'watchlist') resolvedPath = 'indice/vigias';
+        else resolvedPath = opts?.initialPath || 'indice';
+      } else if (kind === 'recent') {
+        effectiveKind = 'filebrowser';
+        resolvedPath = opts?.initialPath || 'artigos-recentes';
+      } else if (kind === 'contributors') {
+        effectiveKind = 'filebrowser';
+        resolvedPath = opts?.initialPath || 'contribuidores';
+      } else if (kind === 'settings') {
+        effectiveKind = 'filebrowser';
+        if (opts?.initialPath === 'administracao/configuracoes') resolvedPath = 'configuracoes';
+        else if (opts?.initialPath === 'administracao/usuario') resolvedPath = 'usuario';
+        else if (opts?.initialPath === 'administracao') resolvedPath = 'raiz';
+        else resolvedPath = opts?.initialPath || 'configuracoes';
+      } else if (kind === 'filebrowser') {
+        resolvedPath = opts?.initialPath || 'raiz';
+      }
+
+      setWindows((prev) => {
+        // Reuse existing non-wiki tool window if already open
+        if (effectiveKind !== 'wiki' && effectiveKind !== 'newpage') {
+          const existing = prev.find((w) => w.kind === effectiveKind);
+          if (existing) {
+            setActiveWindowId(existing.id);
+            return prev.map((w) =>
+              w.id === existing.id
+                ? {
+                    ...w,
+                    minimized: false,
+                    zIndex: nextZ,
+                    explorerFilter: opts?.explorerFilter ?? w.explorerFilter,
+                    initialPath: resolvedPath ?? w.initialPath,
+                    shortcutId:
+                      effectiveKind === 'properties' ? opts?.shortcutId : w.shortcutId,
+                    title:
+                      effectiveKind === 'properties'
+                        ? opts?.shortcutId
+                          ? `Propriedades — ${
+                              DEFAULT_DESKTOP_SHORTCUTS.find(
+                                (s) => s.id === opts.shortcutId
+                              )?.label || 'Atalho'
+                            }`
+                          : 'Propriedades — sistema'
+                        : w.title,
+                  }
+                : w
+            );
+          }
+        }
+
+        // Reuse existing wiki window when opening a wiki page
+        if (effectiveKind === 'wiki') {
+          const existingWiki = prev.find((w) => w.kind === 'wiki');
+          const targetPage =
+            allAccessiblePages.find((p) => p.id === opts?.pageId) ??
+            pages.find((p) => p.slug === 'inicio') ??
+            pages[0];
+          const title = targetPage?.title || 'Wiki Not Pédia';
+          if (existingWiki && !existingWiki.minimized) {
+            setActiveWindowId(existingWiki.id);
+            return prev.map((w) =>
+              w.id === existingWiki.id
+                ? {
+                    ...w,
+                    title,
+                    pageId: targetPage?.id ?? opts?.pageId ?? w.pageId,
+                    initialTab: opts?.initialTab ?? 'read',
+                    minimized: false,
+                    zIndex: nextZ,
+                  }
+                : w
+            );
+          }
+          if (existingWiki) {
+            setActiveWindowId(existingWiki.id);
+            return prev.map((w) =>
+              w.id === existingWiki.id
+                ? {
+                    ...w,
+                    title,
+                    pageId: targetPage?.id ?? opts?.pageId ?? w.pageId,
+                    initialTab: opts?.initialTab ?? 'read',
+                    minimized: false,
+                    zIndex: nextZ,
+                  }
+                : w
+            );
+          }
+        }
+
+        const vw = window.innerWidth;
+        const vh = window.innerHeight - 48;
+        const offset = (prev.length % 5) * 26;
+
+        const defaults: Record<WindowKind, { title: string; w: number; h: number }> = {
+          wiki: { title: 'Wiki Not Pédia', w: Math.min(1080, vw - 120), h: Math.min(680, vh - 48) },
+          explorer: { title: 'Índice & Categorias', w: Math.min(860, vw - 120), h: Math.min(560, vh - 72) },
+          recent: { title: 'Mudanças Recentes', w: Math.min(720, vw - 120), h: Math.min(520, vh - 72) },
+          contributors: { title: 'Contribuidores', w: Math.min(680, vw - 120), h: Math.min(480, vh - 80) },
+          sandbox: { title: 'Laboratório Wikitext', w: Math.min(920, vw - 100), h: Math.min(560, vh - 72) },
+          settings: { title: 'Configurações do Desktop', w: Math.min(700, vw - 120), h: Math.min(560, vh - 72) },
+          newpage: { title: 'Nova Página', w: Math.min(760, vw - 120), h: Math.min(580, vh - 72) },
+          dbbrowser: { title: 'Banco Firebase — Administração', w: Math.min(980, vw - 100), h: Math.min(620, vh - 60) },
+          filebrowser: { title: 'Navegador de Arquivos', w: Math.min(1020, vw - 96), h: Math.min(640, vh - 56) },
+          properties: { title: 'Propriedades — sistema', w: Math.min(720, vw - 96), h: Math.min(600, vh - 56) },
+        };
+
+        const d = defaults[effectiveKind];
+        const width = Math.max(380, d.w);
+        const height = Math.max(300, d.h);
+        const x = Math.max(24, Math.min(vw - width - 24, Math.round((vw - width) / 2) + offset + (effectiveKind === 'wiki' ? 60 : 0)));
+        const y = Math.max(18, Math.min(vh - height - 18, Math.round((vh - height) / 2) + offset - 8));
+
+        const id = `win-${effectiveKind}-${Date.now()}`;
+        const pageObj =
+          effectiveKind === 'wiki'
+            ? allAccessiblePages.find((p) => p.id === opts?.pageId) ??
+              pages.find((p) => p.slug === 'inicio') ??
+              pages[0]
+            : undefined;
+
+        const shortcutMeta =
+          effectiveKind === 'properties' && opts?.shortcutId
+            ? DEFAULT_DESKTOP_SHORTCUTS.find((s) => s.id === opts.shortcutId)
+            : undefined;
+
+        const newWin: DesktopWindowState = {
+          id,
+          kind: effectiveKind,
+          title:
+            pageObj?.title ??
+            (effectiveKind === 'properties'
+              ? shortcutMeta
+                ? `Propriedades — ${shortcutMeta.label}`
+                : 'Propriedades — sistema'
+              : d.title),
+          x,
+          y,
+          width,
+          height,
+          zIndex: nextZ,
+          minimized: false,
+          maximized: vw < 768,
+          pageId: pageObj?.id ?? opts?.pageId,
+          initialTab: opts?.initialTab ?? 'read',
+          explorerFilter: opts?.explorerFilter ?? 'all',
+          initialPath: resolvedPath,
+          shortcutId: effectiveKind === 'properties' ? opts?.shortcutId : undefined,
+        };
+        setActiveWindowId(id);
+        return [...prev, newWin];
+      });
+    },
+    [allAccessiblePages, pages]
+  );
+
+  const handleNavigateSlug = useCallback(
+    (slugOrTitle: string) => {
+      const lower = slugOrTitle.trim().toLowerCase();
+      const found = allAccessiblePages.find(
+        (p) =>
+          p.slug.toLowerCase() === lower ||
+          p.title.toLowerCase() === lower ||
+          p.slug.toLowerCase().endsWith(`:${lower}`)
+      );
+      if (found) {
+        openWindow('wiki', { pageId: found.id });
+      } else {
+        openWindow('newpage', { slugHint: slugOrTitle });
+      }
+    },
+    [allAccessiblePages, openWindow]
+  );
+
+  const handleAcceptCookies = () => {
+    try {
+      window.localStorage.setItem(COOKIE_STORAGE_KEY, 'true');
+    } catch {
+      // Ignore storage quota issues
+    }
+    setCookiesAccepted(true);
+  };
+
+  const handleGoogleLogin = async () => {
+    setLoginLoading(true);
+    setLoginError(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível concluir o login com Google.';
+      setLoginError(message);
+    } finally {
+      setLoginLoading(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await signOut(auth);
+  };
+
+  const handleFocusWindow = (id: string) => {
+    const nextZ = ++zCounterRef.current;
+    setActiveWindowId(id);
+    setWindows((prev) =>
+      prev.map((w) => (w.id === id ? { ...w, zIndex: nextZ, minimized: false } : w))
+    );
+  };
+
+  const handleCloseWindow = (id: string) => {
+    setWindows((prev) => {
+      const next = prev.filter((w) => w.id !== id);
+      if (activeWindowId === id) {
+        const top = next.filter((w) => !w.minimized).sort((a, b) => b.zIndex - a.zIndex)[0];
+        setActiveWindowId(top?.id ?? null);
+      }
+      return next;
+    });
+  };
+
+  const handleMinimizeWindow = (id: string) => {
+    setWindows((prev) => prev.map((w) => (w.id === id ? { ...w, minimized: true } : w)));
+    if (activeWindowId === id) setActiveWindowId(null);
+  };
+
+  const handleToggleMaximize = (id: string) => {
+    setWindows((prev) =>
+      prev.map((w) => (w.id === id ? { ...w, maximized: !w.maximized } : w))
+    );
+  };
+
+  const handleMoveResize = (
+    id: string,
+    rect: { x: number; y: number; width: number; height: number }
+  ) => {
+    setWindows((prev) => prev.map((w) => (w.id === id ? { ...w, ...rect } : w)));
+  };
+
+  const handleTaskbarWindowClick = (id: string) => {
+    const target = windows.find((w) => w.id === id);
+    if (!target) return;
+    if (!target.minimized && activeWindowId === id) {
+      handleMinimizeWindow(id);
+    } else {
+      handleFocusWindow(id);
+    }
+  };
+
+  const handleShowAllWindows = () => {
+    setWindows((prev) => {
+      const anyVisible = prev.some((w) => !w.minimized);
+      if (anyVisible && prev.length > 0 && prev.every((w) => !w.minimized)) {
+        return prev.map((w) => ({ ...w, minimized: true }));
+      }
+      return prev.map((w) => ({ ...w, minimized: false }));
+    });
+  };
+
+  const handleToggleWatchlist = async (pageId: string) => {
+    if (!user || !privateUser) return;
+    const exists = privateUser.watchlist.includes(pageId);
+    const nextList = exists
+      ? privateUser.watchlist.filter((id) => id !== pageId)
+      : [...privateUser.watchlist, pageId];
+    setPrivateUser({ ...privateUser, watchlist: nextList });
+    await updatePrivatePreferences(user.uid, { watchlist: nextList }, privateUser);
+  };
+
+  const handleChangeWallpaper = async (wp: WallpaperId) => {
+    setWallpaper(wp);
+    if (user && privateUser) {
+      const next = { ...privateUser, wallpaper: wp };
+      setPrivateUser(next);
+      await updatePrivatePreferences(user.uid, { wallpaper: wp }, privateUser);
+    }
+  };
+
+  const handleChangeTheme = async (nextTheme: ThemeMode) => {
+    setTheme(nextTheme);
+    if (user && privateUser) {
+      const next = { ...privateUser, theme: nextTheme };
+      setPrivateUser(next);
+      await updatePrivatePreferences(user.uid, { theme: nextTheme }, privateUser);
+    }
+  };
+
+  const handleResetIcons = async () => {
+    const fresh: Record<string, { x: number; y: number }> = {};
+    for (const s of DEFAULT_DESKTOP_SHORTCUTS) {
+      fresh[s.id] = { x: s.defaultX, y: s.defaultY };
+    }
+    setIconPositions(fresh);
+    if (user) {
+      await resetDesktopIcons(
+        user.uid,
+        DEFAULT_DESKTOP_SHORTCUTS.map((s) => s.id)
+      );
+    }
+  };
+
+  // Draggable desktop icon handlers
+  const handleIconPointerDown = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    shortcut: DesktopShortcutDef
+  ) => {
+    e.stopPropagation();
+    setSelectedIconId(shortcut.id);
+    setActiveMenu(null);
+    setContextMenu(null);
+    const pos = iconPositions[shortcut.id] ?? {
+      x: shortcut.defaultX,
+      y: shortcut.defaultY,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    iconDragRef.current = {
+      id: shortcut.id,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: pos.x,
+      origY: pos.y,
+      moved: false,
+    };
+  };
+
+  const handleIconPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const st = iconDragRef.current;
+    if (!st) return;
+    const dx = e.clientX - st.startX;
+    const dy = e.clientY - st.startY;
+    if (Math.abs(dx) > 5 || Math.abs(dy) > 5) st.moved = true;
+    if (!st.moved) return;
+    const maxX = window.innerWidth - 96;
+    const maxY = window.innerHeight - 136;
+    setIconPositions((prev) => ({
+      ...prev,
+      [st.id]: {
+        x: Math.max(8, Math.min(maxX, st.origX + dx)),
+        y: Math.max(8, Math.min(maxY, st.origY + dy)),
+      },
+    }));
+  };
+
+  const handleIconPointerUp = (shortcut: DesktopShortcutDef) => {
+    const st = iconDragRef.current;
+    iconDragRef.current = null;
+    if (!st) return;
+    if (st.moved && user) {
+      const pos = iconPositions[shortcut.id];
+      if (pos) {
+        void saveDesktopIconPosition(user.uid, shortcut.id, pos.x, pos.y);
+      }
+    }
+  };
+
+  const launchShortcut = (shortcut: DesktopShortcutDef) => {
+    if (shortcut.actionKind === 'wiki' && shortcut.pageSlug) {
+      handleNavigateSlug(shortcut.pageSlug);
+    } else {
+      openWindow(shortcut.actionKind, {
+        explorerFilter: shortcut.explorerFilter,
+        initialPath: shortcut.initialPath,
+      });
+    }
+  };
+
+  if (!cookiesAccepted) {
+    return <CookieOverlay onAccept={handleAcceptCookies} />;
+  }
+
+  if (!authReady) {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-[#0b111c] text-sm text-slate-300">
+        Iniciando WazzimaGiygg Core...
+      </div>
+    );
+  }
+
+  if (!user || user.isAnonymous || !user.uid) {
+    return (
+      <LoginScreen
+        onLogin={() => void handleGoogleLogin()}
+        loading={loginLoading}
+        error={loginError}
+      />
+    );
+  }
+
+  const wp = WALLPAPERS[wallpaper];
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
+  return (
+    <div
+      id="desktop"
+      className={`relative h-full w-full overflow-hidden select-none ${wp.className}`}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setActiveMenu(null);
+        setContextMenu({
+          x: Math.min(e.clientX, window.innerWidth - 220),
+          y: Math.min(e.clientY, window.innerHeight - 220),
+        });
+      }}
+      onClick={() => {
+        setSelectedIconId(null);
+        setContextMenu(null);
+      }}
+    >
+      {/* Wallpaper Backdrop */}
+      {wp.image && (
+        <img
+          src={wp.image}
+          alt={wp.label}
+          referrerPolicy="no-referrer"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+        />
+      )}
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-950/25 via-transparent to-slate-950/45" />
+
+      {/* Desktop Shortcut Icons Area */}
+      <main id="desktop-area" className="desktop-area relative h-[calc(100%-48px)] w-full">
+        {DEFAULT_DESKTOP_SHORTCUTS.map((s) => {
+          const pos = iconPositions[s.id] ?? { x: s.defaultX, y: s.defaultY };
+          const selected = selectedIconId === s.id;
+          return (
+            <button
+              key={s.id}
+              type="button"
+              style={{ left: pos.x, top: pos.y }}
+              onPointerDown={(e) => handleIconPointerDown(e, s)}
+              onPointerMove={handleIconPointerMove}
+              onPointerUp={() => handleIconPointerUp(s)}
+              onDoubleClick={() => launchShortcut(s)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setSelectedIconId(s.id);
+                setActiveMenu(null);
+                setContextMenu({
+                  x: Math.min(e.clientX, window.innerWidth - 230),
+                  y: Math.min(e.clientY, window.innerHeight - 240),
+                  targetShortcut: s,
+                });
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') launchShortcut(s);
+              }}
+              className={`absolute flex w-24 flex-col items-center gap-1.5 rounded-xl p-2 text-center transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
+                selected
+                  ? 'bg-sky-500/25 ring-1 ring-sky-400/50'
+                  : 'hover:bg-white/10'
+              }`}
+            >
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/15 bg-slate-900/65 shadow-lg backdrop-blur-md">
+                {shortcutIcon(s.icon)}
+              </div>
+              <span className="line-clamp-2 text-[11px] font-medium leading-tight text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
+                {s.label}
+              </span>
+            </button>
+          );
+        })}
+
+        {dataLoading && windows.length === 0 && (
+          <div className="pointer-events-none absolute right-6 bottom-6 inline-flex items-center gap-2 rounded-lg border border-white/15 bg-slate-900/75 px-3.5 py-2 text-xs text-slate-200 backdrop-blur-md">
+            <RefreshCw className="h-3.5 w-3.5 animate-spin text-sky-400" />
+            Sincronizando acervo Firebase...
+          </div>
+        )}
+      </main>
+
+      {/* Open Floating Windows */}
+      {windows.map((win) => {
+        const isActive = activeWindowId === win.id;
+        return (
+          <DesktopWindow
+            key={win.id}
+            win={win}
+            isActive={isActive}
+            icon={windowIcon(win.kind)}
+            onFocus={handleFocusWindow}
+            onClose={handleCloseWindow}
+            onMinimize={handleMinimizeWindow}
+            onToggleMaximize={handleToggleMaximize}
+            onMoveResize={handleMoveResize}
+          >
+            {win.kind === 'wiki' && (
+              <WikiBrowserWindow
+                user={user}
+                isAdmin={isAdmin}
+                page={allAccessiblePages.find((p) => p.id === win.pageId)}
+                allPages={allAccessiblePages}
+                watchlistIds={privateUser?.watchlist ?? []}
+                initialTab={win.initialTab}
+                onNavigatePage={(pageId) => {
+                  const p = allAccessiblePages.find((x) => x.id === pageId);
+                  setWindows((prev) =>
+                    prev.map((w) =>
+                      w.id === win.id
+                        ? { ...w, pageId, title: p?.title || 'Wiki Not Pédia' }
+                        : w
+                    )
+                  );
+                }}
+                onNavigateSlug={handleNavigateSlug}
+                onToggleWatchlist={(pageId) => void handleToggleWatchlist(pageId)}
+                onCreateMissingPage={(slugHint) =>
+                  openWindow('newpage', { slugHint })
+                }
+                onPageDeleted={() => {
+                  const home = pages.find((p) => p.slug === 'inicio') ?? pages[0];
+                  if (home) {
+                    setWindows((prev) =>
+                      prev.map((w) =>
+                        w.id === win.id
+                          ? { ...w, pageId: home.id, title: home.title }
+                          : w
+                      )
+                    );
+                  } else {
+                    handleCloseWindow(win.id);
+                  }
+                }}
+              />
+            )}
+
+            {win.kind === 'sandbox' && (
+              <SandboxWindow
+                allPages={allAccessiblePages}
+                onNavigateSlug={handleNavigateSlug}
+              />
+            )}
+
+            {win.kind === 'newpage' && (
+              <NewPageWindow
+                user={user}
+                initialSlugHint={newPageHint}
+                onCreated={(pageId) => {
+                  handleCloseWindow(win.id);
+                  openWindow('wiki', { pageId });
+                }}
+                onCancel={() => handleCloseWindow(win.id)}
+              />
+            )}
+
+            {win.kind === 'filebrowser' && (
+              <UnifiedFileExplorerWindow
+                user={user}
+                isAdmin={isAdmin}
+                publicUser={publicUser}
+                wallpaper={wallpaper}
+                theme={theme}
+                initialPath={win.initialPath || 'raiz'}
+                extensions={extensions}
+                pages={pages}
+                drafts={drafts}
+                recentChanges={recentChanges}
+                watchlistIds={privateUser?.watchlist ?? []}
+                notifications={notifications}
+                onRefreshExtensions={() => {
+                  void seedInitialExtensionsIfMissing(user);
+                }}
+                onOpenWikiPage={(pageId) => openWindow('wiki', { pageId })}
+                onOpenNewPage={() => openWindow('newpage')}
+                onOpenSandbox={() => openWindow('sandbox')}
+                onOpenSystemProperties={() => openWindow('properties')}
+                onChangeWallpaper={(wpId) => void handleChangeWallpaper(wpId)}
+                onChangeTheme={(t) => void handleChangeTheme(t)}
+                onResetIcons={() => void handleResetIcons()}
+                onProfileUpdated={(displayName, bio) =>
+                  setPublicUser((cur) =>
+                    cur ? { ...cur, displayName, bio } : cur
+                  )
+                }
+                onToggleWatchlist={(pageId) => void handleToggleWatchlist(pageId)}
+                onMarkNotifRead={(id) => void markNotificationRead(id)}
+                onDeleteNotif={(id) => void deleteNotification(id)}
+                onLogout={() => void handleLogout()}
+              />
+            )}
+
+            {win.kind === 'properties' &&
+              (() => {
+                const targetShortcut = win.shortcutId
+                  ? DEFAULT_DESKTOP_SHORTCUTS.find((s) => s.id === win.shortcutId)
+                  : undefined;
+                if (targetShortcut) {
+                  const pos = iconPositions[targetShortcut.id] ?? {
+                    x: targetShortcut.defaultX,
+                    y: targetShortcut.defaultY,
+                  };
+                  return (
+                    <ShortcutPropertiesWindow
+                      shortcut={targetShortcut}
+                      position={pos}
+                      onLaunch={() => launchShortcut(targetShortcut)}
+                      onClose={() => handleCloseWindow(win.id)}
+                    />
+                  );
+                }
+                return (
+                  <SystemPropertiesWindow
+                    extensionsCount={extensions.length}
+                    pagesCount={pages.length}
+                    onOpenSystemFolder={() =>
+                      openWindow('filebrowser', { initialPath: 'sistema' })
+                    }
+                    onClose={() => handleCloseWindow(win.id)}
+                  />
+                );
+              })()}
+          </DesktopWindow>
+        );
+      })}
+
+      {/* Desktop Context Menu */}
+      {contextMenu && (
+        <div
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          className="fixed z-[960] w-56 overflow-hidden rounded-xl border border-slate-300/80 bg-white/95 p-1.5 text-xs text-slate-900 shadow-2xl backdrop-blur-xl dark:border-slate-700/80 dark:bg-slate-900/95 dark:text-slate-100"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {contextMenu.targetShortcut ? (
+            <>
+              <div className="truncate px-2.5 py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                {contextMenu.targetShortcut.label}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = contextMenu.targetShortcut!;
+                  launchShortcut(target);
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <FolderOpen className="h-3.5 w-3.5 text-amber-500" />
+                Abrir
+              </button>
+              <div className="my-1 h-px bg-slate-200 dark:bg-slate-800" />
+              <button
+                type="button"
+                onClick={() => {
+                  const target = contextMenu.targetShortcut!;
+                  const isSystemFolder =
+                    target.id === 'system-folder' ||
+                    target.initialPath === 'sistema' ||
+                    target.label.toLowerCase() === 'sistema';
+                  if (isSystemFolder) {
+                    openWindow('properties');
+                  } else {
+                    openWindow('properties', { shortcutId: target.id });
+                  }
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Info className="h-3.5 w-3.5 text-sky-500" />
+                Propriedades
+              </button>
+              <div className="my-1 h-px bg-slate-200 dark:bg-slate-800" />
+              <button
+                type="button"
+                onClick={() => {
+                  void handleResetIcons();
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <RefreshCw className="h-3.5 w-3.5 text-slate-400" />
+                Organizar ícones
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  openWindow('newpage');
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <FilePlus className="h-3.5 w-3.5 text-sky-500" />
+                Nova página na wiki
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  openWindow('filebrowser', { initialPath: 'raiz' });
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <FolderOpen className="h-3.5 w-3.5 text-amber-500" />
+                Navegador de Arquivos (Raiz)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  openWindow('explorer');
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Compass className="h-3.5 w-3.5 text-indigo-500" />
+                Abrir Índice Geral
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void handleResetIcons();
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <RefreshCw className="h-3.5 w-3.5 text-slate-400" />
+                Organizar ícones
+              </button>
+              <div className="my-1 h-px bg-slate-200 dark:bg-slate-800" />
+              <button
+                type="button"
+                onClick={() => {
+                  openWindow('settings');
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Settings className="h-3.5 w-3.5 text-slate-400" />
+                Personalizar desktop
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Taskbar Popups */}
+      <DesktopMenus
+        activeMenu={activeMenu}
+        onClose={() => setActiveMenu(null)}
+        publicUser={publicUser}
+        email={user.email || ''}
+        isAdmin={isAdmin}
+        pages={pages}
+        notifications={notifications}
+        watchlistIds={privateUser?.watchlist ?? []}
+        onOpenWindow={(kind, opts) => openWindow(kind, opts)}
+        onLogout={() => void handleLogout()}
+        onResetIcons={() => void handleResetIcons()}
+        onMarkNotifRead={(id) => void markNotificationRead(id)}
+        onDeleteNotif={(id) => void deleteNotification(id)}
+      />
+
+      {/* Taskbar */}
+      <Taskbar
+        windows={windows}
+        activeWindowId={activeWindowId}
+        activeMenu={activeMenu}
+        unreadCount={unreadCount}
+        theme={theme}
+        onToggleMenu={(m) => setActiveMenu((cur) => (cur === m ? null : m))}
+        onTaskbarWindowClick={handleTaskbarWindowClick}
+        onShowAllWindows={handleShowAllWindows}
+        onToggleTheme={() => void handleChangeTheme(theme === 'dark' ? 'light' : 'dark')}
+      />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <DesktopOSApp />
+    </ErrorBoundary>
+  );
+}

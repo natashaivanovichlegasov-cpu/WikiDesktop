@@ -1,0 +1,537 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Global Helpers
+    // ------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 1 && slug.size() <= 120 && slug.matches('^[a-zA-Z0-9_\\-:]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'natashaivanovichlegasov@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isValidStringList(listVal, maxLen) {
+      return listVal is list
+        && listVal.size() <= maxLen
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 60));
+    }
+
+    function isValidNamespace(ns) {
+      return ns in ['artigo', 'arquivo', 'lore', 'guia', 'sistema', 'rascunho'];
+    }
+
+    function isValidPageStatus(st) {
+      return st in ['published', 'draft', 'protected', 'archived'];
+    }
+
+    // ------------------------------------------------------------------
+    // Validation Blueprints
+    // ------------------------------------------------------------------
+    function isValidPublicUser(data, uid) {
+      return data.keys().hasAll(['uid', 'displayName', 'photoURL', 'role', 'bio', 'editsCount', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'role', 'bio', 'editsCount', 'updatedAt'])
+        && data.uid == uid
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
+        && data.photoURL is string && data.photoURL.size() <= 500
+        && data.role in ['editor', 'admin']
+        && data.bio is string && data.bio.size() <= 300
+        && data.editsCount is int && data.editsCount >= 0 && data.editsCount <= 1000000
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidPrivateUser(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'wallpaper', 'theme', 'cookiesAccepted', 'watchlist', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'wallpaper', 'theme', 'cookiesAccepted', 'watchlist', 'updatedAt'])
+        && data.uid == uid
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() <= 200
+        && data.wallpaper in ['horizon', 'archive', 'slate', 'midnight']
+        && data.theme in ['dark', 'light']
+        && data.cookiesAccepted is bool
+        && isValidStringList(data.watchlist, 50)
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidDesktopIcon(data, iconId) {
+      return data.keys().hasAll(['iconId', 'x', 'y', 'updatedAt'])
+        && data.keys().hasOnly(['iconId', 'x', 'y', 'updatedAt'])
+        && data.iconId == iconId
+        && data.iconId is string && data.iconId.size() >= 1 && data.iconId.size() <= 64 && data.iconId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.x is int && data.x >= 0 && data.x <= 4000
+        && data.y is int && data.y >= 0 && data.y <= 3000
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidWikiPage(data) {
+      return data.keys().hasAll([
+          'slug', 'namespace', 'title', 'subtitle', 'summary', 'content',
+          'infoboxTitle', 'infoboxType', 'infoboxStatus', 'infoboxOrigin',
+          'infoboxEra', 'infoboxCode', 'infoboxBanner',
+          'tags', 'categories', 'status', 'rating', 'revisionCount', 'viewsCount',
+          'authorId', 'authorName', 'lastEditorId', 'lastEditorName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'slug', 'namespace', 'title', 'subtitle', 'summary', 'content',
+          'infoboxTitle', 'infoboxType', 'infoboxStatus', 'infoboxOrigin',
+          'infoboxEra', 'infoboxCode', 'infoboxBanner',
+          'tags', 'categories', 'status', 'rating', 'revisionCount', 'viewsCount',
+          'authorId', 'authorName', 'lastEditorId', 'lastEditorName',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidSlug(data.slug)
+        && isValidNamespace(data.namespace)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.subtitle is string && data.subtitle.size() <= 240
+        && data.summary is string && data.summary.size() <= 500
+        && data.content is string && data.content.size() <= 120000
+        && data.infoboxTitle is string && data.infoboxTitle.size() <= 100
+        && data.infoboxType is string && data.infoboxType.size() <= 60
+        && data.infoboxStatus is string && data.infoboxStatus.size() <= 60
+        && data.infoboxOrigin is string && data.infoboxOrigin.size() <= 120
+        && data.infoboxEra is string && data.infoboxEra.size() <= 80
+        && data.infoboxCode is string && data.infoboxCode.size() <= 40
+        && data.infoboxBanner is string && data.infoboxBanner.size() <= 240
+        && isValidStringList(data.tags, 10)
+        && isValidStringList(data.categories, 8)
+        && isValidPageStatus(data.status)
+        && data.rating is int && data.rating >= -100000 && data.rating <= 100000
+        && data.revisionCount is int && data.revisionCount >= 1 && data.revisionCount <= 100000
+        && data.viewsCount is int && data.viewsCount >= 0 && data.viewsCount <= 100000000
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && isValidId(data.lastEditorId)
+        && data.lastEditorName is string && data.lastEditorName.size() >= 1 && data.lastEditorName.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidPageRevision(data, pageId) {
+      return data.keys().hasAll(['pageId', 'revisionNumber', 'title', 'content', 'summary', 'editorId', 'editorName', 'createdAt'])
+        && data.keys().hasOnly(['pageId', 'revisionNumber', 'title', 'content', 'summary', 'editorId', 'editorName', 'createdAt'])
+        && data.pageId == pageId
+        && isValidId(data.pageId)
+        && data.revisionNumber is int && data.revisionNumber >= 1 && data.revisionNumber <= 100000
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.content is string && data.content.size() <= 120000
+        && data.summary is string && data.summary.size() <= 500
+        && data.editorId == request.auth.uid
+        && isValidId(data.editorId)
+        && data.editorName is string && data.editorName.size() >= 1 && data.editorName.size() <= 100
+        && data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    function isValidDiscussion(data, pageId) {
+      return data.keys().hasAll(['pageId', 'authorId', 'authorName', 'authorPhoto', 'topic', 'body', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['pageId', 'authorId', 'authorName', 'authorPhoto', 'topic', 'body', 'createdAt', 'updatedAt'])
+        && data.pageId == pageId
+        && isValidId(data.pageId)
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.authorPhoto is string && data.authorPhoto.size() <= 500
+        && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 140
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 4000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidVote(data, pageId, voterUid) {
+      return data.keys().hasAll(['pageId', 'voterId', 'value', 'updatedAt'])
+        && data.keys().hasOnly(['pageId', 'voterId', 'value', 'updatedAt'])
+        && data.pageId == pageId
+        && data.voterId == voterUid
+        && data.voterId == request.auth.uid
+        && data.value in [-1, 1]
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidRecentChange(data) {
+      return data.keys().hasAll([
+          'pageId', 'pageSlug', 'pageTitle', 'namespace', 'action',
+          'summary', 'editorId', 'editorName', 'pageStatus', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'pageId', 'pageSlug', 'pageTitle', 'namespace', 'action',
+          'summary', 'editorId', 'editorName', 'pageStatus', 'createdAt'
+        ])
+        && isValidId(data.pageId)
+        && data.pageSlug is string && data.pageSlug.size() >= 1 && data.pageSlug.size() <= 120
+        && data.pageTitle is string && data.pageTitle.size() >= 1 && data.pageTitle.size() <= 160
+        && isValidNamespace(data.namespace)
+        && data.action in ['create', 'edit', 'comment', 'vote', 'status']
+        && data.summary is string && data.summary.size() <= 300
+        && data.editorId == request.auth.uid
+        && data.editorName is string && data.editorName.size() >= 1 && data.editorName.size() <= 100
+        && isValidPageStatus(data.pageStatus)
+        && data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['recipientId', 'actorName', 'title', 'message', 'pageId', 'read', 'createdAt'])
+        && data.keys().hasOnly(['recipientId', 'actorName', 'title', 'message', 'pageId', 'read', 'createdAt'])
+        && isValidId(data.recipientId)
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 400
+        && data.pageId is string && data.pageId.size() <= 128
+        && data.read is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSeedMeta(data) {
+      return data.keys().hasAll(['seededBy', 'version', 'createdAt'])
+        && data.keys().hasOnly(['seededBy', 'version', 'createdAt'])
+        && data.seededBy == request.auth.uid
+        && data.version is int && data.version == 1
+        && data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    function isValidExtensionApp(data, extId) {
+      return data.keys().hasAll([
+          'extId', 'name', 'fileName', 'fileType', 'folderPath',
+          'version', 'category', 'description', 'enabled',
+          'configJson', 'sourceCode', 'authorId', 'authorName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'extId', 'name', 'fileName', 'fileType', 'folderPath',
+          'version', 'category', 'description', 'enabled',
+          'configJson', 'sourceCode', 'authorId', 'authorName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.extId == extId
+        && data.extId is string && data.extId.size() >= 1 && data.extId.size() <= 64 && data.extId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 120
+        && data.fileType == 'application'
+        && data.folderPath is string && data.folderPath.size() >= 1 && data.folderPath.size() <= 160
+        && data.version is string && data.version.size() >= 1 && data.version.size() <= 24
+        && data.category is string && data.category.size() <= 60
+        && data.description is string && data.description.size() <= 400
+        && data.enabled is bool
+        && data.configJson is string && data.configJson.size() <= 20000
+        && data.sourceCode is string && data.sourceCode.size() <= 60000
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    // ------------------------------------------------------------------
+    // Admins (Read own marker only; managed externally)
+    // ------------------------------------------------------------------
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isOwner(uid);
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Public Users (No PII)
+    // ------------------------------------------------------------------
+    match /publicUsers/{uid} {
+      allow get: if isValidId(uid) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.role in ['editor', 'admin'];
+      allow create: if isValidId(uid) && isVerified() && isOwner(uid)
+        && isValidPublicUser(incoming(), uid)
+        && incoming().editsCount == 0
+        && (incoming().role == 'editor' || isAdmin());
+      allow update: if isValidId(uid) && isVerified()
+        && isValidPublicUser(incoming(), uid)
+        && incoming().uid == existing().uid
+        && (
+          isAdmin() ||
+          (isOwner(uid)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'bio', 'editsCount', 'updatedAt'])
+            && (incoming().editsCount == existing().editsCount || incoming().editsCount == existing().editsCount + 1))
+        );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // Private Users (PII Isolated to Owner or Admin)
+    // ------------------------------------------------------------------
+    match /privateUsers/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isValidId(uid) && isVerified() && isOwner(uid)
+        && isValidPrivateUser(incoming(), uid);
+      allow update: if isValidId(uid) && isVerified() && (isOwner(uid) || isAdmin())
+        && isValidPrivateUser(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'wallpaper', 'theme', 'cookiesAccepted', 'watchlist', 'updatedAt']);
+      allow delete: if isValidId(uid) && isAdmin();
+
+      match /desktopIcons/{iconId} {
+        allow get: if isValidId(uid) && isValidId(iconId) && (isOwner(uid) || isAdmin());
+        allow list: if isOwner(uid) || isAdmin();
+        allow create: if isValidId(uid) && isValidId(iconId) && isVerified() && (isOwner(uid) || isAdmin())
+          && isValidDesktopIcon(incoming(), iconId);
+        allow update: if isValidId(uid) && isValidId(iconId) && isVerified() && (isOwner(uid) || isAdmin())
+          && isValidDesktopIcon(incoming(), iconId)
+          && incoming().iconId == existing().iconId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['x', 'y', 'updatedAt']);
+        allow delete: if isValidId(uid) && isValidId(iconId) && isVerified() && (isOwner(uid) || isAdmin());
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Wiki Pages
+    // ------------------------------------------------------------------
+    match /pages/{pageId} {
+      allow get: if isValidId(pageId) && isSignedIn() && (
+        existing().status in ['published', 'protected', 'archived'] ||
+        existing().authorId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.status in ['published', 'protected', 'archived'] ||
+        resource.data.authorId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isValidId(pageId) && isVerified()
+        && isValidWikiPage(incoming())
+        && incoming().authorId == request.auth.uid
+        && incoming().lastEditorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().rating == 0
+        && incoming().revisionCount == 1
+        && incoming().viewsCount == 0
+        && (incoming().status in ['published', 'draft'] || isAdmin());
+      allow update: if isValidId(pageId) && isVerified()
+        && isValidWikiPage(incoming())
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().slug == existing().slug
+        && (
+          // Tier 1: Admin can modify any non-immutable field including status
+          isAdmin() ||
+          // Tier 2: Owner editing their own draft (can publish)
+          (existing().status == 'draft'
+            && existing().authorId == request.auth.uid
+            && incoming().lastEditorId == request.auth.uid
+            && incoming().status in ['draft', 'published']
+            && incoming().revisionCount == existing().revisionCount + 1
+            && incoming().rating == existing().rating
+            && incoming().viewsCount == existing().viewsCount
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'namespace', 'title', 'subtitle', 'summary', 'content',
+              'infoboxTitle', 'infoboxType', 'infoboxStatus', 'infoboxOrigin',
+              'infoboxEra', 'infoboxCode', 'infoboxBanner',
+              'tags', 'categories', 'status', 'revisionCount',
+              'lastEditorId', 'lastEditorName', 'updatedAt'
+            ])) ||
+          // Tier 3: Any verified editor updating a published page (cannot lock/archive)
+          (existing().status == 'published'
+            && incoming().status == 'published'
+            && incoming().lastEditorId == request.auth.uid
+            && incoming().revisionCount == existing().revisionCount + 1
+            && incoming().rating == existing().rating
+            && incoming().viewsCount == existing().viewsCount
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'namespace', 'title', 'subtitle', 'summary', 'content',
+              'infoboxTitle', 'infoboxType', 'infoboxStatus', 'infoboxOrigin',
+              'infoboxEra', 'infoboxCode', 'infoboxBanner',
+              'tags', 'categories', 'revisionCount',
+              'lastEditorId', 'lastEditorName', 'updatedAt'
+            ])) ||
+          // Tier 4: Wikidot vote score sync (delta <= 2) backed by voter document
+          (existing().status in ['published', 'protected']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'updatedAt'])
+            && math.abs(incoming().rating - existing().rating) <= 2
+            && (
+              existsAfter(/databases/$(database)/documents/pages/$(pageId)/votes/$(request.auth.uid)) ||
+              exists(/databases/$(database)/documents/pages/$(pageId)/votes/$(request.auth.uid))
+            )) ||
+          // Tier 5: View counter increment (+1)
+          (existing().status in ['published', 'protected', 'archived']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount', 'updatedAt'])
+            && incoming().viewsCount == existing().viewsCount + 1)
+        );
+      allow delete: if isValidId(pageId) && isVerified() && (
+        isAdmin() ||
+        (existing().status == 'draft' && existing().authorId == request.auth.uid)
+      );
+
+      // Revisions (Immutable History)
+      match /revisions/{revisionId} {
+        allow get: if isValidId(pageId) && isValidId(revisionId) && isSignedIn() && (
+          get(/databases/$(database)/documents/pages/$(pageId)).data.status in ['published', 'protected', 'archived'] ||
+          get(/databases/$(database)/documents/pages/$(pageId)).data.authorId == request.auth.uid ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          get(/databases/$(database)/documents/pages/$(pageId)).data.status in ['published', 'protected', 'archived'] ||
+          get(/databases/$(database)/documents/pages/$(pageId)).data.authorId == request.auth.uid ||
+          isAdmin()
+        );
+        allow create: if isValidId(pageId) && isValidId(revisionId) && isVerified()
+          && isValidPageRevision(incoming(), pageId)
+          && (
+            exists(/databases/$(database)/documents/pages/$(pageId)) ||
+            existsAfter(/databases/$(database)/documents/pages/$(pageId))
+          );
+        allow update: if false;
+        allow delete: if isValidId(pageId) && isValidId(revisionId) && isAdmin();
+      }
+
+      // Discussions (Talk Tab)
+      match /discussions/{commentId} {
+        allow get: if isValidId(pageId) && isValidId(commentId) && isSignedIn() && (
+          get(/databases/$(database)/documents/pages/$(pageId)).data.status in ['published', 'protected', 'archived'] ||
+          get(/databases/$(database)/documents/pages/$(pageId)).data.authorId == request.auth.uid ||
+          isAdmin()
+        );
+        allow list: if isSignedIn() && (
+          get(/databases/$(database)/documents/pages/$(pageId)).data.status in ['published', 'protected', 'archived'] ||
+          get(/databases/$(database)/documents/pages/$(pageId)).data.authorId == request.auth.uid ||
+          isAdmin()
+        );
+        allow create: if isValidId(pageId) && isValidId(commentId) && isVerified()
+          && isValidDiscussion(incoming(), pageId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/pages/$(pageId))
+          && get(/databases/$(database)/documents/pages/$(pageId)).data.status in ['published', 'protected', 'archived'];
+        allow update: if isValidId(pageId) && isValidId(commentId) && isVerified()
+          && isValidDiscussion(incoming(), pageId)
+          && incoming().pageId == existing().pageId
+          && incoming().authorId == existing().authorId
+          && incoming().createdAt == existing().createdAt
+          && (isOwner(existing().authorId) || isAdmin())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['topic', 'body', 'updatedAt']);
+        allow delete: if isValidId(pageId) && isValidId(commentId) && isVerified()
+          && (isOwner(existing().authorId) || isAdmin());
+      }
+
+      // Votes (Wikidot +1 / -1)
+      match /votes/{voterUid} {
+        allow get: if isValidId(pageId) && isValidId(voterUid) && isSignedIn() && (isOwner(voterUid) || isAdmin());
+        allow list: if isSignedIn() && (resource.data.voterId == request.auth.uid || isAdmin());
+        allow create: if isValidId(pageId) && isValidId(voterUid) && isVerified() && isOwner(voterUid)
+          && isValidVote(incoming(), pageId, voterUid)
+          && exists(/databases/$(database)/documents/pages/$(pageId));
+        allow update: if isValidId(pageId) && isValidId(voterUid) && isVerified() && isOwner(voterUid)
+          && isValidVote(incoming(), pageId, voterUid)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['value', 'updatedAt']);
+        allow delete: if isValidId(pageId) && isValidId(voterUid) && isVerified() && (isOwner(voterUid) || isAdmin());
+      }
+    }
+
+    // ------------------------------------------------------------------
+    // Recent Changes Feed
+    // ------------------------------------------------------------------
+    match /recentChanges/{changeId} {
+      allow get: if isValidId(changeId) && isSignedIn() && (
+        existing().pageStatus in ['published', 'protected', 'archived'] ||
+        existing().editorId == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.pageStatus in ['published', 'protected', 'archived'] ||
+        resource.data.editorId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isValidId(changeId) && isVerified()
+        && isValidRecentChange(incoming());
+      allow update: if false;
+      allow delete: if isValidId(changeId) && isAdmin();
+    }
+
+    // ------------------------------------------------------------------
+    // Notifications (Scoped to Recipient)
+    // ------------------------------------------------------------------
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isSignedIn() && (
+        existing().recipientId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.recipientId == request.auth.uid || isAdmin()
+      );
+      allow create: if isValidId(notificationId) && isVerified()
+        && isValidNotification(incoming())
+        && incoming().createdAt == request.time
+        && incoming().read == false;
+      allow update: if isValidId(notificationId) && isVerified()
+        && isValidNotification(incoming())
+        && (existing().recipientId == request.auth.uid || isAdmin())
+        && incoming().recipientId == existing().recipientId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(notificationId) && isVerified() && (
+        existing().recipientId == request.auth.uid || isAdmin()
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // Seed Bootstrap Marker
+    // ------------------------------------------------------------------
+    match /seedMeta/{docId} {
+      allow get: if isValidId(docId) && isSignedIn();
+      allow list: if isAdmin();
+      allow create: if isValidId(docId) && docId in ['bootstrap', 'extensions'] && isVerified()
+        && isValidSeedMeta(incoming())
+        && !exists(/databases/$(database)/documents/seedMeta/$(docId));
+      allow update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Extensions (Editable Application Files under sistema/extensões/extensões)
+    // ------------------------------------------------------------------
+    match /extensions/{extId} {
+      allow get: if isValidId(extId) && isSignedIn();
+      allow list: if isSignedIn() && resource.data.fileType == 'application';
+      allow create: if isValidId(extId) && isAdmin()
+        && isValidExtensionApp(incoming(), extId)
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(extId) && isAdmin()
+        && isValidExtensionApp(incoming(), extId)
+        && incoming().extId == existing().extId
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'fileName', 'folderPath', 'version', 'category',
+          'description', 'enabled', 'configJson', 'sourceCode', 'updatedAt'
+        ]);
+      allow delete: if isValidId(extId) && isAdmin();
+    }
+  }
+}
