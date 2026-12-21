@@ -18,7 +18,7 @@ export type WikiBlock =
   | { type: 'aligned'; align: WikiAlign; content: string }
   | { type: 'code'; language: string; code: string }
   | { type: 'table'; rows: string[][] }
-  | { type: 'image'; alt: string; url: string }
+  | { type: 'image'; alt: string; url: string; width?: string }
   | { type: 'toc' }
   | { type: 'hr' };
 
@@ -45,6 +45,42 @@ export function isSafeUrl(raw: string, allowRelativeAssets = false): boolean {
   } catch {
     return false;
   }
+}
+
+export function isSafeWikiImageUrl(raw: string): boolean {
+  return /^wiki-img:\/\/[a-zA-Z0-9_-]{1,64}$/.test(raw.trim());
+}
+
+export function extractWikiImageId(raw: string): string | null {
+  const m = /^wiki-img:\/\/([a-zA-Z0-9_-]{1,64})$/.exec(raw.trim());
+  return m ? m[1] : null;
+}
+
+export function isSafeImageSrc(raw: string): boolean {
+  return isSafeUrl(raw, true) || isSafeWikiImageUrl(raw);
+}
+
+/**
+ * Parses optional resize width from image alt syntax:
+ * "Legenda|420" -> { alt: "Legenda", width: "420px" }
+ * "Legenda|60%" -> { alt: "Legenda", width: "60%" }
+ */
+export function parseImageAltAndWidth(rawAlt: string): { alt: string; width?: string } {
+  const trimmed = rawAlt.trim();
+  const pipeIdx = trimmed.lastIndexOf('|');
+  if (pipeIdx === -1) return { alt: trimmed };
+  const candidate = trimmed.slice(pipeIdx + 1).trim();
+  const pctMatch = /^(\d{2,3})%$/.exec(candidate);
+  if (pctMatch) {
+    const pct = Math.min(100, Math.max(10, Number(pctMatch[1])));
+    return { alt: trimmed.slice(0, pipeIdx).trim(), width: `${pct}%` };
+  }
+  const pxMatch = /^(\d{2,4})(?:px)?$/i.exec(candidate);
+  if (pxMatch) {
+    const px = Math.min(1400, Math.max(48, Number(pxMatch[1])));
+    return { alt: trimmed.slice(0, pipeIdx).trim(), width: `${px}px` };
+  }
+  return { alt: trimmed };
 }
 
 export function isSafeColor(raw: string): boolean {
@@ -184,13 +220,15 @@ export function parseWikiDocument(source: string): {
       continue;
     }
 
-    // Standalone image: ![alt](url)
+    // Standalone image: ![alt](url) or ![alt|420](wiki-img://id)
     const imgMatch = /^!\[([^\]]*)\]\(([^)\s]+)\)$/.exec(trimmed);
-    if (imgMatch && isSafeUrl(imgMatch[2], true)) {
+    if (imgMatch && isSafeImageSrc(imgMatch[2])) {
+      const { alt, width } = parseImageAltAndWidth(imgMatch[1]);
       blocks.push({
         type: 'image',
-        alt: imgMatch[1].trim(),
+        alt,
         url: imgMatch[2].trim(),
+        width,
       });
       i++;
       continue;

@@ -140,6 +140,7 @@ service cloud.firestore {
           'infoboxEra', 'infoboxCode', 'infoboxBanner',
           'tags', 'categories', 'status', 'rating', 'revisionCount', 'viewsCount',
           'authorId', 'authorName', 'lastEditorId', 'lastEditorName',
+          'verified', 'verifiedBy', 'verifiedByName', 'verifiedAt', 'verificationNote',
           'createdAt', 'updatedAt'
         ])
         && isValidSlug(data.slug)
@@ -165,6 +166,11 @@ service cloud.firestore {
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
         && isValidId(data.lastEditorId)
         && data.lastEditorName is string && data.lastEditorName.size() >= 1 && data.lastEditorName.size() <= 100
+        && (!('verified' in data) || data.verified is bool)
+        && (!('verifiedBy' in data) || data.verifiedBy == '' || isValidId(data.verifiedBy))
+        && (!('verifiedByName' in data) || (data.verifiedByName is string && data.verifiedByName.size() <= 100))
+        && (!('verifiedAt' in data) || data.verifiedAt == null || data.verifiedAt is timestamp)
+        && (!('verificationNote' in data) || (data.verificationNote is string && data.verificationNote.size() <= 240))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp && data.updatedAt == request.time;
     }
@@ -215,7 +221,9 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'pageId', 'pageSlug', 'pageTitle', 'namespace', 'action',
-          'summary', 'editorId', 'editorName', 'pageStatus', 'createdAt'
+          'summary', 'editorId', 'editorName', 'pageStatus',
+          'patrolled', 'patrolledBy', 'patrolledByName', 'patrolledAt',
+          'createdAt'
         ])
         && isValidId(data.pageId)
         && data.pageSlug is string && data.pageSlug.size() >= 1 && data.pageSlug.size() <= 120
@@ -223,10 +231,14 @@ service cloud.firestore {
         && isValidNamespace(data.namespace)
         && data.action in ['create', 'edit', 'comment', 'vote', 'status']
         && data.summary is string && data.summary.size() <= 300
-        && data.editorId == request.auth.uid
+        && isValidId(data.editorId)
         && data.editorName is string && data.editorName.size() >= 1 && data.editorName.size() <= 100
         && isValidPageStatus(data.pageStatus)
-        && data.createdAt is timestamp && data.createdAt == request.time;
+        && (!('patrolled' in data) || data.patrolled is bool)
+        && (!('patrolledBy' in data) || data.patrolledBy == '' || isValidId(data.patrolledBy))
+        && (!('patrolledByName' in data) || (data.patrolledByName is string && data.patrolledByName.size() <= 100))
+        && (!('patrolledAt' in data) || data.patrolledAt == null || data.patrolledAt is timestamp)
+        && data.createdAt is timestamp;
     }
 
     function isValidNotification(data) {
@@ -294,7 +306,7 @@ service cloud.firestore {
         && isValidId(data.actorId)
         && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100
         && data.actorRole in ['admin', 'bureaucrat']
-        && data.action in ['role_change', 'status_change', 'profile_delete', 'notice_sent', 'extension_change', 'bot_change', 'bot_run', 'template_change']
+        && data.action in ['role_change', 'status_change', 'profile_delete', 'notice_sent', 'extension_change', 'bot_change', 'bot_run', 'template_change', 'page_verify', 'change_patrol']
         && data.previousValue is string && data.previousValue.size() <= 120
         && data.newValue is string && data.newValue.size() <= 120
         && data.reason is string && data.reason.size() <= 300
@@ -356,6 +368,33 @@ service cloud.firestore {
         && isValidStringList(data.defaultCategories, 8)
         && data.content is string && data.content.size() <= 60000
         && data.enabled is bool
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidWikiImage(data, imageId) {
+      return data.keys().hasAll([
+          'imageId', 'title', 'description', 'schema', 'width', 'height',
+          'sizeBytes', 'published', 'payloadJson', 'authorId', 'authorName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'imageId', 'title', 'description', 'schema', 'width', 'height',
+          'sizeBytes', 'published', 'payloadJson', 'authorId', 'authorName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.imageId == imageId
+        && data.imageId is string && data.imageId.size() >= 1 && data.imageId.size() <= 64 && data.imageId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.description is string && data.description.size() <= 300
+        && data.schema == 'wazzima-paint-json/v1'
+        && data.width is int && data.width >= 32 && data.width <= 2400
+        && data.height is int && data.height >= 32 && data.height <= 1800
+        && data.sizeBytes is int && data.sizeBytes >= 1 && data.sizeBytes <= 750000
+        && data.published is bool
+        && data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 700000
         && isValidId(data.authorId)
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
         && data.createdAt is timestamp
@@ -458,6 +497,7 @@ service cloud.firestore {
         && incoming().rating == 0
         && incoming().revisionCount == 1
         && incoming().viewsCount == 0
+        && (incoming().get('verified', false) == false || isAdminOrBureaucrat())
         && (incoming().status in ['published', 'draft'] || isAdmin());
       allow update: if isValidId(pageId) && isActiveEditor()
         && isValidWikiPage(incoming())
@@ -467,6 +507,17 @@ service cloud.firestore {
         && (
           // Tier 1: Admin can modify any non-immutable field including status
           isAdmin() ||
+          // Tier 1b: Admin or Bureaucrat verifying / un-verifying a page
+          (isAdminOrBureaucrat()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'verified', 'verifiedBy', 'verifiedByName', 'verifiedAt', 'verificationNote', 'updatedAt'
+            ])
+            && incoming().verified is bool
+            && incoming().verifiedBy == request.auth.uid
+            && (
+              (incoming().verified == true && incoming().verifiedAt == request.time) ||
+              (incoming().verified == false && incoming().verifiedAt == null)
+            )) ||
           // Tier 2: Owner editing their own draft (can publish)
           (existing().status == 'draft'
             && existing().authorId == request.auth.uid
@@ -594,8 +645,31 @@ service cloud.firestore {
         isAdmin()
       );
       allow create: if isValidId(changeId) && isActiveEditor()
-        && isValidRecentChange(incoming());
-      allow update: if false;
+        && isValidRecentChange(incoming())
+        && incoming().editorId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().get('patrolled', false) == false;
+      allow update: if isValidId(changeId) && isAdminOrBureaucrat()
+        && isValidRecentChange(incoming())
+        && incoming().pageId == existing().pageId
+        && incoming().pageSlug == existing().pageSlug
+        && incoming().pageTitle == existing().pageTitle
+        && incoming().namespace == existing().namespace
+        && incoming().action == existing().action
+        && incoming().summary == existing().summary
+        && incoming().editorId == existing().editorId
+        && incoming().editorName == existing().editorName
+        && incoming().pageStatus == existing().pageStatus
+        && incoming().createdAt == existing().createdAt
+        && incoming().patrolled is bool
+        && incoming().patrolledBy == request.auth.uid
+        && (
+          (incoming().patrolled == true && incoming().patrolledAt == request.time) ||
+          (incoming().patrolled == false && incoming().patrolledAt == null)
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'patrolled', 'patrolledBy', 'patrolledByName', 'patrolledAt'
+        ]);
       allow delete: if isValidId(changeId) && isAdmin();
     }
 
@@ -717,6 +791,38 @@ service cloud.firestore {
         && incoming().actorId == request.auth.uid
         && incoming().createdAt == request.time;
       allow update, delete: if false;
+    }
+
+    // ------------------------------------------------------------------
+    // Wiki Images (Exported wazzima-paint-json/v1 JSON assets)
+    // ------------------------------------------------------------------
+    match /wikiImages/{imageId} {
+      allow get: if isValidId(imageId) && isSignedIn() && (
+        existing().published == true ||
+        existing().authorId == request.auth.uid ||
+        isAdminOrBureaucrat()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.published == true ||
+        resource.data.authorId == request.auth.uid ||
+        isAdminOrBureaucrat()
+      );
+      allow create: if isValidId(imageId) && isActiveEditor()
+        && isValidWikiImage(incoming(), imageId)
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(imageId) && isActiveEditor()
+        && isValidWikiImage(incoming(), imageId)
+        && incoming().imageId == existing().imageId
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && (isOwner(existing().authorId) || isAdminOrBureaucrat())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'width', 'height',
+          'sizeBytes', 'published', 'payloadJson', 'updatedAt'
+        ]);
+      allow delete: if isValidId(imageId) && isActiveEditor()
+        && (isOwner(existing().authorId) || isAdminOrBureaucrat());
     }
   }
 }

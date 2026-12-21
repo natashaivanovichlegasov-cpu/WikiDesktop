@@ -13,6 +13,7 @@ import {
   Eye,
   Pencil,
   FilePlus2,
+  PackagePlus,
 } from 'lucide-react';
 import type {
   TemplateCategory,
@@ -23,7 +24,10 @@ import type {
 import { NAMESPACE_LABELS } from '../../lib/wikitext';
 import { parseCsvList } from '../../lib/validation';
 import {
+  DEFAULT_TEMPLATES_SEED,
   deleteTemplate,
+  installMissingDefaultTemplates,
+  isAdminTemplate,
   saveTemplate,
   seedDefaultTemplatesIfMissing,
   TEMPLATE_CATEGORY_LABELS,
@@ -52,12 +56,14 @@ export function TemplatesManagerPanel({
   onUseTemplate,
 }: TemplatesManagerPanelProps) {
   const [search, setSearch] = useState('');
+  const [scopeFilter, setScopeFilter] = useState<'all' | 'common' | 'admin'>('all');
   const [catFilter, setCatFilter] = useState<'all' | TemplateCategory>('all');
   const [selectedId, setSelectedId] = useState<string | null>(
     templates[0]?.templateId ?? null
   );
   const [isCreating, setIsCreating] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [installingPack, setInstallingPack] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [editorMode, setEditorMode] = useState<'edit' | 'preview'>('edit');
@@ -117,9 +123,21 @@ export function TemplatesManagerPanel({
     setEnabled(true);
   };
 
+  const scopeCounts = useMemo(() => {
+    let admin = 0;
+    let common = 0;
+    for (const t of templates) {
+      if (isAdminTemplate(t)) admin += 1;
+      else common += 1;
+    }
+    return { admin, common };
+  }, [templates]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return templates.filter((t) => {
+      if (scopeFilter === 'admin' && !isAdminTemplate(t)) return false;
+      if (scopeFilter === 'common' && isAdminTemplate(t)) return false;
       if (catFilter !== 'all' && t.category !== catFilter) return false;
       if (!q) return true;
       return (
@@ -128,7 +146,40 @@ export function TemplatesManagerPanel({
         t.description.toLowerCase().includes(q)
       );
     });
-  }, [templates, search, catFilter]);
+  }, [templates, search, scopeFilter, catFilter]);
+
+  const missingDefaultsCount = useMemo(() => {
+    const existingIds = new Set(templates.map((t) => t.templateId));
+    return DEFAULT_TEMPLATES_SEED.filter((t) => !existingIds.has(t.templateId)).length;
+  }, [templates]);
+
+  const handleInstallPack = async () => {
+    setInstallingPack(true);
+    try {
+      const added = await installMissingDefaultTemplates({
+        actor: user,
+        actorName,
+        actorRole,
+        existingTemplates: templates,
+      });
+      await onLogsChanged();
+      onFlash(
+        'ok',
+        added > 0
+          ? `${added} nova(s) predefinição(ões) padrão instalada(s).`
+          : 'Todas as predefinições padrão já estão instaladas.'
+      );
+    } catch (err) {
+      onFlash(
+        'err',
+        err instanceof Error
+          ? err.message
+          : 'Falha ao instalar pacote de predefinições.'
+      );
+    } finally {
+      setInstallingPack(false);
+    }
+  };
 
   const handleSave = async () => {
     if (!name.trim()) {
@@ -234,41 +285,79 @@ export function TemplatesManagerPanel({
             </button>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-1">
+            <div className="flex flex-wrap items-center gap-1">
+              {(
+                [
+                  { id: 'all', label: `Todas (${templates.length})` },
+                  { id: 'common', label: `Uso comum (${scopeCounts.common})` },
+                  { id: 'admin', label: `Administrativas (${scopeCounts.admin})` },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setScopeFilter(item.id)}
+                  className={`rounded-md px-2 py-1 text-[11px] font-medium tabular-nums ${
+                    scopeFilter === item.id
+                      ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                      : 'text-slate-600 hover:bg-slate-200/80 dark:text-slate-400 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-1.5">
+              {missingDefaultsCount > 0 && (
+                <button
+                  type="button"
+                  disabled={installingPack}
+                  onClick={() => void handleInstallPack()}
+                  title="Instalar novas predefinições administrativas e de uso comum sem sobrescrever as existentes"
+                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300"
+                >
+                  <PackagePlus className="h-3 w-3" />
+                  {installingPack
+                    ? 'Instalando...'
+                    : `Instalar pacote (+${missingDefaultsCount})`}
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setCatFilter('all')}
-                className={`rounded-md px-2 py-1 text-[11px] font-medium ${
-                  catFilter === 'all'
+                onClick={handleExport}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <Download className="h-3 w-3" />
+                JSON
+              </button>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-1 border-t border-slate-200/70 pt-2 dark:border-slate-800/70">
+            <button
+              type="button"
+              onClick={() => setCatFilter('all')}
+              className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                catFilter === 'all'
+                  ? 'bg-sky-600 text-white'
+                  : 'text-slate-600 hover:bg-slate-200/80 dark:text-slate-400 dark:hover:bg-slate-800'
+              }`}
+            >
+              Todas categorias
+            </button>
+            {(Object.keys(TEMPLATE_CATEGORY_LABELS) as TemplateCategory[]).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCatFilter(cat)}
+                className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                  catFilter === cat
                     ? 'bg-sky-600 text-white'
                     : 'text-slate-600 hover:bg-slate-200/80 dark:text-slate-400 dark:hover:bg-slate-800'
                 }`}
               >
-                Todas ({templates.length})
+                {TEMPLATE_CATEGORY_LABELS[cat]}
               </button>
-              {(Object.keys(TEMPLATE_CATEGORY_LABELS) as TemplateCategory[]).map((cat) => (
-                <button
-                  key={cat}
-                  type="button"
-                  onClick={() => setCatFilter(cat)}
-                  className={`rounded-md px-2 py-1 text-[11px] font-medium ${
-                    catFilter === cat
-                      ? 'bg-sky-600 text-white'
-                      : 'text-slate-600 hover:bg-slate-200/80 dark:text-slate-400 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {TEMPLATE_CATEGORY_LABELS[cat]}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={handleExport}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              <Download className="h-3 w-3" />
-              JSON
-            </button>
+            ))}
           </div>
         </div>
 
@@ -311,8 +400,13 @@ export function TemplatesManagerPanel({
                           {tpl.syntaxTag}
                         </p>
                       </td>
-                      <td className="hidden px-3 py-2.5 text-slate-600 sm:table-cell dark:text-slate-300">
-                        {TEMPLATE_CATEGORY_LABELS[tpl.category]}
+                      <td className="hidden px-3 py-2.5 sm:table-cell">
+                        <p className="text-slate-700 dark:text-slate-300">
+                          {TEMPLATE_CATEGORY_LABELS[tpl.category]}
+                        </p>
+                        <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                          {isAdminTemplate(tpl) ? 'Administrativa' : 'Uso comum'}
+                        </p>
                       </td>
                       <td className="px-3 py-2.5">
                         <span

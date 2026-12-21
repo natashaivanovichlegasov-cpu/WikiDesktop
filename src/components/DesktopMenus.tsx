@@ -16,6 +16,7 @@ import {
   Shield,
   Database,
   FolderOpen,
+  Image as ImageIcon,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -175,6 +176,14 @@ export function DesktopMenus({
             >
               <Code2 className="h-4 w-4 text-cyan-500" />
               <span>Laboratório Wikitext</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('paint')}
+              className={itemClass}
+            >
+              <ImageIcon className="h-4 w-4 text-sky-500" />
+              <span>Editor de Imagens (JSON)</span>
             </button>
             <button
               type="button"
@@ -423,6 +432,14 @@ export function DesktopMenus({
             >
               <Code2 className="h-4 w-4 text-sky-500" />
               <span>Laboratório de Sintaxe Wikitext</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('paint')}
+              className={itemClass}
+            >
+              <ImageIcon className="h-4 w-4 text-cyan-500" />
+              <span>Editor de Imagens (JSON)</span>
             </button>
             <button
               type="button"

@@ -56,6 +56,11 @@ export const ROOT_FIRESTORE_FOLDERS: FirestoreCollectionFolderDef[] = [
     description: 'Predefinições e modelos reutilizáveis da wiki',
   },
   {
+    id: 'wikiImages',
+    label: 'wikiImages',
+    description: 'Imagens JSON (wazzima-paint-json/v1) anexadas para uso nos artigos',
+  },
+  {
     id: 'recentChanges',
     label: 'recentChanges',
     description: 'Registro cronológico de mudanças recentes',

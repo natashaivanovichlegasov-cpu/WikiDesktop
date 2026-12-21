@@ -47,6 +47,7 @@ import {
   isVerifiedLoggedInUser,
   updatePublicBio,
 } from '../services/wikiService';
+import { isAdminTemplate } from '../services/governanceService';
 import { WikiRenderer } from './WikiRenderer';
 import { RichWikiEditor } from './RichWikiEditor';
 import { OsExplorerChrome } from './OsExplorerChrome';
@@ -655,7 +656,20 @@ export function RecentChangesWindow({
                     </div>
                   </td>
                   <td className="px-3.5 py-2 whitespace-nowrap text-slate-600 dark:text-slate-300">
-                    {ACTION_LABELS[item.action]} · {item.namespace}:
+                    <p>
+                      {ACTION_LABELS[item.action]} · {item.namespace}:
+                    </p>
+                    <p
+                      className={`text-[10px] font-medium ${
+                        item.patrolled
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    >
+                      {item.patrolled
+                        ? `Patrulhada${item.patrolledByName ? ` (${item.patrolledByName})` : ''}`
+                        : 'Pendente'}
+                    </p>
                   </td>
                   <td className="hidden px-3.5 py-2 whitespace-nowrap text-slate-500 sm:table-cell dark:text-slate-400">
                     {item.editorName}
@@ -802,10 +816,15 @@ Links como [[inicio|Página Inicial]] funcionam diretamente aqui!
 
 interface SandboxWindowProps {
   allPages: WikiPage[];
+  templates?: WikiTemplate[];
   onNavigateSlug: (slugOrTitle: string) => void;
 }
 
-export function SandboxWindow({ allPages, onNavigateSlug }: SandboxWindowProps) {
+export function SandboxWindow({
+  allPages,
+  templates = [],
+  onNavigateSlug,
+}: SandboxWindowProps) {
   const [source, setSource] = useState(SANDBOX_SAMPLE);
 
   return (
@@ -828,6 +847,7 @@ export function SandboxWindow({ allPages, onNavigateSlug }: SandboxWindowProps) 
           value={source}
           onChange={setSource}
           allPages={allPages}
+          templates={templates}
           onNavigateSlug={onNavigateSlug}
           minHeightClass="min-h-[380px]"
           defaultViewMode="split"
@@ -1597,6 +1617,14 @@ export function NewPageWindow({
     () => templates.filter((t) => t.enabled),
     [templates]
   );
+  const commonTemplates = useMemo(
+    () => activeTemplates.filter((t) => !isAdminTemplate(t)),
+    [activeTemplates]
+  );
+  const adminTemplates = useMemo(
+    () => activeTemplates.filter((t) => isAdminTemplate(t)),
+    [activeTemplates]
+  );
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
     initialTemplate?.templateId || ''
   );
@@ -1800,11 +1828,24 @@ export function NewPageWindow({
               className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
             >
               <option value="">Aplicar predefinição ({'{{...}}'})</option>
-              {activeTemplates.map((tpl) => (
-                <option key={tpl.templateId} value={tpl.templateId}>
-                  {tpl.name} · {tpl.syntaxTag}
-                </option>
-              ))}
+              {commonTemplates.length > 0 && (
+                <optgroup label="Uso comum">
+                  {commonTemplates.map((tpl) => (
+                    <option key={tpl.templateId} value={tpl.templateId}>
+                      {tpl.name} · {tpl.syntaxTag}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {adminTemplates.length > 0 && (
+                <optgroup label="Administrativas">
+                  {adminTemplates.map((tpl) => (
+                    <option key={tpl.templateId} value={tpl.templateId}>
+                      {tpl.name} · {tpl.syntaxTag}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           )}
         </div>
@@ -1813,6 +1854,7 @@ export function NewPageWindow({
           value={content}
           onChange={setContent}
           allPages={allPages}
+          templates={activeTemplates}
           onNavigateSlug={onNavigateSlug}
           minHeightClass="min-h-[340px]"
           defaultViewMode="split"

@@ -3,6 +3,7 @@ import type { User } from 'firebase/auth';
 import {
   Shield,
   ShieldAlert,
+  ShieldCheck,
   Users,
   Search,
   RefreshCw,
@@ -26,6 +27,7 @@ import { ADMIN_EMAIL } from '../lib/firebase';
 import type {
   ExtensionApp,
   PublicUser,
+  RecentChange,
   UserAccountStatus,
   UserAuditAction,
   UserAuditLog,
@@ -52,6 +54,7 @@ import {
 import { ExtensionsManagerPanel } from './governance/ExtensionsManagerPanel';
 import { BotsManagerPanel } from './governance/BotsManagerPanel';
 import { TemplatesManagerPanel } from './governance/TemplatesManagerPanel';
+import { VerificationManagerPanel } from './governance/VerificationManagerPanel';
 
 interface UserManagementWindowProps {
   user: User;
@@ -62,11 +65,20 @@ interface UserManagementWindowProps {
   bots: WikiBot[];
   templates: WikiTemplate[];
   allPages: WikiPage[];
+  recentChanges?: RecentChange[];
+  onOpenPage?: (pageId: string, initialTab?: 'read' | 'history') => void;
   onRefreshExtensions: () => void;
   onUseTemplate?: (template: WikiTemplate) => void;
 }
 
-type ActiveTab = 'users' | 'extensions' | 'bots' | 'templates' | 'audit' | 'rbac';
+type ActiveTab =
+  | 'users'
+  | 'verification'
+  | 'extensions'
+  | 'bots'
+  | 'templates'
+  | 'audit'
+  | 'rbac';
 type UserFilter = 'all' | UserFunctionPreset;
 
 function formatTimestamp(ts?: { toDate?: () => Date } | null): string {
@@ -109,6 +121,8 @@ export function UserManagementWindow({
   bots,
   templates,
   allPages,
+  recentChanges = [],
+  onOpenPage,
   onRefreshExtensions,
   onUseTemplate,
 }: UserManagementWindowProps) {
@@ -216,8 +230,9 @@ export function UserManagementWindow({
       extensionsEnabled: extensions.filter((e) => e.enabled).length,
       botsActive: bots.filter((b) => b.status === 'active').length,
       templatesTotal: templates.length,
+      pendingPatrol: recentChanges.filter((c) => !c.patrolled).length,
     };
-  }, [users, extensions, bots, templates]);
+  }, [users, extensions, bots, templates, recentChanges]);
 
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -501,6 +516,14 @@ export function UserManagementWindow({
         >
           {[
             { id: 'users' as const, label: 'Usuários', icon: Users },
+            {
+              id: 'verification' as const,
+              label:
+                counts.pendingPatrol > 0
+                  ? `Verificação (${counts.pendingPatrol})`
+                  : 'Verificação',
+              icon: ShieldCheck,
+            },
             { id: 'extensions' as const, label: 'Extensões', icon: Puzzle },
             { id: 'bots' as const, label: 'Bots', icon: Bot },
             { id: 'templates' as const, label: 'Predefinições', icon: FileCode2 },
@@ -977,6 +1000,19 @@ export function UserManagementWindow({
           </div>
         )}
 
+        {tab === 'verification' && (
+          <VerificationManagerPanel
+            user={user}
+            actorName={actorName}
+            actorRole={actorRole}
+            pages={allPages}
+            recentChanges={recentChanges}
+            onOpenPage={onOpenPage}
+            onFlash={flash}
+            onLogsChanged={loadLogs}
+          />
+        )}
+
         {tab === 'extensions' && (
           <ExtensionsManagerPanel
             user={user}
@@ -1028,6 +1064,8 @@ export function UserManagementWindow({
                   ['bot_change', 'Bots'],
                   ['bot_run', 'Execuções'],
                   ['template_change', 'Predefinições'],
+                  ['page_verify', 'Verificações'],
+                  ['change_patrol', 'Patrulhas'],
                 ] as Array<['all' | UserAuditAction, string]>
               ).map(([id, label]) => (
                 <button
@@ -1141,6 +1179,7 @@ export function UserManagementWindow({
                     ['Gerenciar extensões do sistema (.app, config.json e código)', 'Não', 'Sim', 'Sim'],
                     ['Criar, configurar e executar ciclos diagnósticos de bots', 'Não', 'Sim', 'Sim'],
                     ['Criar, editar e publicar predefinições globais ({{...}})', 'Não', 'Sim', 'Sim'],
+                    ['Verificar páginas e patrulhar alterações recentes', 'Não', 'Sim', 'Sim'],
                     ['Enviar avisos e consultar Logs de Auditoria unificados', 'Não', 'Sim', 'Sim'],
                     ['Remover perfis públicos definitivamente', 'Não', 'Não', 'Sim'],
                   ].map(([label, ed, bu, ad]) => (

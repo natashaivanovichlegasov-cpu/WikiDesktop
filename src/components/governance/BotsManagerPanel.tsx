@@ -11,6 +11,7 @@ import {
   CheckCircle2,
   PowerOff,
   Download,
+  PackagePlus,
 } from 'lucide-react';
 import type {
   BotCategory,
@@ -23,8 +24,10 @@ import { NAMESPACE_LABELS } from '../../lib/wikitext';
 import {
   BOT_CATEGORY_LABELS,
   BOT_STATUS_LABELS,
+  DEFAULT_BOTS_SEED,
   deleteBot,
   executeBotCycle,
+  installMissingDefaultBots,
   saveBot,
   seedDefaultBotsIfMissing,
   type BotRunReport,
@@ -70,6 +73,7 @@ export function BotsManagerPanel({
   const [isCreating, setIsCreating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [runningBotId, setRunningBotId] = useState<string | null>(null);
+  const [installingPack, setInstallingPack] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [lastReport, setLastReport] = useState<BotRunReport | null>(null);
 
@@ -141,6 +145,37 @@ export function BotsManagerPanel({
       );
     });
   }, [bots, search, statusFilter]);
+
+  const missingDefaultsCount = useMemo(() => {
+    const existingIds = new Set(bots.map((b) => b.botId));
+    return DEFAULT_BOTS_SEED.filter((b) => !existingIds.has(b.botId)).length;
+  }, [bots]);
+
+  const handleInstallPack = async () => {
+    setInstallingPack(true);
+    try {
+      const added = await installMissingDefaultBots({
+        actor: user,
+        actorName,
+        actorRole,
+        existingBots: bots,
+      });
+      await onLogsChanged();
+      onFlash(
+        'ok',
+        added > 0
+          ? `${added} novo(s) bot(s) administrativo(s) instalado(s).`
+          : 'Todos os bots padrão já estão instalados.'
+      );
+    } catch (err) {
+      onFlash(
+        'err',
+        err instanceof Error ? err.message : 'Falha ao instalar pacote de bots.'
+      );
+    } finally {
+      setInstallingPack(false);
+    }
+  };
 
   const jsonValid = useMemo(() => {
     try {
@@ -304,14 +339,30 @@ export function BotsManagerPanel({
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={handleExport}
-              className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              <Download className="h-3 w-3" />
-              JSON
-            </button>
+            <div className="flex items-center gap-1.5">
+              {missingDefaultsCount > 0 && (
+                <button
+                  type="button"
+                  disabled={installingPack}
+                  onClick={() => void handleInstallPack()}
+                  title="Instalar novos bots administrativos sem sobrescrever os existentes"
+                  className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300"
+                >
+                  <PackagePlus className="h-3 w-3" />
+                  {installingPack
+                    ? 'Instalando...'
+                    : `Instalar pacote (+${missingDefaultsCount})`}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleExport}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <Download className="h-3 w-3" />
+                JSON
+              </button>
+            </div>
           </div>
         </div>
 

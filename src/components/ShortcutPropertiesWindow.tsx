@@ -14,6 +14,7 @@ import {
   Check,
   ExternalLink,
   ShieldAlert,
+  Image as ImageIcon,
 } from 'lucide-react';
 import type { DesktopShortcutDef } from '../types/wiki';
 
@@ -47,6 +48,8 @@ const SHORTCUT_DESCRIPTIONS: Record<string, string> = {
     'Abre o gerenciamento do banco de dados Firebase Firestore com coleções como pastas e documentos como arquivos de texto (.json).',
   'bureaucrat-admin':
     'Abre a área restrita de Gestão de Usuários para Administradores e Burocratas editarem funções (de Administrador até Banido ou Bloqueado), enviarem avisos e consultarem logs de auditoria.',
+  'paint-editor':
+    'Abre o Editor de Imagens para desenhar, redimensionar, importar/exportar arquivos JSON (wazzima-paint-json/v1) e anexá-los ao banco de dados para uso nos artigos.',
 };
 
 const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
@@ -55,6 +58,7 @@ const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
   recent: 'Artigos Recentes',
   contributors: 'Diretório de Contribuidores',
   sandbox: 'Laboratório Wikitext',
+  paint: 'Editor de Imagens (JSON)',
   settings: 'Configurações da Wiki',
   newpage: 'Criador de Nova Página',
   dbbrowser: 'Navegador Firebase (.json)',
@@ -78,6 +82,8 @@ function renderLargeIcon(kind: DesktopShortcutDef['icon']) {
       return <FilePlus className="h-6 w-6 text-cyan-500" />;
     case 'code':
       return <Code2 className="h-6 w-6 text-sky-400" />;
+    case 'image':
+      return <ImageIcon className="h-6 w-6 text-cyan-500" />;
     case 'users':
       return <Users className="h-6 w-6 text-slate-600 dark:text-slate-300" />;
     case 'settings':

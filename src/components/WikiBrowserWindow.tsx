@@ -23,6 +23,9 @@ import {
   ChevronDown,
   ChevronUp,
   Search,
+  ShieldCheck,
+  ShieldAlert,
+  Clock,
 } from 'lucide-react';
 import type {
   PageDiscussion,
@@ -31,6 +34,7 @@ import type {
   WikiNamespace,
   WikiPage,
   WikiPageStatus,
+  WikiTemplate,
 } from '../types/wiki';
 import {
   computeLineDiff,
@@ -53,6 +57,10 @@ import {
   subscribePageDiscussions,
   updateWikiPage,
 } from '../services/wikiService';
+import {
+  getPageVerificationState,
+  setPageVerification,
+} from '../services/verificationService';
 import { WikiRenderer } from './WikiRenderer';
 import { RichWikiEditor } from './RichWikiEditor';
 
@@ -60,8 +68,10 @@ interface WikiBrowserWindowProps {
   user: User;
   publicUser?: PublicUser | null;
   isAdmin: boolean;
+  canVerify?: boolean;
   page: WikiPage | undefined;
   allPages: WikiPage[];
+  templates?: WikiTemplate[];
   watchlistIds: string[];
   initialTab?: 'read' | 'talk' | 'edit' | 'history' | 'source';
   onNavigatePage: (pageId: string) => void;
@@ -77,8 +87,10 @@ export function WikiBrowserWindow({
   user,
   publicUser,
   isAdmin,
+  canVerify = false,
   page,
   allPages,
+  templates = [],
   watchlistIds,
   initialTab = 'read',
   onNavigatePage,
@@ -93,6 +105,7 @@ export function WikiBrowserWindow({
   const [tocOpen, setTocOpen] = useState(true);
   const [userVote, setUserVote] = useState<-1 | 0 | 1>(0);
   const [votingBusy, setVotingBusy] = useState(false);
+  const [verifyingBusy, setVerifyingBusy] = useState(false);
   const [copiedSource, setCopiedSource] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -624,6 +637,81 @@ export function WikiBrowserWindow({
             <Bookmark className="h-3.5 w-3.5" />
           </button>
 
+          {canVerify && page.status !== 'draft' && (() => {
+            const vState = getPageVerificationState(page);
+            const actorRole: 'admin' | 'bureaucrat' =
+              publicUser?.role === 'bureaucrat'
+                ? 'bureaucrat'
+                : isAdmin
+                ? 'admin'
+                : 'bureaucrat';
+            return (
+              <button
+                type="button"
+                disabled={verifyingBusy}
+                onClick={() => {
+                  setVerifyingBusy(true);
+                  void setPageVerification({
+                    actor: user,
+                    actorName: publicUser?.displayName || user.displayName || 'Gestor',
+                    actorRole,
+                    page,
+                    verified: vState !== 'verified',
+                    note:
+                      vState !== 'verified'
+                        ? 'Verificado diretamente na leitura do artigo.'
+                        : '',
+                  })
+                    .then(() => {
+                      setFeedback(
+                        vState !== 'verified'
+                          ? 'Página marcada como verificada.'
+                          : 'Verificação revogada.'
+                      );
+                      window.setTimeout(() => setFeedback(null), 2600);
+                    })
+                    .catch((err) => {
+                      setFeedback(
+                        err instanceof Error
+                          ? err.message
+                          : 'Erro ao atualizar verificação.'
+                      );
+                    })
+                    .finally(() => setVerifyingBusy(false));
+                }}
+                title={
+                  vState === 'verified'
+                    ? 'Revogar verificação da página'
+                    : vState === 'modified'
+                    ? 'Reverificar página após edições recentes'
+                    : 'Marcar página como verificada pela curadoria'
+                }
+                className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors disabled:opacity-50 ${
+                  vState === 'verified'
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : vState === 'modified'
+                    ? 'bg-orange-500/15 text-orange-700 dark:text-orange-300'
+                    : 'text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+                }`}
+              >
+                {vState === 'verified' ? (
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                ) : vState === 'modified' ? (
+                  <ShieldAlert className="h-3.5 w-3.5" />
+                ) : (
+                  <Clock className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden xl:inline">
+                  {vState === 'verified'
+                    ? 'Verificada'
+                    : vState === 'modified'
+                    ? 'Reverificar'
+                    : 'Verificar'}
+                </span>
+              </button>
+            );
+          })()}
+
           {isAdmin && page.status !== 'draft' && (
             <button
               type="button"
@@ -673,6 +761,38 @@ export function WikiBrowserWindow({
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>Por {page.lastEditorName}</span>
+                {page.status !== 'draft' && (() => {
+                  const vState = getPageVerificationState(page);
+                  if (vState === 'verified') {
+                    return (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          title={`${page.verifiedByName ? `Verificada por ${page.verifiedByName}` : 'Página verificada'}${page.verificationNote ? ` — ${page.verificationNote}` : ''}`}
+                          className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400"
+                        >
+                          <ShieldCheck className="h-3 w-3" />
+                          Verificada
+                        </span>
+                      </>
+                    );
+                  }
+                  if (vState === 'modified') {
+                    return (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <span
+                          title="Esta página recebeu edições após a última verificação editorial."
+                          className="inline-flex items-center gap-1 font-medium text-orange-600 dark:text-orange-400"
+                        >
+                          <ShieldAlert className="h-3 w-3" />
+                          Alterada após verificação
+                        </span>
+                      </>
+                    );
+                  }
+                  return null;
+                })()}
               </div>
 
               <h1
@@ -1065,6 +1185,7 @@ export function WikiBrowserWindow({
               value={editContent}
               onChange={setEditContent}
               allPages={allPages}
+              templates={templates}
               onNavigateSlug={onNavigateSlug}
               minHeightClass="min-h-[380px]"
               defaultViewMode="split"

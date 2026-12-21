@@ -22,6 +22,7 @@ import {
   ShieldAlert,
   Ban,
   LogOut,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { auth, googleProvider } from './lib/firebase';
 import { DEFAULT_DESKTOP_SHORTCUTS, WALLPAPERS } from './lib/assets';
@@ -53,6 +54,8 @@ import {
   subscribeBots,
   subscribeTemplates,
 } from './services/governanceService';
+import { subscribeWikiImages } from './services/wikiImagesService';
+import { WikiImagesProvider } from './contexts/WikiImagesContext';
 import type {
   AppNotification,
   DesktopShortcutDef,
@@ -64,6 +67,7 @@ import type {
   ThemeMode,
   WallpaperId,
   WikiBot,
+  WikiImageAsset,
   WikiPage,
   WikiTemplate,
   WindowKind,
@@ -83,6 +87,7 @@ import { ExtensionBootScreen } from './components/ExtensionBootScreen';
 import { GlobalSearchPopup } from './components/GlobalSearchPopup';
 import { PrivacyComplianceWindow } from './components/PrivacyComplianceWindow';
 import { UserManagementWindow } from './components/UserManagementWindow';
+import { PaintEditorWindow } from './components/PaintEditorWindow';
 import {
   COOKIE_LEGACY_KEY,
   getStoredPrivacyConsent,
@@ -104,6 +109,8 @@ function shortcutIcon(kind: DesktopShortcutDef['icon']) {
       return <FilePlus className="h-6 w-6 text-cyan-300" />;
     case 'code':
       return <Code2 className="h-6 w-6 text-sky-200" />;
+    case 'image':
+      return <ImageIcon className="h-6 w-6 text-cyan-300" />;
     case 'users':
       return <Users className="h-6 w-6 text-slate-200" />;
     case 'settings':
@@ -129,6 +136,8 @@ function windowIcon(kind: WindowKind) {
       return <Users className="h-3.5 w-3.5" />;
     case 'sandbox':
       return <Code2 className="h-3.5 w-3.5" />;
+    case 'paint':
+      return <ImageIcon className="h-3.5 w-3.5" />;
     case 'settings':
       return <Settings className="h-3.5 w-3.5" />;
     case 'newpage':
@@ -174,6 +183,7 @@ function DesktopOSApp() {
   const [extensions, setExtensions] = useState<ExtensionApp[]>([]);
   const [bots, setBots] = useState<WikiBot[]>([]);
   const [templates, setTemplates] = useState<WikiTemplate[]>([]);
+  const [wikiImages, setWikiImages] = useState<WikiImageAsset[]>([]);
   const [recentChanges, setRecentChanges] = useState<RecentChange[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
@@ -262,6 +272,7 @@ function DesktopOSApp() {
         setExtensions([]);
         setBots([]);
         setTemplates([]);
+        setWikiImages([]);
         setRecentChanges([]);
         setNotifications([]);
         setWindows([]);
@@ -381,6 +392,7 @@ function DesktopOSApp() {
   useEffect(() => {
     if (!authReady || !user || user.isAnonymous || !user.uid) return;
     const unsubTemplates = subscribeTemplates(setTemplates, canManageUsers);
+    const unsubWikiImages = subscribeWikiImages(user.uid, canManageUsers, setWikiImages);
     let unsubBots: (() => void) | undefined;
     if (canManageUsers) {
       unsubBots = subscribeBots(setBots);
@@ -389,6 +401,7 @@ function DesktopOSApp() {
     }
     return () => {
       unsubTemplates();
+      unsubWikiImages();
       if (unsubBots) unsubBots();
     };
   }, [authReady, user?.uid, user?.isAnonymous, canManageUsers]);
@@ -526,6 +539,7 @@ function DesktopOSApp() {
           recent: { title: 'Mudanças Recentes', w: Math.min(720, vw - 120), h: Math.min(520, vh - 72) },
           contributors: { title: 'Contribuidores', w: Math.min(680, vw - 120), h: Math.min(480, vh - 80) },
           sandbox: { title: 'Laboratório Wikitext', w: Math.min(920, vw - 100), h: Math.min(560, vh - 72) },
+          paint: { title: 'Editor de Imagens (JSON)', w: Math.min(1120, vw - 64), h: Math.min(700, vh - 48) },
           settings: { title: 'Configurações do Desktop', w: Math.min(700, vw - 120), h: Math.min(560, vh - 72) },
           newpage: { title: 'Nova Página', w: Math.min(1040, vw - 80), h: Math.min(660, vh - 56) },
           dbbrowser: { title: 'Banco Firebase — Administração', w: Math.min(980, vw - 100), h: Math.min(620, vh - 60) },
@@ -877,6 +891,10 @@ function DesktopOSApp() {
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
+    <WikiImagesProvider
+      wikiImages={wikiImages}
+      onOpenPaintEditor={() => openWindow('paint')}
+    >
     <div
       id="desktop"
       className={`relative h-full w-full overflow-hidden select-none ${wp.className}`}
@@ -978,8 +996,10 @@ function DesktopOSApp() {
                 user={user}
                 publicUser={publicUser}
                 isAdmin={isAdmin}
+                canVerify={canManageUsers}
                 page={allAccessiblePages.find((p) => p.id === win.pageId)}
                 allPages={allAccessiblePages}
+                templates={templates}
                 watchlistIds={privateUser?.watchlist ?? []}
                 initialTab={win.initialTab}
                 onNavigatePage={(pageId) => {
@@ -1017,7 +1037,16 @@ function DesktopOSApp() {
             {win.kind === 'sandbox' && (
               <SandboxWindow
                 allPages={allAccessiblePages}
+                templates={templates}
                 onNavigateSlug={handleNavigateSlug}
+              />
+            )}
+
+            {win.kind === 'paint' && (
+              <PaintEditorWindow
+                user={user}
+                publicUser={publicUser}
+                canManageAll={canManageUsers}
               />
             )}
 
@@ -1141,6 +1170,10 @@ function DesktopOSApp() {
                 bots={bots}
                 templates={templates}
                 allPages={allAccessiblePages}
+                recentChanges={recentChanges}
+                onOpenPage={(pageId, initialTab) => {
+                  openWindow('wiki', { pageId, initialTab });
+                }}
                 onRefreshExtensions={() => {
                   void (async () => {
                     await seedInitialExtensionsIfMissing(user);
@@ -1321,6 +1354,7 @@ function DesktopOSApp() {
         onToggleTheme={() => void handleChangeTheme(theme === 'dark' ? 'light' : 'dark')}
       />
     </div>
+    </WikiImagesProvider>
   );
 }
 

@@ -328,6 +328,16 @@ export function GlobalSearchPopup({
         onSelect: () => launch('sandbox'),
       },
       {
+        id: 'sys-paint',
+        title: 'Editor de Imagens (JSON)',
+        subtitle: 'Desenhar, redimensionar e anexar imagens JSON nos artigos',
+        typeLabel: 'Ferramenta',
+        category: 'sistema',
+        keywords: 'editor imagens paint desenho redimensionar json wazzima anexar banco',
+        icon: 'tool',
+        onSelect: () => launch('paint'),
+      },
+      {
         id: 'sys-newpage',
         title: 'Criar Nova Página',
         subtitle: 'Publicar novo verbete ou rascunho no Wiki Desktop',

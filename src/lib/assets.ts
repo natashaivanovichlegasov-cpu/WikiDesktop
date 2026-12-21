@@ -138,4 +138,12 @@ export const DEFAULT_DESKTOP_SHORTCUTS: DesktopShortcutDef[] = [
     defaultX: 240,
     defaultY: 132,
   },
+  {
+    id: 'paint-editor',
+    label: 'Editor de Imagens',
+    icon: 'image',
+    actionKind: 'paint',
+    defaultX: 240,
+    defaultY: 236,
+  },
 ];

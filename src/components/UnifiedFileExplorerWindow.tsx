@@ -805,7 +805,9 @@ export function UnifiedFileExplorerWindow({
           key: `chg-${item.id}`,
           name: item.pageTitle,
           kind: 'wiki-article',
-          typeLabel: `${ACTION_LABELS[item.action]} · ${item.namespace}:`,
+          typeLabel: `${ACTION_LABELS[item.action]} · ${item.namespace}: · ${
+            item.patrolled ? 'Patrulhada' : 'Pendente'
+          }`,
           sizeLabel: item.editorName,
           modifiedLabel: dt
             ? dt.toLocaleString('pt-BR', {
@@ -817,7 +819,11 @@ export function UnifiedFileExplorerWindow({
             : 'agora',
           description: item.summary,
           pageId: item.pageId,
-          icon: <FileText className="h-4 w-4 text-sky-500" />,
+          icon: item.patrolled ? (
+            <Shield className="h-4 w-4 text-emerald-500" />
+          ) : (
+            <FileText className="h-4 w-4 text-sky-500" />
+          ),
         };
       });
     }

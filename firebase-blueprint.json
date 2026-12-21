@@ -200,6 +200,26 @@
           "type": "string",
           "maxLength": 100
         },
+        "verified": {
+          "type": "boolean"
+        },
+        "verifiedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "verifiedByName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "verifiedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "verificationNote": {
+          "type": "string",
+          "maxLength": 240
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time"
@@ -391,6 +411,22 @@
         "pageStatus": {
           "type": "string",
           "enum": ["published", "draft", "protected", "archived"]
+        },
+        "patrolled": {
+          "type": "boolean"
+        },
+        "patrolledBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "patrolledByName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "patrolledAt": {
+          "type": "string",
+          "format": "date-time"
         },
         "createdAt": {
           "type": "string",
@@ -608,7 +644,9 @@
             "extension_change",
             "bot_change",
             "bot_run",
-            "template_change"
+            "template_change",
+            "page_verify",
+            "change_patrol"
           ]
         },
         "previousValue": {
@@ -814,6 +852,87 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "WikiImage": {
+      "title": "WikiImage",
+      "description": "Exported JSON image asset (wazzima-paint-json/v1) attached in Firestore for use inside wiki articles.",
+      "type": "object",
+      "properties": {
+        "imageId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "schema": {
+          "type": "string",
+          "enum": ["wazzima-paint-json/v1"]
+        },
+        "width": {
+          "type": "integer",
+          "minimum": 32,
+          "maximum": 2400
+        },
+        "height": {
+          "type": "integer",
+          "minimum": 32,
+          "maximum": 1800
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 750000
+        },
+        "published": {
+          "type": "boolean"
+        },
+        "payloadJson": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 700000
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "imageId",
+        "title",
+        "description",
+        "schema",
+        "width",
+        "height",
+        "sizeBytes",
+        "published",
+        "payloadJson",
+        "authorId",
+        "authorName",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -876,6 +995,10 @@
     "/wikiTemplates/{templateId}": {
       "schema": { "$ref": "#/entities/WikiTemplate" },
       "description": "Reusable wiki templates and presets available to editors and admins."
+    },
+    "/wikiImages/{imageId}": {
+      "schema": { "$ref": "#/entities/WikiImage" },
+      "description": "Attached JSON image projects (wazzima-paint-json/v1) rendered inside wiki articles."
     }
   }
 }

@@ -42,10 +42,38 @@ import {
   Minimize2,
   Omega,
   BookmarkPlus,
+  LayoutTemplate,
 } from 'lucide-react';
-import { extractWikiLinks, extractWikiReferences, isSafeUrl } from '../lib/wikitext';
+import { extractWikiLinks, extractWikiReferences, isSafeImageSrc, isSafeUrl } from '../lib/wikitext';
+import { isAdminTemplate } from '../services/governanceService';
+import { useWikiImages } from '../contexts/WikiImagesContext';
+import { formatByteSize } from '../lib/paintProject';
 import { WikiRenderer } from './WikiRenderer';
-import type { WikiPage } from '../types/wiki';
+import type { WikiImageAsset, WikiPage, WikiTemplate } from '../types/wiki';
+
+function PickerThumbnail({ asset }: { asset: WikiImageAsset }) {
+  const { getDataUrl, ensureRendered } = useWikiImages();
+  const dataUrl = getDataUrl(asset.imageId);
+  useEffect(() => {
+    if (!dataUrl) ensureRendered(asset.imageId);
+  }, [asset.imageId, dataUrl, ensureRendered]);
+
+  if (!dataUrl) {
+    return (
+      <div className="flex h-9 w-12 shrink-0 items-center justify-center rounded border border-slate-200 bg-slate-100 text-slate-400 dark:border-slate-700 dark:bg-slate-800">
+        <ImageIcon className="h-3.5 w-3.5" />
+      </div>
+    );
+  }
+  return (
+    <img
+      src={dataUrl}
+      alt={asset.title}
+      referrerPolicy="no-referrer"
+      className="h-9 w-12 shrink-0 rounded border border-slate-200 bg-white object-contain dark:border-slate-700 dark:bg-slate-950"
+    />
+  );
+}
 
 type EditorViewMode = 'write' | 'split' | 'preview';
 type ActivePopover =
@@ -55,6 +83,7 @@ type ActivePopover =
   | 'image'
   | 'table'
   | 'blocks'
+  | 'templates'
   | 'symbols'
   | null;
 
@@ -62,6 +91,7 @@ interface RichWikiEditorProps {
   value: string;
   onChange: (next: string) => void;
   allPages: WikiPage[];
+  templates?: WikiTemplate[];
   onNavigateSlug?: (slugOrTitle: string) => void;
   placeholder?: string;
   minHeightClass?: string;
@@ -111,6 +141,7 @@ export function RichWikiEditor({
   value,
   onChange,
   allPages,
+  templates = [],
   onNavigateSlug = () => {},
   placeholder = 'Comece a escrever seu verbete usando a barra de formatação acima...',
   minHeightClass = 'min-h-[340px]',
@@ -134,11 +165,18 @@ export function RichWikiEditor({
   const [linkLabel, setLinkLabel] = useState('');
   const [extUrl, setExtUrl] = useState('https://');
   const [extLabel, setExtLabel] = useState('');
+  const { wikiImages, onOpenPaintEditor } = useWikiImages();
+
+  const [imgTab, setImgTab] = useState<'library' | 'url'>('library');
   const [imgUrl, setImgUrl] = useState('https://');
   const [imgAlt, setImgAlt] = useState('');
+  const [imgWidth, setImgWidth] = useState('480px');
+  const [imgSearch, setImgSearch] = useState('');
   const [tblRows, setTblRows] = useState(3);
   const [tblCols, setTblCols] = useState(3);
   const [tblSyntax, setTblSyntax] = useState<'wikidot' | 'markdown'>('wikidot');
+  const [tplQuery, setTplQuery] = useState('');
+  const [tplScope, setTplScope] = useState<'all' | 'common' | 'admin'>('all');
 
   // Close popovers on outside click
   useEffect(() => {
@@ -344,6 +382,53 @@ export function RichWikiEditor({
       )
       .slice(0, 8);
   }, [allPages, linkQuery]);
+
+  const activeTemplates = useMemo(
+    () => templates.filter((t) => t.enabled),
+    [templates]
+  );
+
+  const groupedTemplates = useMemo(() => {
+    const q = tplQuery.trim().toLowerCase();
+    const common: WikiTemplate[] = [];
+    const admin: WikiTemplate[] = [];
+    for (const tpl of activeTemplates) {
+      const isAdm = isAdminTemplate(tpl);
+      if (tplScope === 'admin' && !isAdm) continue;
+      if (tplScope === 'common' && isAdm) continue;
+      if (
+        q &&
+        !tpl.name.toLowerCase().includes(q) &&
+        !tpl.syntaxTag.toLowerCase().includes(q) &&
+        !tpl.description.toLowerCase().includes(q)
+      ) {
+        continue;
+      }
+      if (isAdm) admin.push(tpl);
+      else common.push(tpl);
+    }
+    return { common, admin };
+  }, [activeTemplates, tplQuery, tplScope]);
+
+  const filteredWikiImages = useMemo(() => {
+    const q = imgSearch.trim().toLowerCase();
+    return wikiImages.filter(
+      (img) =>
+        !q ||
+        img.title.toLowerCase().includes(q) ||
+        img.description.toLowerCase().includes(q) ||
+        img.imageId.toLowerCase().includes(q)
+    );
+  }, [imgSearch, wikiImages]);
+
+  const formatAltWithWidth = (caption: string, rawWidth: string) => {
+    const cleanAlt = caption.trim();
+    const cleanW = rawWidth.trim();
+    if (/^\d{2,4}(px|%)?$/i.test(cleanW)) {
+      return `${cleanAlt}|${cleanW}`;
+    }
+    return cleanAlt;
+  };
 
   const stats = useMemo(() => {
     const trimmed = value.trim();
@@ -691,6 +776,19 @@ export function RichWikiEditor({
           <span className="hidden sm:inline">Blocos</span>
           <ChevronDown className="h-3 w-3 opacity-70" />
         </button>
+        {activeTemplates.length > 0 && (
+          <button
+            type="button"
+            title="Inserir predefinição (Uso comum ou Administrativa)"
+            aria-label="Inserir predefinição"
+            onClick={() => setPopover((p) => (p === 'templates' ? null : 'templates'))}
+            className={`${btnCls} gap-0.5 ${popover === 'templates' ? btnActiveCls : ''}`}
+          >
+            <LayoutTemplate className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Modelos</span>
+            <ChevronDown className="h-3 w-3 opacity-70" />
+          </button>
+        )}
         <button
           type="button"
           title="Símbolos especiais"
@@ -893,36 +991,140 @@ export function RichWikiEditor({
         )}
 
         {popover === 'image' && (
-          <div className="absolute top-full left-2 z-30 mt-1 w-72 space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
-            <p className="text-[11px] font-semibold">Inserir imagem</p>
-            <input
-              type="text"
-              autoFocus
-              value={imgUrl}
-              onChange={(e) => setImgUrl(e.target.value)}
-              placeholder="https://... ou /assets/..."
-              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-            />
-            <input
-              type="text"
-              value={imgAlt}
-              onChange={(e) => setImgAlt(e.target.value)}
-              placeholder="Legenda da imagem (opcional)"
-              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-            />
-            <button
-              type="button"
-              disabled={!isSafeUrl(imgUrl, true)}
-              onClick={() => {
-                insertBlock(`![${imgAlt.trim()}](${imgUrl.trim()})`);
-                setImgUrl('https://');
-                setImgAlt('');
-                setPopover(null);
-              }}
-              className="w-full rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-45"
-            >
-              Inserir imagem
-            </button>
+          <div className="absolute top-full left-2 z-30 mt-1 w-80 space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-semibold">Inserir imagem</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setPopover(null);
+                  onOpenPaintEditor();
+                }}
+                className="text-[10px] font-medium text-sky-600 hover:underline dark:text-sky-400"
+              >
+                + Abrir Editor
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-950">
+              <button
+                type="button"
+                onClick={() => setImgTab('library')}
+                className={`rounded-md py-1 text-[10px] font-medium ${
+                  imgTab === 'library'
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                Anexos JSON ({wikiImages.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setImgTab('url')}
+                className={`rounded-md py-1 text-[10px] font-medium ${
+                  imgTab === 'url'
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                URL Externa
+              </button>
+            </div>
+
+            <div className="grid grid-cols-[1fr_84px] gap-1.5">
+              <input
+                type="text"
+                value={imgAlt}
+                onChange={(e) => setImgAlt(e.target.value)}
+                placeholder="Legenda (opcional)"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+              <input
+                type="text"
+                value={imgWidth}
+                onChange={(e) => setImgWidth(e.target.value)}
+                placeholder="480px"
+                title="Largura de exibição (ex.: 400px, 60% ou vazio para padrão)"
+                className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs tabular-nums dark:border-slate-700 dark:bg-slate-950"
+              />
+            </div>
+
+            {imgTab === 'library' ? (
+              <div className="space-y-2">
+                <input
+                  type="search"
+                  value={imgSearch}
+                  onChange={(e) => setImgSearch(e.target.value)}
+                  placeholder="Buscar imagem anexada..."
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                />
+                {filteredWikiImages.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-slate-300 px-3 py-4 text-center text-[11px] text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                    <p>Nenhuma imagem JSON encontrada.</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPopover(null);
+                        onOpenPaintEditor();
+                      }}
+                      className="mt-1.5 rounded-md bg-sky-600 px-2.5 py-1 text-[10px] font-medium text-white hover:bg-sky-500"
+                    >
+                      Criar no Editor de Imagens
+                    </button>
+                  </div>
+                ) : (
+                  <ul className="max-h-48 space-y-1 overflow-y-auto pr-0.5">
+                    {filteredWikiImages.map((asset) => (
+                      <li key={asset.imageId}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const altSpec = formatAltWithWidth(imgAlt || asset.title, imgWidth);
+                            insertBlock(`![${altSpec}](wiki-img://${asset.imageId})`);
+                            setImgAlt('');
+                            setPopover(null);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-lg border border-slate-200 p-1.5 text-left hover:border-sky-400 hover:bg-sky-50/70 dark:border-slate-800 dark:hover:bg-sky-500/10"
+                        >
+                          <PickerThumbnail asset={asset} />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-xs font-medium">{asset.title}</p>
+                            <p className="font-mono-wiki text-[10px] text-slate-500 tabular-nums">
+                              {asset.width}×{asset.height} · {formatByteSize(asset.sizeBytes)}
+                            </p>
+                          </div>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  autoFocus
+                  value={imgUrl}
+                  onChange={(e) => setImgUrl(e.target.value)}
+                  placeholder="https://..., /assets/... ou wiki-img://id"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                />
+                <button
+                  type="button"
+                  disabled={!isSafeImageSrc(imgUrl)}
+                  onClick={() => {
+                    const altSpec = formatAltWithWidth(imgAlt, imgWidth);
+                    insertBlock(`![${altSpec}](${imgUrl.trim()})`);
+                    setImgUrl('https://');
+                    setImgAlt('');
+                    setPopover(null);
+                  }}
+                  className="w-full rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-45"
+                >
+                  Inserir imagem
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -1031,6 +1233,109 @@ export function RichWikiEditor({
                 <span>{item.label}</span>
               </button>
             ))}
+          </div>
+        )}
+
+        {popover === 'templates' && (
+          <div className="absolute top-full right-2 z-30 mt-1 flex max-h-80 w-80 flex-col gap-2 rounded-xl border border-slate-200 bg-white p-2.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-semibold">Inserir predefinição no cursor</p>
+              <span className="text-[10px] text-slate-500 tabular-nums">
+                {groupedTemplates.common.length + groupedTemplates.admin.length} itens
+              </span>
+            </div>
+            <input
+              type="search"
+              autoFocus
+              value={tplQuery}
+              onChange={(e) => setTplQuery(e.target.value)}
+              placeholder="Buscar modelo ou {{tag}}..."
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            />
+            <div className="flex gap-1">
+              {(
+                [
+                  { id: 'all', label: 'Todas' },
+                  { id: 'common', label: 'Uso comum' },
+                  { id: 'admin', label: 'Administrativas' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setTplScope(tab.id)}
+                  className={`flex-1 rounded-md px-2 py-1 text-[10px] font-medium ${
+                    tplScope === tab.id
+                      ? 'bg-sky-600 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
+              {groupedTemplates.common.length === 0 && groupedTemplates.admin.length === 0 ? (
+                <p className="py-4 text-center text-[11px] text-slate-500">
+                  Nenhuma predefinição encontrada.
+                </p>
+              ) : (
+                <>
+                  {groupedTemplates.common.length > 0 && (
+                    <div className="space-y-0.5">
+                      <p className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        Uso comum
+                      </p>
+                      {groupedTemplates.common.map((tpl) => (
+                        <button
+                          key={tpl.templateId}
+                          type="button"
+                          onClick={() => {
+                            insertBlock(tpl.content);
+                            setPopover(null);
+                            setTplQuery('');
+                          }}
+                          className="flex w-full flex-col rounded-lg px-2 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          <span className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+                            {tpl.name}
+                          </span>
+                          <span className="truncate font-mono-wiki text-[10px] text-sky-600 dark:text-sky-400">
+                            {tpl.syntaxTag}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {groupedTemplates.admin.length > 0 && (
+                    <div className="space-y-0.5">
+                      <p className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        Administrativas
+                      </p>
+                      {groupedTemplates.admin.map((tpl) => (
+                        <button
+                          key={tpl.templateId}
+                          type="button"
+                          onClick={() => {
+                            insertBlock(tpl.content);
+                            setPopover(null);
+                            setTplQuery('');
+                          }}
+                          className="flex w-full flex-col rounded-lg px-2 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+                        >
+                          <span className="truncate text-xs font-medium text-slate-900 dark:text-slate-100">
+                            {tpl.name}
+                          </span>
+                          <span className="truncate font-mono-wiki text-[10px] text-amber-600 dark:text-amber-400">
+                            {tpl.syntaxTag}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         )}
 

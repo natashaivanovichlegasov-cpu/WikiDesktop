@@ -35,7 +35,9 @@ export type UserAuditAction =
   | 'extension_change'
   | 'bot_change'
   | 'bot_run'
-  | 'template_change';
+  | 'template_change'
+  | 'page_verify'
+  | 'change_patrol';
 
 export interface PublicUser {
   uid: string;
@@ -105,6 +107,11 @@ export interface WikiPage {
   authorName: string;
   lastEditorId: string;
   lastEditorName: string;
+  verified?: boolean;
+  verifiedBy?: string;
+  verifiedByName?: string;
+  verifiedAt?: Timestamp | null;
+  verificationNote?: string;
   createdAt?: Timestamp | null;
   updatedAt?: Timestamp | null;
 }
@@ -151,6 +158,10 @@ export interface RecentChange {
   editorId: string;
   editorName: string;
   pageStatus: WikiPageStatus;
+  patrolled?: boolean;
+  patrolledBy?: string;
+  patrolledByName?: string;
+  patrolledAt?: Timestamp | null;
   createdAt?: Timestamp | null;
 }
 
@@ -240,12 +251,30 @@ export interface WikiTemplate {
   updatedAt?: Timestamp | null;
 }
 
+export interface WikiImageAsset {
+  id: string;
+  imageId: string;
+  title: string;
+  description: string;
+  schema: 'wazzima-paint-json/v1';
+  width: number;
+  height: number;
+  sizeBytes: number;
+  published: boolean;
+  payloadJson: string;
+  authorId: string;
+  authorName: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
 export type WindowKind =
   | 'wiki'
   | 'explorer'
   | 'recent'
   | 'contributors'
   | 'sandbox'
+  | 'paint'
   | 'settings'
   | 'newpage'
   | 'dbbrowser'
@@ -281,6 +310,7 @@ export interface DesktopShortcutDef {
     | 'history'
     | 'filePlus'
     | 'code'
+    | 'image'
     | 'users'
     | 'settings'
     | 'archive'

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   Info,
   AlertTriangle,
@@ -9,15 +9,106 @@ import {
   ChevronRight,
   CheckSquare,
   Square,
+  Image as ImageIcon,
 } from 'lucide-react';
 import {
+  extractWikiImageId,
   isSafeColor,
   isSafeUrl,
   parseWikiDocument,
   type TocHeading,
   type WikiBlock,
 } from '../lib/wikitext';
+import { useWikiImages } from '../contexts/WikiImagesContext';
 import type { WikiPage } from '../types/wiki';
+
+function WikiImageFigure({
+  alt,
+  url,
+  width,
+}: {
+  alt: string;
+  url: string;
+  width?: string;
+}) {
+  const wikiImageId = extractWikiImageId(url);
+  const { getImageById, getDataUrl, ensureRendered } = useWikiImages();
+  const asset = wikiImageId ? getImageById(wikiImageId) : undefined;
+  const renderedUrl = wikiImageId ? getDataUrl(wikiImageId) : undefined;
+
+  useEffect(() => {
+    if (wikiImageId && asset && !renderedUrl) {
+      ensureRendered(wikiImageId);
+    }
+  }, [asset, ensureRendered, renderedUrl, wikiImageId]);
+
+  const figureStyle = width
+    ? { width, maxWidth: '100%' }
+    : undefined;
+
+  if (wikiImageId) {
+    if (!asset) {
+      return (
+        <figure
+          style={figureStyle}
+          className="my-5 max-w-[70ch] rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center font-sans text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-900/50 dark:text-slate-400"
+        >
+          <ImageIcon className="mx-auto mb-1.5 h-5 w-5 opacity-60" />
+          Imagem JSON não encontrada no banco ({wikiImageId}).
+        </figure>
+      );
+    }
+
+    return (
+      <figure
+        style={figureStyle}
+        className={`my-5 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900/60 ${
+          width ? '' : 'max-w-[70ch]'
+        }`}
+      >
+        {renderedUrl ? (
+          <img
+            src={renderedUrl}
+            alt={alt || asset.title}
+            referrerPolicy="no-referrer"
+            className="h-auto w-full object-contain bg-white dark:bg-slate-950/60"
+          />
+        ) : (
+          <div className="flex h-40 items-center justify-center gap-2 font-sans text-xs text-slate-500 dark:text-slate-400">
+            <ImageIcon className="h-4 w-4 opacity-60" />
+            <span>Renderizando imagem JSON...</span>
+          </div>
+        )}
+        {(alt || asset.description) && (
+          <figcaption className="border-t border-slate-200 px-3.5 py-2 text-center font-sans text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
+            {alt || asset.description}
+          </figcaption>
+        )}
+      </figure>
+    );
+  }
+
+  return (
+    <figure
+      style={figureStyle}
+      className={`my-5 overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900/60 ${
+        width ? '' : 'max-w-[70ch]'
+      }`}
+    >
+      <img
+        src={url}
+        alt={alt || 'Imagem incorporada'}
+        referrerPolicy="no-referrer"
+        className="h-auto max-h-[520px] w-full object-contain bg-slate-950/5 dark:bg-slate-950/40"
+      />
+      {alt && (
+        <figcaption className="border-t border-slate-200 px-3.5 py-2 text-center font-sans text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
+          {alt}
+        </figcaption>
+      )}
+    </figure>
+  );
+}
 
 interface WikiRendererProps {
   source: string;
@@ -338,22 +429,12 @@ function renderBlocks(
 
     if (block.type === 'image') {
       return (
-        <figure
+        <WikiImageFigure
           key={key}
-          className="my-5 max-w-[70ch] overflow-hidden rounded-xl border border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-900/60"
-        >
-          <img
-            src={block.url}
-            alt={block.alt || 'Imagem incorporada'}
-            referrerPolicy="no-referrer"
-            className="max-h-[420px] w-full object-contain bg-slate-950/5 dark:bg-slate-950/40"
-          />
-          {block.alt && (
-            <figcaption className="border-t border-slate-200 px-3.5 py-2 text-center font-sans text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
-              {block.alt}
-            </figcaption>
-          )}
-        </figure>
+          alt={block.alt}
+          url={block.url}
+          width={block.width}
+        />
       );
     }
 
