@@ -338,6 +338,16 @@ export function GlobalSearchPopup({
         onSelect: () => launch('paint'),
       },
       {
+        id: 'sys-news',
+        title: 'Importar Notícias Recentes',
+        subtitle: 'Buscar e importar notícias atuais e recentes para a wiki',
+        typeLabel: 'Ferramenta',
+        category: 'sistema',
+        keywords: 'noticias recentes atuais importar jornal rss feed g1 bbc cnn google news',
+        icon: 'tool',
+        onSelect: () => launch('news'),
+      },
+      {
         id: 'sys-newpage',
         title: 'Criar Nova Página',
         subtitle: 'Publicar novo verbete ou rascunho no Wiki Desktop',

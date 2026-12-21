@@ -15,6 +15,7 @@ import {
   ExternalLink,
   ShieldAlert,
   Image as ImageIcon,
+  Newspaper,
 } from 'lucide-react';
 import type { DesktopShortcutDef } from '../types/wiki';
 
@@ -50,6 +51,8 @@ const SHORTCUT_DESCRIPTIONS: Record<string, string> = {
     'Abre a área restrita de Gestão de Usuários para Administradores e Burocratas editarem funções (de Administrador até Banido ou Bloqueado), enviarem avisos e consultarem logs de auditoria.',
   'paint-editor':
     'Abre o Editor de Imagens para desenhar, redimensionar, importar/exportar arquivos JSON (wazzima-paint-json/v1) e anexá-los ao banco de dados para uso nos artigos.',
+  'news-importer':
+    'Consulta feeds públicos em tempo real (Google Notícias, G1, Agência Brasil, BBC Brasil, CNN Brasil e Tecnoblog) e importa notícias recentes e atuais diretamente como artigos da wiki.',
 };
 
 const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
@@ -59,6 +62,7 @@ const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
   contributors: 'Diretório de Contribuidores',
   sandbox: 'Laboratório Wikitext',
   paint: 'Editor de Imagens (JSON)',
+  news: 'Central de Notícias Recentes',
   settings: 'Configurações da Wiki',
   newpage: 'Criador de Nova Página',
   dbbrowser: 'Navegador Firebase (.json)',
@@ -84,6 +88,8 @@ function renderLargeIcon(kind: DesktopShortcutDef['icon']) {
       return <Code2 className="h-6 w-6 text-sky-400" />;
     case 'image':
       return <ImageIcon className="h-6 w-6 text-cyan-500" />;
+    case 'newspaper':
+      return <Newspaper className="h-6 w-6 text-rose-500" />;
     case 'users':
       return <Users className="h-6 w-6 text-slate-600 dark:text-slate-300" />;
     case 'settings':

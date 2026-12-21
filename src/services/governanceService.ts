@@ -1735,6 +1735,1162 @@ Registre análise crítica, prêmios ou influência cultural com \`[[ref|Fonte]]
 
 - [[inicio|Verbete ou autor relacionado]]`,
   },
+  // --- Novos modelos de uso comum (lote expandido) ---
+  {
+    templateId: 'infobox-imagem-json',
+    name: 'Ficha de Imagem Anexada (JSON)',
+    syntaxTag: '{{ImagemJSON}}',
+    category: 'infobox',
+    description:
+      'Exibe uma imagem criada no Editor de Imagens e anexada no banco Firestore com legenda, largura redimensionável e créditos.',
+    defaultNamespace: 'artigo',
+    defaultTags: ['imagem', 'json', 'midia', 'infobox'],
+    defaultCategories: ['Mídia', 'Enciclopédia'],
+    enabled: true,
+    content: `[[info]]
+Substitua \`ID_DA_IMAGEM\` pelo identificador exibido na Biblioteca do **Editor de Imagens** e ajuste a largura (\`320px\`, \`480px\`, \`60%\`, etc.).
+[[/info]]
+
+![Legenda da ilustração|480px](wiki-img://ID_DA_IMAGEM)
+
+== Metadados da Imagem ==
+
+|| Campo || Valor ||
+|| Título || Nome da obra ou diagrama ||
+|| Formato || Projeto JSON (\`wazzima-paint-json/v1\`) ||
+|| Dimensões originais || Ex.: 800 × 540 px ||
+|| Largura no artigo || 480 px ||
+|| Autoria / Crédito || Nome do colaborador ||
+|| Licença / Uso || Uso editorial interno ||
+
+== Contexto ==
+
+Descreva o que a imagem representa e em quais seções ela deve ser referenciada.`,
+  },
+  {
+    templateId: 'ficha-personagem-lore',
+    name: 'Ficha de Personagem',
+    syntaxTag: '{{FichaPersonagem}}',
+    category: 'infobox',
+    description:
+      'Perfil estruturado de personagem para arquivos narrativos, campanhas ou enciclopédias de universo fictício.',
+    defaultNamespace: 'lore',
+    defaultTags: ['personagem', 'lore', 'perfil', 'infobox'],
+    defaultCategories: ['Lore', 'Personagens'],
+    enabled: true,
+    content: `[[toc]]
+
+== Perfil ==
+
+|| Atributo || Descrição ||
+|| Nome completo || Inserir nome ||
+|| Alcunhas / Títulos || Opcional ||
+|| Afiliação || Grupo, facção ou organização ||
+|| Ocupação / Papel || Função principal ||
+|| Situação || Ativo / Desaparecido / Arquivado ||
+|| Primeira aparição || [[inicio|Referência de arquivo]] ||
+
+== Biografia e Trajetória ==
+
+Resuma a origem, motivações e principais eventos vividos pelo personagem.
+
+== Relações ==
+
+- **Aliados:** Listar vínculos principais
+- **Rivais / Oposição:** Listar conflitos relevantes
+
+[[lore]]
+"Citação marcante atribuída ao personagem."
+[[/lore]]`,
+  },
+  {
+    templateId: 'ficha-especie-criatura',
+    name: 'Ficha de Espécie / Criatura',
+    syntaxTag: '{{FichaEspecie}}',
+    category: 'infobox',
+    description:
+      'Catalogação de espécies biológicas, flora, fauna ou entidades fantásticas com taxonomia e comportamento.',
+    defaultNamespace: 'lore',
+    defaultTags: ['especie', 'criatura', 'taxonomia', 'lore'],
+    defaultCategories: ['Lore', 'Catalogação'],
+    enabled: true,
+    content: `[[toc]]
+
+== Classificação ==
+
+|| Campo || Dado ||
+|| Nome comum || Inserir nome ||
+|| Nome científico / código || Classificação ||
+|| Habitat || Bioma ou região ||
+|| Dieta / Energia || Descrição breve ||
+|| Nível de risco || Baixo / Moderado / Alto ||
+
+== Características Físicas ==
+
+Descreva morfologia, porte, sinais de identificação e variações observadas.
+
+== Comportamento e Ecologia ==
+
+Registre hábitos, organização social e interações com o ambiente.`,
+  },
+  {
+    templateId: 'registro-experimento-lore',
+    name: 'Registro de Experimento',
+    syntaxTag: '{{LogExperimento}}',
+    category: 'lore',
+    description:
+      'Protocolo de teste, ensaio técnico ou experimento narrativo estilo Wikidot com hipótese e resultados.',
+    defaultNamespace: 'lore',
+    defaultTags: ['experimento', 'log', 'protocolo', 'lore'],
+    defaultCategories: ['Lore', 'Arquivos'],
+    enabled: true,
+    content: `[[lore]]
+**Registro de Experimento:** EXP-000 | **Data:** AAAA-MM-DD | **Responsável:** Nome
+[[/lore]]
+
+== Objetivo ==
+
+Defina claramente a hipótese testada ou o propósito do ensaio.
+
+== Parâmetros e Procedimento ==
+
+|| Etapa || Configuração || Observação ||
+|| 01 || Preparação inicial || Descrever ambiente ||
+|| 02 || Execução principal || Medir variações ||
+|| 03 || Encerramento || Validar segurança ||
+
+== Resultado e Conclusão ==
+
+Registre os dados obtidos, desvios inesperados e recomendações para próximos testes.`,
+  },
+  {
+    templateId: 'relatorio-incidente-lore',
+    name: 'Relatório de Incidente',
+    syntaxTag: '{{RelatorioIncidente}}',
+    category: 'lore',
+    description:
+      'Documento de arquivo para registrar ocorrências, falhas críticas ou anomalias históricas com linha do tempo.',
+    defaultNamespace: 'arquivo',
+    defaultTags: ['incidente', 'arquivo', 'relatorio'],
+    defaultCategories: ['Arquivo', 'Registros'],
+    enabled: true,
+    content: `[[warning]]
+**Incidente INC-000:** Registro consolidado para consulta histórica e prevenção.
+[[/warning]]
+
+== Resumo Executivo ==
+
+Explique o que ocorreu, onde e qual foi o impacto observado.
+
+== Cronologia dos Fatos ==
+
+|| Horário / Data || Evento || Responsável ||
+|| T+00 || Detecção inicial || Equipe de plantão ||
+|| T+15 || Contenção aplicada || Coordenação ||
+|| T+60 || Normalização confirmada || Arquivo Central ||
+
+== Medidas Corretivas ==
+
+- [ ] Causa raiz documentada
+- [ ] Procedimento preventivo atualizado
+- [ ] Revisão posterior agendada`,
+  },
+  {
+    templateId: 'tabela-versoes-compat',
+    name: 'Matriz de Compatibilidade',
+    syntaxTag: '{{MatrizCompatibilidade}}',
+    category: 'tabela',
+    description:
+      'Tabela comparativa para mapear suporte e compatibilidade entre versões, módulos, navegadores ou recursos.',
+    defaultNamespace: 'guia',
+    defaultTags: ['tabela', 'compatibilidade', 'versoes', 'guia'],
+    defaultCategories: ['Guias', 'Referência'],
+    enabled: true,
+    content: `== Matriz de Compatibilidade ==
+
+|| Recurso / Módulo || Versão 1.x || Versão 2.x || Observações ||
+|| Importação JSON || Parcial || Completa || Esquema \`v1\` suportado ||
+|| Redimensionamento || Não || Sim || Escala e tela ||
+|| Exportação GIF/PNG || Sim || Sim || Padrão nativo ||
+
+[[tip]]
+Atualize as notas sempre que uma versão antiga deixar de receber suporte.
+[[/tip]]`,
+  },
+  {
+    templateId: 'tabela-cronograma-marcos',
+    name: 'Cronograma de Marcos',
+    syntaxTag: '{{Cronograma}}',
+    category: 'tabela',
+    description:
+      'Planejamento visual de fases, responsáveis, prazos e dependências para projetos colaborativos da wiki.',
+    defaultNamespace: 'guia',
+    defaultTags: ['cronograma', 'planejamento', 'tabela', 'marcos'],
+    defaultCategories: ['Projetos', 'Organização'],
+    enabled: true,
+    content: `== Cronograma do Projeto ==
+
+|| Fase || Entrega / Marco || Responsável || Previsão || Status ||
+|| 1 || Levantamento e estrutura || Equipe editorial || AAAA-MM-DD || Em andamento ||
+|| 2 || Redação e revisão técnica || Colaboradores || AAAA-MM-DD || Pendente ||
+|| 3 || Publicação e verificação || Burocratas || AAAA-MM-DD || Pendente ||
+
+== Dependências e Riscos ==
+
+- Liste bloqueios conhecidos ou revisões externas necessárias.`,
+  },
+  {
+    templateId: 'guia-resolucao-problemas',
+    name: 'Guia de Resolução de Problemas',
+    syntaxTag: '{{Troubleshooting}}',
+    category: 'artigo',
+    description:
+      'Estrutura objetiva de suporte e diagnóstico listando sintomas, causas prováveis e soluções passo a passo.',
+    defaultNamespace: 'guia',
+    defaultTags: ['suporte', 'diagnostico', 'guia', 'solucoes'],
+    defaultCategories: ['Guias', 'Suporte'],
+    enabled: true,
+    content: `[[toc]]
+
+== Visão Geral ==
+
+Este guia reúne soluções práticas para falhas comuns relacionadas ao tema.
+
+== Sintoma 1: Descrição do erro ==
+
+- **Causa provável:** Explique o motivo mais frequente.
+- **Como verificar:** Comando, tela ou configuração a inspecionar.
+- **Solução:** Passos objetivos para corrigir.
+
+== Tabela Rápida ==
+
+|| Código / Mensagem || Ação recomendada ||
+|| Limite excedido || Reduzir tamanho ou redimensionar arquivo ||
+|| Permissão negada || Confirmar função da conta e sessão ativa ||
+
+[[tip]]
+Se o problema persistir, registre os detalhes na aba **Discussão** da página.
+[[/tip]]`,
+  },
+  {
+    templateId: 'documentacao-api-modulo',
+    name: 'Documentação de Módulo / API',
+    syntaxTag: '{{DocAPI}}',
+    category: 'artigo',
+    description:
+      'Referência técnica para funções, endpoints, extensões ou serviços internos com parâmetros e exemplo de uso.',
+    defaultNamespace: 'guia',
+    defaultTags: ['api', 'codigo', 'documentacao', 'guia'],
+    defaultCategories: ['Tecnologia', 'Guias'],
+    enabled: true,
+    content: `[[toc]]
+
+== Resumo ==
+
+Descreva brevemente a finalidade do módulo ou endpoint.
+
+== Assinatura e Parâmetros ==
+
+|| Parâmetro || Tipo || Obrigatório || Descrição ||
+|| id || \`string\` || Sim || Identificador único ||
+|| opcoes || \`object\` || Não || Ajustes adicionais ||
+
+== Exemplo de Uso ==
+
+\`\`\`ts
+const resultado = await executarModulo({ id: 'exemplo-01' });
+console.log(resultado);
+\`\`\`
+
+== Retorno e Erros Comuns ==
+
+- **Sucesso:** Descrever estrutura devolvida.
+- **Falha:** Listar exceções ou códigos de validação esperados.`,
+  },
+  {
+    templateId: 'navbox-categorias-rodape',
+    name: 'Caixa de Navegação Temática (Navbox)',
+    syntaxTag: '{{Navbox}}',
+    category: 'navegacao',
+    description:
+      'Bloco de rodapé agrupando links relacionados de uma mesma série, saga, coleção ou tema enciclopédico.',
+    defaultNamespace: 'artigo',
+    defaultTags: ['navegacao', 'navbox', 'links', 'rodape'],
+    defaultCategories: ['Navegação', 'Enciclopédia'],
+    enabled: true,
+    content: `---
+[[note]]
+**Navegação — [Nome da Série ou Tema]**
+[[/note]]
+
+|| Grupo || Páginas relacionadas ||
+|| Fundamentos || [[inicio|Página Principal]] · [[artigo-a|Tópico A]] · [[artigo-b|Tópico B]] ||
+|| Aprofundamento || [[guia-x|Guia X]] · [[arquivo-y|Arquivo Y]] ||
+|| Referências || [[glossario|Glossário]] · [[cronologia|Cronologia]] ||`,
+  },
+  {
+    templateId: 'indice-alfabetico-az',
+    name: 'Índice Alfabético (A–Z)',
+    syntaxTag: '{{IndiceAZ}}',
+    category: 'navegacao',
+    description:
+      'Diretório alfabético pronto para organizar grandes listas de termos, verbetes, arquivos ou glossários.',
+    defaultNamespace: 'artigo',
+    defaultTags: ['indice', 'alfabetico', 'navegacao', 'lista'],
+    defaultCategories: ['Navegação', 'Índices'],
+    enabled: true,
+    content: `[[center]]
+**Navegação rápida:** A · B · C · D · E · F · G · H · I · J · K · L · M · N · O · P · Q · R · S · T · U · V · W · X · Y · Z
+[[/center]]
+
+---
+
+== A ==
+
+- [[termo-a|Termo A]] — Breve definição ou referência.
+
+== B ==
+
+- [[termo-b|Termo B]] — Breve definição ou referência.
+
+== C ==
+
+- [[termo-c|Termo C]] — Breve definição ou referência.`,
+  },
+  {
+    templateId: 'estudo-caso-analise',
+    name: 'Estudo de Caso',
+    syntaxTag: '{{EstudoDeCaso}}',
+    category: 'artigo',
+    description:
+      'Modelo analítico para documentar experiências práticas, resultados mensuráveis e lições aprendidas.',
+    defaultNamespace: 'artigo',
+    defaultTags: ['estudo', 'analise', 'resultados', 'artigo'],
+    defaultCategories: ['Enciclopédia', 'Análise'],
+    enabled: true,
+    content: `[[toc]]
+
+== Contexto ==
+
+Descreva o cenário inicial, os objetivos e os limites do estudo.
+
+== Desafio e Estratégia ==
+
+Explique o problema central e as alternativas consideradas antes da execução.
+
+== Resultados ==
+
+|| Indicador || Antes || Depois || Variação ||
+|| Métrica 1 || Valor inicial || Valor final || +0% ||
+|| Métrica 2 || Valor inicial || Valor final || +0% ||
+
+== Lições Aprendidas ==
+
+- Registre o que funcionou bem e o que pode ser replicado ou evitado futuramente.`,
+  },
+  // --- Novos modelos administrativos / governança ---
+  {
+    templateId: 'aviso-pagina-duplicada',
+    name: 'Aviso de Página Duplicada',
+    syntaxTag: '{{Duplicada}}',
+    category: 'aviso',
+    description:
+      'Sinalização administrativa para marcar verbetes redundantes e orientar a unificação no artigo canônico.',
+    defaultNamespace: 'sistema',
+    defaultTags: ['duplicada', 'fusao', 'moderacao', 'admin'],
+    defaultCategories: ['Administração', 'Moderação'],
+    enabled: true,
+    content: `[[warning]]
+**Página duplicada:** O conteúdo deste verbete coincide com [[inicio|Título Canônico]]. Recomenda-se revisar, transferir trechos únicos e redirecionar ou arquivar esta página.
+[[/warning]]
+
+- **Motivo:** Sobreposição de escopo e título.
+- **Responsável pela análise:** Equipe editorial / Burocratas.`,
+  },
+  {
+    templateId: 'aviso-revisao-bot',
+    name: 'Aviso de Auditoria por Bot',
+    syntaxTag: '{{RevisaoBot}}',
+    category: 'aviso',
+    description:
+      'Registro editorial inserido após varredura automatizada de bot indicando pendências para revisão humana.',
+    defaultNamespace: 'sistema',
+    defaultTags: ['bot', 'auditoria', 'revisao', 'admin'],
+    defaultCategories: ['Administração', 'Governança'],
+    enabled: true,
+    content: `[[info]]
+**Verificação automatizada (@nome-do-bot):** Esta página foi sinalizada para revisão humana. Consulte os itens abaixo antes de remover este aviso.
+[[/info]]
+
+- [ ] Corrigir links internos quebrados \`[[slug]]\`
+- [ ] Adicionar categorias ou tags ausentes
+- [ ] Confirmar formatação de blocos wikitext`,
+  },
+  {
+    templateId: 'politica-uso-imagens',
+    name: 'Diretriz de Uso de Imagens JSON',
+    syntaxTag: '{{PoliticaImagens}}',
+    category: 'artigo',
+    description:
+      'Política administrativa sobre criação, redimensionamento, créditos e armazenamento de imagens JSON em /wikiImages.',
+    defaultNamespace: 'sistema',
+    defaultTags: ['politica', 'imagens', 'json', 'admin'],
+    defaultCategories: ['Administração', 'Diretrizes'],
+    enabled: true,
+    content: `[[toc]]
+
+== Finalidade ==
+
+Estabelece critérios técnicos e editoriais para imagens criadas no **Editor de Imagens** e anexadas no formato \`wazzima-paint-json/v1\`.
+
+== Regras de Armazenamento ==
+
+- Priorize dimensões proporcionais ao artigo usando a ferramenta **Redimensionar**.
+- Mantenha arquivos compactos (limite máximo de \`700 KB\` no banco Firestore).
+- Preencha **título**, **descrição** e **créditos** antes de publicar.
+
+== Incorporação Recomendada ==
+
+\`\`\`wikitext
+![Descrição acessível|480px](wiki-img://id_da_imagem)
+\`\`\`
+
+[[warning]]
+Imagens sem contexto editorial, ilegíveis ou que violem direitos autorais poderão ser despublicadas por administradores ou burocratas.
+[[/warning]]`,
+  },
+  {
+    templateId: 'checklist-onboarding-editor',
+    name: 'Roteiro de Integração (Onboarding)',
+    syntaxTag: '{{OnboardingEditor}}',
+    category: 'navegacao',
+    description:
+      'Guia administrativo de boas-vindas e integração para novos editores, verificadores e burocratas da comunidade.',
+    defaultNamespace: 'sistema',
+    defaultTags: ['onboarding', 'editores', 'guia', 'admin'],
+    defaultCategories: ['Administração', 'Governança'],
+    enabled: true,
+    content: `[[note]]
+**Bem-vindo(a) à equipe Wiki Desktop!** Conclua o roteiro abaixo antes de assumir revisões críticas.
+[[/note]]
+
+== Etapas de Integração ==
+
+- [ ] Ler as diretrizes de estilo e verificação editorial
+- [ ] Testar blocos e tabelas no **Laboratório Wikitext**
+- [ ] Criar ou revisar uma página em \`rascunho\`
+- [ ] Conhecer o **Editor de Imagens (JSON)** e o redimensionamento
+- [ ] Verificar o fluxo de patrulha em **Mudanças Recentes**`,
+  },
+  {
+    templateId: 'quadro-moderacao-fila',
+    name: 'Fila de Moderação e Triagem',
+    syntaxTag: '{{FilaModeracao}}',
+    category: 'tabela',
+    description:
+      'Quadro administrativo para organizar artigos pendentes de verificação, patrulha de edições e disputas.',
+    defaultNamespace: 'sistema',
+    defaultTags: ['moderacao', 'triagem', 'fila', 'admin'],
+    defaultCategories: ['Administração', 'Moderação'],
+    enabled: true,
+    content: `== Fila de Triagem Editorial ==
+
+|| Prioridade || Página / Registro || Tipo de pendência || Responsável || Status ||
+|| Alta || [[inicio|Exemplo]] || Verificação de fontes || — || Pendente ||
+|| Média || [[inicio|Exemplo 2]] || Patrulha de alteração recente || — || Em análise ||
+|| Baixa || [[inicio|Exemplo 3]] || Ajuste de categoria / tag || — || Aguardando ||
+
+[[tip]]
+Após concluir a verificação, registre o resultado no painel **Admin. Burocrata → Verificação**.
+[[/tip]]`,
+  },
+  {
+    templateId: 'registro-decisao-arbitragem',
+    name: 'Registro de Decisão Administrativa',
+    syntaxTag: '{{DecisaoAdmin}}',
+    category: 'lore',
+    description:
+      'Ata formal de decisão tomada por administradores ou burocratas com fundamentos, vigência e direito a recurso.',
+    defaultNamespace: 'sistema',
+    defaultTags: ['decisao', 'arbitragem', 'governanca', 'admin'],
+    defaultCategories: ['Administração', 'Governança'],
+    enabled: true,
+    content: `[[lore]]
+**Processo / Protocolo:** DEC-000 | **Vigência:** AAAA-MM-DD | **Instância:** Administração / Burocracia
+[[/lore]]
+
+== Objeto da Deliberação ==
+
+Descreva o conflito, proposta ou revisão de conta/página analisada.
+
+== Fundamentos e Evidências ==
+
+- Síntese objetiva dos fatos, logs de auditoria e revisões consultadas.
+
+== Resolução ==
+
+Declare a medida adotada, prazo de revisão e condições de cumprimento.
+
+== Recurso ==
+
+[[spoiler|Instruções para solicitação de revisão]]
+O interessado pode apresentar recurso fundamentado com novos elementos diretamente à equipe burocrata.
+[[/spoiler]]`,
+  },
+  // ------------------------------------------------------------------
+  // Pacote de Expansão — 16 Predefinições de Uso Comum (Inéditas)
+  // ------------------------------------------------------------------
+  {
+    templateId: 'infobox-conceito-teoria',
+    name: 'Infobox de Conceito / Teoria',
+    syntaxTag: '{{InfoboxConceito}}',
+    category: 'infobox',
+    description:
+      'Ficha estruturada para conceitos científicos, filosóficos, técnicos ou teorias do acervo.',
+    defaultNamespace: 'artigo',
+    defaultTags: ['conceito', 'teoria', 'infobox', 'referencia'],
+    defaultCategories: ['Conceitos', 'Teorias'],
+    enabled: true,
+    content: `== Nome do Conceito ==
+
+|| Campo || Definição ||
+|| Área do conhecimento || Ciência / Tecnologia / Filosofia / Cultura ||
+|| Origem / Proponente || Nome do autor, escola ou pesquisa ||
+|| Período de formulação || Ano ou década ||
+|| Conceitos relacionados || [[inicio|Verbete relacionado]] ||
+|| Status atual || Consensual / Em debate / Hipótese ||
+
+== Síntese ==
+
+Explique o conceito de forma clara e acessível em um ou dois parágrafos introdutórios.
+
+== Princípios Fundamentais ==
+
+- **Premissa 1:** Descrição objetiva.
+- **Premissa 2:** Descrição objetiva.
+- **Limitações:** Escopo onde o conceito não se aplica.
+
+== Aplicações e Exemplos ==
+
+Liste casos práticos em que a teoria ou o princípio é observado.`,
+  },
+  {
+    templateId: 'infobox-tecnologia-ferramenta',
+    name: 'Infobox de Tecnologia / Ferramenta',
+    syntaxTag: '{{InfoboxTecnologia}}',
+    category: 'infobox',
+    description:
+      'Cartão técnico para softwares, plataformas, linguagens, protocolos ou equipamentos.',
+    defaultNamespace: 'artigo',
+    defaultTags: ['tecnologia', 'ferramenta', 'software', 'infobox'],
+    defaultCategories: ['Tecnologia', 'Ferramentas'],
+    enabled: true,
+    content: `== Nome da Tecnologia ==
+
+|| Atributo || Detalhe ||
+|| Tipo || Software / Protocolo / Biblioteca / Hardware ||
+|| Desenvolvedor / Mantenedor || Pessoa ou organização responsável ||
+|| Primeira versão || AAAA-MM-DD ||
+|| Versão atual || v1.0.0 ||
+|| Licença || MIT / Apache / Proprietária / Domínio Público ||
+|| Plataforma || Web / Desktop / Mobile / Multiplataforma ||
+
+== Visão Geral ==
+
+Descreva o propósito principal da ferramenta e o problema que ela resolve.
+
+== Principais Recursos ==
+
+- Recurso ou capacidade central 1.
+- Recurso ou capacidade central 2.
+- Integrações e compatibilidade.
+
+== Requisitos e Uso ==
+
+[[tip]]
+Inclua um resumo rápido de instalação ou link para o guia [[inicio|Tutorial]].
+[[/tip]]`,
+  },
+  {
+    templateId: 'infobox-veiculo-nave',
+    name: 'Infobox de Veículo / Embarcação',
+    syntaxTag: '{{InfoboxVeiculo}}',
+    category: 'infobox',
+    description:
+      'Ficha técnica para veículos, aeronaves, embarcações ou naves ficcionais e históricas.',
+    defaultNamespace: 'lore',
+    defaultTags: ['veiculo', 'embarcacao', 'nave', 'infobox'],
+    defaultCategories: ['Veículos', 'Fichas Técnicas'],
+    enabled: true,
+    content: `== Nome / Designação do Veículo ==
+
+|| Especificação || Valor ||
+|| Classe / Categoria || Terrestre / Naval / Aéreo / Orbital ||
+|| Fabricante / Origem || Estaleiro, fábrica ou setor ||
+|| Tripulação || Quantidade mínima / máxima ||
+|| Propulsão || Sistema de motorização ||
+|| Alcance / Autonomia || Distância ou tempo de operação ||
+|| Status operacional || Ativo / Aposentado / Perdido / Protótipo ||
+
+== Histórico de Serviço ==
+
+Descreva a construção, missões marcantes e eventuais modificações registradas.
+
+== Características de Destaque ==
+
+- Sistemas auxiliares, blindagem, carga ou sensores.
+
+== Anexo Visual ==
+
+![Ilustração do veículo|420px](wiki-img://substituir-id)`,
+  },
+  {
+    templateId: 'infobox-faccao-civilizacao',
+    name: 'Infobox de Cultura / Civilização',
+    syntaxTag: '{{InfoboxCivilizacao}}',
+    category: 'infobox',
+    description:
+      'Perfil enciclopédico para povos, culturas, eras históricas ou civilizações fictícias.',
+    defaultNamespace: 'lore',
+    defaultTags: ['cultura', 'civilizacao', 'era', 'lore'],
+    defaultCategories: ['Culturas', 'Lore'],
+    enabled: true,
+    content: `== Nome da Cultura / Civilização ==
+
+|| Registro || Informação ||
+|| Período histórico || Era inicial – Era final ||
+|| Região principal || Território ou domínio ||
+|| Idioma(s) || Língua predominante e variantes ||
+|| Organização social || Estrutura comunitária ou política ||
+|| Tradições centrais || Costumes, artes ou filosofia ||
+|| Legado || Influência em povos ou períodos posteriores ||
+
+== Origem e Desenvolvimento ==
+
+Resuma o surgimento, expansão e momentos decisivos da civilização.
+
+== Vida Cotidiana e Cultura ==
+
+- Arquitetura, vestuário, culinária e rituais.
+- Expressões artísticas, música e literatura.`,
+  },
+  {
+    templateId: 'infobox-receita-formula',
+    name: 'Infobox de Fórmula / Procedimento',
+    syntaxTag: '{{InfoboxFormula}}',
+    category: 'infobox',
+    description:
+      'Modelo prático para receitas, misturas, cálculos ou procedimentos reproduzíveis.',
+    defaultNamespace: 'guia',
+    defaultTags: ['formula', 'receita', 'procedimento', 'guia'],
+    defaultCategories: ['Guias', 'Referência Rápida'],
+    enabled: true,
+    content: `== Título da Fórmula / Receita ==
+
+|| Parâmetro || Valor ||
+|| Dificuldade || Básica / Intermediária / Avançada ||
+|| Tempo estimado || 00 min ||
+|| Rendimento / Escala || Quantidade resultante ||
+|| Categoria || Culinária / Cálculo / Laboratório / Oficina ||
+
+== Componentes / Ingredientes ==
+
+- Item 1 — quantidade e unidade.
+- Item 2 — quantidade e unidade.
+- Item 3 — observação opcional.
+
+== Execução Passo a Passo ==
+
+1. Prepare todos os componentes antes de iniciar.
+2. Execute a etapa principal controlando tempo e proporções.
+3. Finalize, confira o resultado e armazene conforme indicado.
+
+[[warning]]
+Registre quaisquer alertas de segurança, alergênicos ou condições ideais de conservação.
+[[/warning]]`,
+  },
+  {
+    templateId: 'comparativo-pros-contras',
+    name: 'Matriz de Prós e Contras',
+    syntaxTag: '{{ProsEContras}}',
+    category: 'tabela',
+    description:
+      'Tabela de decisão para avaliar opções, ferramentas, teorias ou escolhas editoriais.',
+    defaultNamespace: 'artigo',
+    defaultTags: ['comparativo', 'pros', 'contras', 'decisao'],
+    defaultCategories: ['Análises', 'Tabelas'],
+    enabled: true,
+    content: `== Avaliação Comparativa ==
+
+|| Critério || Pontos Positivos (Prós) || Limitações (Contras) || Impacto ||
+|| Usabilidade || Interface clara e direta || Curva inicial de aprendizado || Alto ||
+|| Desempenho || Resposta rápida em cenários médios || Consumo maior em lotes grandes || Médio ||
+|| Custo / Manutenção || Simples de sustentar || Requer revisões periódicas || Alto ||
+
+== Conclusão e Recomendação ==
+
+[[info]]
+**Recomendado quando:** indique o cenário ideal para adoção.
+**Evite quando:** indique restrições relevantes.
+[[/info]]`,
+  },
+  {
+    templateId: 'tabela-especificacoes-tecnicas',
+    name: 'Tabela de Especificações Técnicas',
+    syntaxTag: '{{FichaSpecs}}',
+    category: 'tabela',
+    description:
+      'Quadro padronizado para dimensões, limites, tolerâncias e parâmetros técnicos.',
+    defaultNamespace: 'artigo',
+    defaultTags: ['especificacoes', 'specs', 'parametros', 'tabela'],
+    defaultCategories: ['Fichas Técnicas', 'Tabelas'],
+    enabled: true,
+    content: `== Especificações Técnicas ==
+
+|| Grupo || Parâmetro || Valor Nominal || Tolerância / Limite || Observações ||
+|| Geral || Dimensões || 00 × 00 × 00 mm || ± 1 mm || Medição padrão ||
+|| Geral || Massa || 0,0 kg || Máx. 0,0 kg || Sem acessórios ||
+|| Operação || Faixa de trabalho || 0 – 100 || 0 – 120 pico || Uso contínuo ||
+|| Padrão || Conformidade || Norma / Versão || Vigente || Revisar anualmente ||
+
+== Notas Técnicas ==
+
+- Especifique condições de teste, método de medição e data da última validação.`,
+  },
+  {
+    templateId: 'tabela-catalogo-itens',
+    name: 'Catálogo / Inventário de Registros',
+    syntaxTag: '{{Catalogo}}',
+    category: 'tabela',
+    description:
+      'Listagem tabular organizada por código, categoria, localização e estado de conservação.',
+    defaultNamespace: 'arquivo',
+    defaultTags: ['catalogo', 'inventario', 'arquivo', 'tabela'],
+    defaultCategories: ['Arquivo', 'Catálogos'],
+    enabled: true,
+    content: `== Catálogo de Registros ==
+
+|| Código || Título / Item || Categoria || Localização / Origem || Estado || Verbete ||
+|| CAT-001 || Registro Exemplo A || Documento || Acervo Principal || Completo || [[inicio|Abrir]] ||
+|| CAT-002 || Registro Exemplo B || Mídia JSON || Biblioteca Visual || Revisão || [[inicio|Abrir]] ||
+|| CAT-003 || Registro Exemplo C || Referência || Arquivo Histórico || Arquivado || [[inicio|Abrir]] ||
+
+[[tip]]
+Mantenha a numeração sequencial para facilitar buscas rápidas no índice geral.
+[[/tip]]`,
+  },
+  {
+    templateId: 'guia-boas-praticas-estilo',
+    name: 'Manual de Estilo e Redação',
+    syntaxTag: '{{GuiaEstilo}}',
+    category: 'artigo',
+    description:
+      'Convenções de tom, ortografia, links internos, títulos e formatação para colaboradores.',
+    defaultNamespace: 'guia',
+    defaultTags: ['estilo', 'redacao', 'padrao', 'guia'],
+    defaultCategories: ['Guias', 'Documentação'],
+    enabled: true,
+    content: `== Manual de Estilo ==
+
+[[info]]
+Este guia ajuda a manter clareza, coesão e legibilidade em todas as páginas da wiki.
+[[/info]]
+
+== Tom e Linguagem ==
+
+- Prefira frases diretas, objetivas e imparciais.
+- Defina siglas na primeira ocorrência antes de abreviá-las.
+- Evite juízos de valor sem fontes ou contexto verificável.
+
+== Estrutura e Formatação ==
+
+- Use \`== Seção ==\` para tópicos principais e \`=== Subseção ===\` para divisões internas.
+- Crie links internos na primeira menção relevante: \`[[slug|Texto exibido]]\`.
+- Utilize tabelas para comparar três ou mais itens semelhantes.
+
+== Imagens e Mídia ==
+
+- Prefira anexos do editor em JSON (\`wiki-img://id\`) com texto alternativo descritivo.`,
+  },
+  {
+    templateId: 'artigo-resenha-critica',
+    name: 'Resenha Crítica / Análise de Obra',
+    syntaxTag: '{{Resenha}}',
+    category: 'artigo',
+    description:
+      'Estrutura para resenhas fundamentadas de livros, filmes, jogos, álbuns ou exposições.',
+    defaultNamespace: 'artigo',
+    defaultTags: ['resenha', 'critica', 'analise', 'obra'],
+    defaultCategories: ['Cultura', 'Análises'],
+    enabled: true,
+    content: `== Resenha: Título da Obra ==
+
+|| Obra || Autor / Direção || Ano || Gênero || Avaliação ||
+|| Título || Nome || AAAA || Categoria || ★ ★ ★ ★ ☆ ||
+
+== Premissa sem Spoilers ==
+
+Apresente o contexto geral da obra sem revelar reviravoltas decisivas.
+
+== Pontos Fortes ==
+
+- Aspectos narrativos, técnicos, visuais ou sonoros que se destacam.
+
+== Pontos de Atenção ==
+
+- Ritmo, inconsistências ou escolhas que podem dividir opiniões.
+
+== Veredito Final ==
+
+[[spoiler|Análise com spoilers (clique para expandir)]]
+Registre aqui comentários detalhados sobre desfecho e temas centrais.
+[[/spoiler]]`,
+  },
+  {
+    templateId: 'artigo-nota-lancamento',
+    name: 'Nota de Lançamento (Release Notes)',
+    syntaxTag: '{{NotaLancamento}}',
+    category: 'artigo',
+    description:
+      'Comunicado editorial de nova versão, coleção, módulo ou atualização importante.',
+    defaultNamespace: 'artigo',
+    defaultTags: ['lancamento', 'release', 'novidades', 'versao'],
+    defaultCategories: ['Atualizações', 'Comunicados'],
+    enabled: true,
+    content: `== Nota de Lançamento — Versão X.Y.Z ==
+
+[[info]]
+**Data de publicação:** AAAA-MM-DD | **Tipo:** Lançamento Principal / Atualização / Correção
+[[/info]]
+
+== Destaques ==
+
+Apresente as melhorias mais relevantes para leitores e editores.
+
+== Novidades ==
+
+- Novo recurso ou seção adicionada.
+
+== Melhorias e Correções ==
+
+- Correção de comportamento ou refinamento visual.
+
+== Próximos Passos ==
+
+- Itens previstos para a próxima atualização.`,
+  },
+  {
+    templateId: 'dossie-entidade-anomala',
+    name: 'Ficha de Anomalia / Fenômeno',
+    syntaxTag: '{{Anomalia}}',
+    category: 'lore',
+    description:
+      'Registro técnico-narrativo para fenômenos incomuns, anomalias ou eventos misteriosos.',
+    defaultNamespace: 'lore',
+    defaultTags: ['anomalia', 'fenomeno', 'dossie', 'lore'],
+    defaultCategories: ['Lore', 'Arquivo'],
+    enabled: true,
+    content: `[[lore]]
+**Classificação:** ANM-000 | **Nível de Atenção:** Baixo / Moderado / Elevado | **Status:** Em observação
+[[/lore]]
+
+== Descrição do Fenômeno ==
+
+Detalhe os efeitos observáveis, condições de manifestação e frequência registrada.
+
+== Protocolo de Observação ==
+
+- **Distância / Ambiente:** Recomendações de registro seguro.
+- **Instrumentação:** Equipamentos usados para medição.
+
+== Registros de Campo ==
+
+|| Data || Local || Observador || Resumo ||
+|| AAAA-MM-DD || Setor / Região || Nome || Descrição objetiva ||
+
+[[spoiler|Anotações confidenciais / hipóteses em revisão]]
+Espaço reservado para teorias ainda não confirmadas pelo arquivo central.
+[[/spoiler]]`,
+  },
+  {
+    templateId: 'registro-diario-expedicao',
+    name: 'Diário de Campo / Expedição',
+    syntaxTag: '{{DiarioCampo}}',
+    category: 'lore',
+    description:
+      'Relato cronológico de viagem, pesquisa de campo, levantamento histórico ou missão.',
+    defaultNamespace: 'arquivo',
+    defaultTags: ['diario', 'expedicao', 'campo', 'relato'],
+    defaultCategories: ['Arquivo', 'Relatos'],
+    enabled: true,
+    content: `== Diário de Campo — Identificador ==
+
+|| Campo || Registro ||
+|| Equipe / Autor || Nome(s) ||
+|| Região / Setor || Localização ||
+|| Período || AAAA-MM-DD a AAAA-MM-DD ||
+|| Objetivo || Levantamento / Coleta / Mapeamento ||
+
+== Entradas Cronológicas ==
+
+=== Dia 1 — Partida e Reconhecimento ===
+
+Registre condições climáticas, trajeto e primeiras observações.
+
+=== Dia 2 — Coleta e Descobertas ===
+
+Descreva evidências, medições ou entrevistas realizadas.
+
+== Conclusões e Materiais Anexados ==
+
+- Lista de notas, mapas ou imagens JSON vinculadas ao relato.`,
+  },
+  {
+    templateId: 'aviso-conteudo-sensivel',
+    name: 'Aviso de Conteúdo Sensível',
+    syntaxTag: '{{ConteudoSensivel}}',
+    category: 'aviso',
+    description:
+      'Sinalização respeitosa no topo de artigos que abordam temas delicados ou intensos.',
+    defaultNamespace: 'artigo',
+    defaultTags: ['aviso', 'sensivel', 'leitura', 'alerta'],
+    defaultCategories: ['Avisos', 'Leitura'],
+    enabled: true,
+    content: `[[warning]]
+**Aviso de conteúdo:** Esta página aborda temas sensíveis (ex.: violência histórica, perda ou descrições intensas) que podem não ser adequados para todos os leitores.
+[[/warning]]
+
+[[spoiler|Detalhes dos temas abordados]]
+Descreva brevemente os tópicos presentes no artigo para ajudar o leitor a decidir se deseja prosseguir.
+[[/spoiler]]`,
+  },
+  {
+    templateId: 'aviso-conteudo-arquivado',
+    name: 'Selo de Arquivo Histórico',
+    syntaxTag: '{{ArquivoHistorico}}',
+    category: 'aviso',
+    description:
+      'Banner que indica uma página preservada como referência histórica sem edição ativa.',
+    defaultNamespace: 'arquivo',
+    defaultTags: ['arquivo', 'historico', 'congelado', 'aviso'],
+    defaultCategories: ['Arquivo', 'Avisos'],
+    enabled: true,
+    content: `[[lore]]
+**Registro histórico preservado:** O conteúdo abaixo reflete o estado do projeto em **AAAA-MM-DD** e é mantido apenas para consulta histórica. Para informações atuais, acesse [[inicio|Página Principal]].
+[[/lore]]`,
+  },
+  {
+    templateId: 'nav-serie-capitulos',
+    name: 'Navegação de Série / Capítulos',
+    syntaxTag: '{{SerieCapitulos}}',
+    category: 'navegacao',
+    description:
+      'Bloco de navegação sequencial (Anterior · Índice · Próximo) para séries de artigos e guias.',
+    defaultNamespace: 'artigo',
+    defaultTags: ['navegacao', 'serie', 'capitulos', 'indice'],
+    defaultCategories: ['Navegação', 'Séries'],
+    enabled: true,
+    content: `== Navegação da Série ==
+
+|| Anterior || Índice da Série || Próximo ||
+|| [[inicio|← Parte 1]] || [[inicio|Índice Completo]] || [[inicio|Parte 3 →]] ||
+
+=== Capítulos desta Coleção ===
+
+1. [[inicio|Capítulo 1 — Introdução]]
+2. **Capítulo 2 — Página atual**
+3. [[inicio|Capítulo 3 — Conclusão]]`,
+  },
+  // ------------------------------------------------------------------
+  // Pacote de Expansão — 8 Predefinições Administrativas / Governança (Inéditas)
+  // ------------------------------------------------------------------
+  {
+    templateId: 'politica-conflito-edicao',
+    name: 'Aviso de Conflito de Edição / Mediação',
+    syntaxTag: '{{ConflitoEdicao}}',
+    category: 'aviso',
+    description:
+      'Sinalizador administrativo para interromper reversões repetidas e encaminhar debate à discussão.',
+    defaultNamespace: 'sistema',
+    defaultTags: ['mediacao', 'conflito', 'moderacao', 'admin'],
+    defaultCategories: ['Administração', 'Moderação'],
+    enabled: true,
+    content: `[[warning]]
+**Edição temporariamente em mediação:** Esta página apresentou alterações conflitantes recentes. Antes de desfazer edições novamente, exponha seus argumentos com fontes na aba **Discussão**.
+[[/warning]]
+
+- **Responsável pela mediação:** Nome do administrador ou burocrata
+- **Prazo de revisão:** AAAA-MM-DD
+- **Estado:** Aberto para consenso / Protegida temporariamente`,
+  },
+  {
+    templateId: 'aviso-conta-restrita',
+    name: 'Nota de Restrição Temporária',
+    syntaxTag: '{{ContaRestrita}}',
+    category: 'aviso',
+    description:
+      'Comunicado formal para documentar suspensão ou limitação temporária de permissões.',
+    defaultNamespace: 'sistema',
+    defaultTags: ['restricao', 'suspensao', 'governanca', 'admin'],
+    defaultCategories: ['Administração', 'Governança'],
+    enabled: true,
+    content: `[[warning]]
+**Aviso de restrição administrativa** — Protocolo: **MOD-000** | Vigência: **AAAA-MM-DD a AAAA-MM-DD**
+[[/warning]]
+
+|| Campo || Registro ||
+|| Motivo resumido || Descrever de forma objetiva e neutra ||
+|| Referência de política || [[inicio|Diretrizes da Wiki]] ||
+|| Como solicitar revisão || Abrir recurso fundamentado junto à equipe burocrata ||`,
+  },
+  {
+    templateId: 'politica-convivencia-conduta',
+    name: 'Código de Conduta e Convivência',
+    syntaxTag: '{{CodigoConduta}}',
+    category: 'artigo',
+    description:
+      'Norma institucional de respeito, colaboração, transparência e tratamento de conflitos.',
+    defaultNamespace: 'sistema',
+    defaultTags: ['conduta', 'comunidade', 'politica', 'governanca'],
+    defaultCategories: ['Administração', 'Governança'],
+    enabled: true,
+    content: `== Código de Conduta da Comunidade ==
+
+[[info]]
+Todos os colaboradores — visitantes, editores, administradores e burocratas — comprometem-se com um ambiente respeitoso e construtivo.
+[[/info]]
+
+== Princípios Esperados ==
+
+- Trate divergências editoriais com foco no conteúdo, nunca em ataques pessoais.
+- Reconheça o trabalho alheio e cite fontes sempre que possível.
+- Respeite a privacidade e nunca publique dados pessoais sensíveis.
+
+== Condutas Não Toleradas ==
+
+- Assédio, discriminação, intimidação ou linguagem abusiva.
+- Vandalismo deliberado, spam ou evasão de bloqueio.
+
+== Aplicação ==
+
+Incidentes são avaliados pela moderação conforme severidade e reincidência, sempre com registro no log de auditoria.`,
+  },
+  {
+    templateId: 'politica-backups-restauracao',
+    name: 'Protocolo de Backup e Restauração',
+    syntaxTag: '{{PlanoBackup}}',
+    category: 'artigo',
+    description:
+      'Procedimento administrativo para exportação periódica, retenção e recuperação de acervo.',
+    defaultNamespace: 'sistema',
+    defaultTags: ['backup', 'restauracao', 'seguranca', 'admin'],
+    defaultCategories: ['Administração', 'Segurança'],
+    enabled: true,
+    content: `== Protocolo de Backup e Restauração ==
+
+|| Frequência || Escopo || Responsável || Retenção ||
+|| Semanal || Páginas publicadas e revisões || Bot Arquivista / Admin || 90 dias ||
+|| Mensal || Predefinições, extensões e anexos JSON || Burocrata || 12 meses ||
+|| Sob demanda || Antes de migrações estruturais || Burocrata || Permanente ||
+
+== Etapas de Restauração ==
+
+1. Identifique a última revisão íntegra no histórico da página ou do repositório.
+2. Confirme que não há conflito com alterações posteriores válidas.
+3. Restaure os dados e registre o motivo no log de auditoria administrativa.
+
+[[tip]]
+Realize testes periódicos de leitura nos arquivos exportados para confirmar a integridade.
+[[/tip]]`,
+  },
+  {
+    templateId: 'tabela-permissoes-rbac',
+    name: 'Matriz de Permissões por Cargo (RBAC)',
+    syntaxTag: '{{MatrizRBAC}}',
+    category: 'tabela',
+    description:
+      'Quadro claro de permissões concedidas a leitores, editores, administradores e burocratas.',
+    defaultNamespace: 'sistema',
+    defaultTags: ['rbac', 'permissoes', 'cargos', 'admin'],
+    defaultCategories: ['Administração', 'Governança'],
+    enabled: true,
+    content: `== Matriz de Permissões (RBAC) ==
+
+|| Recurso / Ação || Leitor || Editor || Administrador || Burocrata ||
+|| Ler páginas publicadas || Sim || Sim || Sim || Sim ||
+|| Criar e editar rascunhos || Não || Sim || Sim || Sim ||
+|| Enviar e usar imagens JSON || Não || Sim || Sim || Sim ||
+|| Gerenciar páginas protegidas || Não || Não || Sim || Sim ||
+|| Criar/editar predefinições e bots || Não || Não || Sim || Sim ||
+|| Alterar cargos e contas || Não || Não || Limitado || Sim ||
+|| Consultar logs de auditoria || Não || Não || Sim || Sim ||
+
+[[info]]
+Alterações nesta matriz exigem aprovação burocrata e atualização sincronizada nas regras de segurança.
+[[/info]]`,
+  },
+  {
+    templateId: 'tabela-inventario-extensoes',
+    name: 'Inventário de Extensões Ativas',
+    syntaxTag: '{{RegistroExtensoes}}',
+    category: 'tabela',
+    description:
+      'Tabela de governança para catalogar módulos, versões, categorias e status de carregamento.',
+    defaultNamespace: 'sistema',
+    defaultTags: ['extensoes', 'inventario', 'sistema', 'admin'],
+    defaultCategories: ['Administração', 'Sistema'],
+    enabled: true,
+    content: `== Inventário de Extensões do Sistema ==
+
+|| ID / Arquivo || Nome || Categoria || Versão || Status || Responsável ||
+|| ext-exemplo.js || Módulo de Exemplo || Utilitário || 1.0.0 || Ativo || Equipe Técnica ||
+|| ext-editor.js || Apoio Editorial || Editor || 1.0.0 || Ativo || Equipe Editorial ||
+
+== Critérios de Aprovação ==
+
+- Todo módulo deve passar por revisão de segurança antes de ser ativado.
+- Registre alterações de versão no **Registro de Mudanças (Changelog)**.`,
+  },
+  {
+    templateId: 'nav-central-ajuda-admin',
+    name: 'Portal de Políticas da Wiki',
+    syntaxTag: '{{CentralPoliticas}}',
+    category: 'navegacao',
+    description:
+      'Hub de navegação rápida reunindo diretrizes editoriais, conduta, segurança e governança.',
+    defaultNamespace: 'sistema',
+    defaultTags: ['portal', 'politicas', 'governanca', 'navegacao'],
+    defaultCategories: ['Administração', 'Navegação'],
+    enabled: true,
+    content: `== Central de Políticas e Governança ==
+
+|| Área || Documento de Referência || Público ||
+|| Convivência || Código de Conduta e Convivência || Todos ||
+|| Editorial || Manual de Estilo e Redação || Editores ||
+|| Mídia || Diretriz de Uso de Imagens JSON || Editores ||
+|| Controle de Acesso || Matriz de Permissões (RBAC) || Administração ||
+|| Segurança || Protocolo de Backup e Restauração || Burocracia ||
+|| Decisões || Registro de Decisão Administrativa || Burocracia ||
+
+[[tip]]
+Fixe esta página nos atalhos principais para facilitar consultas da equipe.
+[[/tip]]`,
+  },
+  {
+    templateId: 'aviso-verificacao-pendente',
+    name: 'Selo de Verificação Pendente',
+    syntaxTag: '{{VerificacaoPendente}}',
+    category: 'aviso',
+    description:
+      'Etiqueta para páginas recém-publicadas que aguardam patrulha ou validação editorial.',
+    defaultNamespace: 'sistema',
+    defaultTags: ['verificacao', 'patrulha', 'pendente', 'admin'],
+    defaultCategories: ['Administração', 'Moderação'],
+    enabled: true,
+    content: `[[info]]
+**Aguardando verificação:** Esta página ou revisão recente ainda não foi conferida pela equipe de patrulha. Verifique fontes, formatação e links antes de aprová-la no painel **Verificação**.
+[[/info]]`,
+  },
 ];
 
 // ------------------------------------------------------------------
@@ -2314,11 +3470,11 @@ export function subscribeTemplates(
   includeDisabled = false
 ): Unsubscribe {
   const q = includeDisabled
-    ? query(collection(db, 'wikiTemplates'), limit(100))
+    ? query(collection(db, 'wikiTemplates'), limit(150))
     : query(
         collection(db, 'wikiTemplates'),
         where('enabled', '==', true),
-        limit(100)
+        limit(150)
       );
   return onSnapshot(
     q,

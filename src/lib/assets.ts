@@ -146,4 +146,12 @@ export const DEFAULT_DESKTOP_SHORTCUTS: DesktopShortcutDef[] = [
     defaultX: 240,
     defaultY: 236,
   },
+  {
+    id: 'news-importer',
+    label: 'Notícias Recentes',
+    icon: 'newspaper',
+    actionKind: 'news',
+    defaultX: 240,
+    defaultY: 340,
+  },
 ];

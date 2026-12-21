@@ -16,7 +16,13 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
-import { ADMIN_EMAIL, db, handleFirestoreError, OperationType } from '../lib/firebase';
+import {
+  ADMIN_EMAIL,
+  db,
+  handleFirestoreError,
+  OperationType,
+  withFirestoreRetry,
+} from '../lib/firebase';
 import {
   BLUEPRINT_LIMITS,
   formatSafeBannerUrl,
@@ -76,7 +82,7 @@ export async function ensureUserProfiles(user: User): Promise<{
   let privateUser: PrivateUser;
 
   try {
-    const pubSnap = await getDoc(pubRef);
+    const pubSnap = await withFirestoreRetry(() => getDoc(pubRef));
     const isFounder = isUserAdminEmail(user);
     const desiredRole: 'editor' | 'bureaucrat' | 'admin' = isFounder ? 'bureaucrat' : 'editor';
     const safeName = truncate(user.displayName || user.email?.split('@')[0] || 'Colaborador', BLUEPRINT_LIMITS.displayNameMax) || 'Colaborador';
@@ -94,7 +100,7 @@ export async function ensureUserProfiles(user: User): Promise<{
         editsCount: 0,
         updatedAt: serverTimestamp(),
       };
-      await setDoc(pubRef, payload);
+      await withFirestoreRetry(() => setDoc(pubRef, payload));
       publicUser = {
         uid,
         displayName: safeName,
@@ -112,12 +118,14 @@ export async function ensureUserProfiles(user: User): Promise<{
       let effectiveStatusReason = data.statusReason ?? '';
 
       if (isFounder && (effectiveRole !== 'bureaucrat' || effectiveStatus !== 'active')) {
-        await updateDoc(pubRef, {
-          role: 'bureaucrat',
-          status: 'active',
-          statusReason: '',
-          updatedAt: serverTimestamp(),
-        });
+        await withFirestoreRetry(() =>
+          updateDoc(pubRef, {
+            role: 'bureaucrat',
+            status: 'active',
+            statusReason: '',
+            updatedAt: serverTimestamp(),
+          })
+        );
         effectiveRole = 'bureaucrat';
         effectiveStatus = 'active';
         effectiveStatusReason = '';
@@ -140,7 +148,7 @@ export async function ensureUserProfiles(user: User): Promise<{
   }
 
   try {
-    const privSnap = await getDoc(privRef);
+    const privSnap = await withFirestoreRetry(() => getDoc(privRef));
     const safeEmail = truncate(user.email || '', BLUEPRINT_LIMITS.emailMax);
     if (!privSnap.exists()) {
       const payload = {
@@ -152,7 +160,7 @@ export async function ensureUserProfiles(user: User): Promise<{
         watchlist: ['page-inicio'],
         updatedAt: serverTimestamp(),
       };
-      await setDoc(privRef, payload);
+      await withFirestoreRetry(() => setDoc(privRef, payload));
       privateUser = {
         uid,
         email: safeEmail,
@@ -226,7 +234,9 @@ export async function updatePublicBio(
 export async function loadDesktopIcons(uid: string): Promise<Record<string, DesktopIconCoord>> {
   const path = `privateUsers/${uid}/desktopIcons`;
   try {
-    const snap = await getDocs(query(collection(db, path), limit(40)));
+    const snap = await withFirestoreRetry(() =>
+      getDocs(query(collection(db, path), limit(40)))
+    );
     const map: Record<string, DesktopIconCoord> = {};
     snap.forEach((d) => {
       const data = d.data() as DesktopIconCoord;
@@ -280,7 +290,7 @@ export async function resetDesktopIcons(uid: string, iconIds: string[]): Promise
 export async function seedInitialWikiIfEmpty(user: User): Promise<boolean> {
   const metaRef = doc(db, 'seedMeta', 'bootstrap');
   try {
-    const metaSnap = await getDoc(metaRef);
+    const metaSnap = await withFirestoreRetry(() => getDoc(metaRef));
     if (metaSnap.exists()) return false;
   } catch (error) {
     handleFirestoreError(error, OperationType.GET, 'seedMeta/bootstrap');

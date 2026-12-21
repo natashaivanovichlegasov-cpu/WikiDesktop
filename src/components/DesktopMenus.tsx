@@ -17,6 +17,7 @@ import {
   Database,
   FolderOpen,
   Image as ImageIcon,
+  Newspaper,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -184,6 +185,14 @@ export function DesktopMenus({
             >
               <ImageIcon className="h-4 w-4 text-sky-500" />
               <span>Editor de Imagens (JSON)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('news')}
+              className={itemClass}
+            >
+              <Newspaper className="h-4 w-4 text-rose-500" />
+              <span>Importar Notícias Recentes</span>
             </button>
             <button
               type="button"
@@ -440,6 +449,14 @@ export function DesktopMenus({
             >
               <ImageIcon className="h-4 w-4 text-cyan-500" />
               <span>Editor de Imagens (JSON)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('news')}
+              className={itemClass}
+            >
+              <Newspaper className="h-4 w-4 text-rose-500" />
+              <span>Importar Notícias Recentes</span>
             </button>
             <button
               type="button"
