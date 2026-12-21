@@ -31,7 +31,11 @@ export type UserAuditAction =
   | 'role_change'
   | 'status_change'
   | 'profile_delete'
-  | 'notice_sent';
+  | 'notice_sent'
+  | 'extension_change'
+  | 'bot_change'
+  | 'bot_run'
+  | 'template_change';
 
 export interface PublicUser {
   uid: string;
@@ -174,6 +178,62 @@ export interface ExtensionApp {
   enabled: boolean;
   configJson: string;
   sourceCode: string;
+  authorId: string;
+  authorName: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export type BotCategory =
+  | 'moderacao'
+  | 'indexacao'
+  | 'backup'
+  | 'linkagem'
+  | 'formatacao';
+
+export type BotStatus = 'active' | 'paused' | 'disabled';
+
+export interface WikiBot {
+  id: string;
+  botId: string;
+  name: string;
+  handle: string;
+  category: BotCategory;
+  status: BotStatus;
+  description: string;
+  rateLimitPerMin: number;
+  scopeNamespaces: WikiNamespace[];
+  autoApproveEdits: boolean;
+  scheduleLabel: string;
+  configJson: string;
+  tasksRunCount: number;
+  lastRunSummary: string;
+  authorId: string;
+  authorName: string;
+  createdAt?: Timestamp | null;
+  updatedAt?: Timestamp | null;
+}
+
+export type TemplateCategory =
+  | 'infobox'
+  | 'aviso'
+  | 'artigo'
+  | 'tabela'
+  | 'navegacao'
+  | 'lore';
+
+export interface WikiTemplate {
+  id: string;
+  templateId: string;
+  name: string;
+  syntaxTag: string;
+  category: TemplateCategory;
+  description: string;
+  defaultNamespace: WikiNamespace;
+  defaultTags: string[];
+  defaultCategories: string[];
+  content: string;
+  enabled: boolean;
   authorId: string;
   authorName: string;
   createdAt?: Timestamp | null;

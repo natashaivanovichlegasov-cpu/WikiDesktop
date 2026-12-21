@@ -40,6 +40,18 @@ export const BLUEPRINT_LIMITS = {
   statusReasonMax: 240,
   auditValueMax: 120,
   auditReasonMax: 300,
+  botIdMax: 64,
+  botNameMax: 100,
+  botHandleMax: 60,
+  botDescriptionMax: 400,
+  botScheduleMax: 80,
+  botConfigJsonMax: 20000,
+  botLastRunSummaryMax: 400,
+  templateIdMax: 64,
+  templateNameMax: 100,
+  templateSyntaxTagMax: 80,
+  templateDescriptionMax: 400,
+  templateContentMax: 60000,
 } as const;
 
 export function truncate(value: string, max: number): string {

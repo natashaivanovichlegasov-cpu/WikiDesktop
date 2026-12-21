@@ -77,7 +77,8 @@ export async function ensureUserProfiles(user: User): Promise<{
 
   try {
     const pubSnap = await getDoc(pubRef);
-    const desiredRole: 'editor' | 'admin' = isUserAdminEmail(user) ? 'admin' : 'editor';
+    const isFounder = isUserAdminEmail(user);
+    const desiredRole: 'editor' | 'bureaucrat' | 'admin' = isFounder ? 'bureaucrat' : 'editor';
     const safeName = truncate(user.displayName || user.email?.split('@')[0] || 'Colaborador', BLUEPRINT_LIMITS.displayNameMax) || 'Colaborador';
     const safePhoto = formatSafePhotoUrl(user.photoURL);
 
@@ -87,6 +88,8 @@ export async function ensureUserProfiles(user: User): Promise<{
         displayName: safeName,
         photoURL: safePhoto,
         role: desiredRole,
+        status: 'active' as const,
+        statusReason: '',
         bio: 'Colaborador do Wiki Desktop.',
         editsCount: 0,
         updatedAt: serverTimestamp(),
@@ -97,18 +100,36 @@ export async function ensureUserProfiles(user: User): Promise<{
         displayName: safeName,
         photoURL: safePhoto,
         role: desiredRole,
+        status: 'active',
+        statusReason: '',
         bio: payload.bio,
         editsCount: 0,
       };
     } else {
       const data = pubSnap.data() as PublicUser;
+      let effectiveRole = data.role;
+      let effectiveStatus = data.status ?? 'active';
+      let effectiveStatusReason = data.statusReason ?? '';
+
+      if (isFounder && (effectiveRole !== 'bureaucrat' || effectiveStatus !== 'active')) {
+        await updateDoc(pubRef, {
+          role: 'bureaucrat',
+          status: 'active',
+          statusReason: '',
+          updatedAt: serverTimestamp(),
+        });
+        effectiveRole = 'bureaucrat';
+        effectiveStatus = 'active';
+        effectiveStatusReason = '';
+      }
+
       publicUser = {
         uid: data.uid,
         displayName: data.displayName,
         photoURL: data.photoURL,
-        role: data.role,
-        status: data.status ?? 'active',
-        statusReason: data.statusReason ?? '',
+        role: effectiveRole,
+        status: effectiveStatus,
+        statusReason: effectiveStatusReason,
         bio: data.bio,
         editsCount: data.editsCount ?? 0,
         updatedAt: data.updatedAt ?? null,

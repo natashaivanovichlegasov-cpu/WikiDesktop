@@ -45,6 +45,17 @@ export const ROOT_FIRESTORE_FOLDERS: FirestoreCollectionFolderDef[] = [
     description: 'Aplicações e extensões editáveis do sistema',
   },
   {
+    id: 'bots',
+    label: 'bots',
+    description: 'Bots de moderação, linkagem, indexação e backup',
+    adminOnlyList: true,
+  },
+  {
+    id: 'wikiTemplates',
+    label: 'wikiTemplates',
+    description: 'Predefinições e modelos reutilizáveis da wiki',
+  },
+  {
     id: 'recentChanges',
     label: 'recentChanges',
     description: 'Registro cronológico de mudanças recentes',
@@ -434,6 +445,17 @@ export async function listCollectionAsJsonFiles(
       where('fileType', '==', 'application'),
       limit(100)
     );
+  } else if (rootCol === 'bots' && segments.length === 1) {
+    if (!isAdmin) return [];
+    q = query(collection(db, collectionPath), limit(80));
+  } else if (rootCol === 'wikiTemplates' && segments.length === 1) {
+    q = isAdmin
+      ? query(collection(db, collectionPath), limit(100))
+      : query(
+          collection(db, collectionPath),
+          where('enabled', '==', true),
+          limit(100)
+        );
   } else if (rootCol === 'recentChanges' && segments.length === 1) {
     q = isAdmin
       ? query(
@@ -449,7 +471,7 @@ export async function listCollectionAsJsonFiles(
   } else if (rootCol === 'publicUsers' && segments.length === 1) {
     q = query(
       collection(db, collectionPath),
-      where('role', 'in', ['editor', 'admin']),
+      where('role', 'in', ['editor', 'bureaucrat', 'admin']),
       limit(60)
     );
   } else if (rootCol === 'privateUsers' && segments.length === 1) {

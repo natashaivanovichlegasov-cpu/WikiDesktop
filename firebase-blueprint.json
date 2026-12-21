@@ -600,7 +600,16 @@
         },
         "action": {
           "type": "string",
-          "enum": ["role_change", "status_change", "profile_delete", "notice_sent"]
+          "enum": [
+            "role_change",
+            "status_change",
+            "profile_delete",
+            "notice_sent",
+            "extension_change",
+            "bot_change",
+            "bot_run",
+            "template_change"
+          ]
         },
         "previousValue": {
           "type": "string",
@@ -630,6 +639,180 @@
         "newValue",
         "reason",
         "createdAt"
+      ]
+    },
+    "WikiBot": {
+      "title": "WikiBot",
+      "description": "Managed wiki automation bot configured by administrators and bureaucrats.",
+      "type": "object",
+      "properties": {
+        "botId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "handle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "category": {
+          "type": "string",
+          "enum": ["moderacao", "indexacao", "backup", "linkagem", "formatacao"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "paused", "disabled"]
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "rateLimitPerMin": {
+          "type": "integer"
+        },
+        "scopeNamespaces": {
+          "type": "array"
+        },
+        "autoApproveEdits": {
+          "type": "boolean"
+        },
+        "scheduleLabel": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "configJson": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "tasksRunCount": {
+          "type": "integer"
+        },
+        "lastRunSummary": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "botId",
+        "name",
+        "handle",
+        "category",
+        "status",
+        "description",
+        "rateLimitPerMin",
+        "scopeNamespaces",
+        "autoApproveEdits",
+        "scheduleLabel",
+        "configJson",
+        "tasksRunCount",
+        "lastRunSummary",
+        "authorId",
+        "authorName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WikiTemplate": {
+      "title": "WikiTemplate",
+      "description": "Reusable wiki template/preset (predefinição) managed by administrators and bureaucrats.",
+      "type": "object",
+      "properties": {
+        "templateId": {
+          "type": "string",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "syntaxTag": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "category": {
+          "type": "string",
+          "enum": ["infobox", "aviso", "artigo", "tabela", "navegacao", "lore"]
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "defaultNamespace": {
+          "type": "string",
+          "enum": ["artigo", "arquivo", "lore", "guia", "sistema", "rascunho"]
+        },
+        "defaultTags": {
+          "type": "array"
+        },
+        "defaultCategories": {
+          "type": "array"
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 60000
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "authorName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "templateId",
+        "name",
+        "syntaxTag",
+        "category",
+        "description",
+        "defaultNamespace",
+        "defaultTags",
+        "defaultCategories",
+        "content",
+        "enabled",
+        "authorId",
+        "authorName",
+        "createdAt",
+        "updatedAt"
       ]
     }
   },
@@ -685,6 +868,14 @@
     "/userAuditLogs/{logId}": {
       "schema": { "$ref": "#/entities/UserAuditLog" },
       "description": "Immutable audit log of user management actions restricted to admins and bureaucrats."
+    },
+    "/bots/{botId}": {
+      "schema": { "$ref": "#/entities/WikiBot" },
+      "description": "Managed automation bots for link checking, indexing, backup, and moderation."
+    },
+    "/wikiTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/WikiTemplate" },
+      "description": "Reusable wiki templates and presets available to editors and admins."
     }
   }
 }

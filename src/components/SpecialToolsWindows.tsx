@@ -36,6 +36,7 @@ import type {
   WikiNamespace,
   WikiPage,
   WikiPageStatus,
+  WikiTemplate,
 } from '../types/wiki';
 import { NAMESPACE_LABELS, STATUS_LABELS } from '../lib/wikitext';
 import { parseCsvList, slugify } from '../lib/validation';
@@ -1571,6 +1572,8 @@ interface NewPageWindowProps {
   user: User;
   publicUser?: PublicUser | null;
   allPages?: WikiPage[];
+  templates?: WikiTemplate[];
+  initialTemplate?: WikiTemplate | null;
   initialSlugHint?: string;
   onNavigateSlug?: (slugOrTitle: string) => void;
   onCreated: (pageId: string) => void;
@@ -1581,6 +1584,8 @@ export function NewPageWindow({
   user,
   publicUser,
   allPages = [],
+  templates = [],
+  initialTemplate = null,
   initialSlugHint = '',
   onNavigateSlug,
   onCreated,
@@ -1588,17 +1593,34 @@ export function NewPageWindow({
 }: NewPageWindowProps) {
   const accountStatus = publicUser?.status ?? 'active';
   const canCreate = isVerifiedLoggedInUser(user) && accountStatus === 'active';
-  const [namespace, setNamespace] = useState<WikiNamespace>('artigo');
+  const activeTemplates = useMemo(
+    () => templates.filter((t) => t.enabled),
+    [templates]
+  );
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
+    initialTemplate?.templateId || ''
+  );
+  const [namespace, setNamespace] = useState<WikiNamespace>(
+    initialTemplate?.defaultNamespace || 'artigo'
+  );
   const [title, setTitle] = useState(
     initialSlugHint.includes(':')
       ? initialSlugHint.split(':')[1].replace(/-/g, ' ')
       : initialSlugHint
   );
   const [subtitle, setSubtitle] = useState('');
-  const [status, setStatus] = useState<WikiPageStatus>('published');
-  const [tags, setTags] = useState('');
-  const [categories, setCategories] = useState('');
-  const [content, setContent] = useState(TEMPLATES.artigo.body);
+  const [status, setStatus] = useState<WikiPageStatus>(
+    initialTemplate?.defaultNamespace === 'rascunho' ? 'draft' : 'published'
+  );
+  const [tags, setTags] = useState(
+    initialTemplate ? initialTemplate.defaultTags.join(', ') : ''
+  );
+  const [categories, setCategories] = useState(
+    initialTemplate ? initialTemplate.defaultCategories.join(', ') : ''
+  );
+  const [content, setContent] = useState(
+    initialTemplate ? initialTemplate.content : TEMPLATES.artigo.body
+  );
   const [infoboxOpen, setInfoboxOpen] = useState(false);
   const [infoboxTitle, setInfoboxTitle] = useState('');
   const [infoboxCode, setInfoboxCode] = useState('');
@@ -1613,8 +1635,24 @@ export function NewPageWindow({
     title.trim() || 'nova-pagina'
   ).replace(/^[a-z]+:/, '')}`;
 
+  const applyWikiTemplate = (tpl: WikiTemplate) => {
+    setSelectedTemplateId(tpl.templateId);
+    setNamespace(tpl.defaultNamespace);
+    if (tpl.defaultNamespace === 'rascunho') setStatus('draft');
+    setTags(tpl.defaultTags.join(', '));
+    setCategories(tpl.defaultCategories.join(', '));
+    setContent(tpl.content);
+  };
+
+  useEffect(() => {
+    if (initialTemplate) {
+      applyWikiTemplate(initialTemplate);
+    }
+  }, [initialTemplate]);
+
   const handleSelectNamespace = (ns: WikiNamespace) => {
     setNamespace(ns);
+    setSelectedTemplateId('');
     if (ns === 'rascunho') setStatus('draft');
     setContent(TEMPLATES[ns].body);
   };
@@ -1739,14 +1777,37 @@ export function NewPageWindow({
           />
         </div>
 
-        <input
-          type="text"
-          value={subtitle}
-          onChange={(e) => setSubtitle(e.target.value)}
-          placeholder="Subtítulo ou resumo curto (opcional)"
-          maxLength={240}
-          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
-        />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <input
+            type="text"
+            value={subtitle}
+            onChange={(e) => setSubtitle(e.target.value)}
+            placeholder="Subtítulo ou resumo curto (opcional)"
+            maxLength={240}
+            className={`rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950 ${
+              activeTemplates.length > 0 ? 'sm:col-span-2' : 'sm:col-span-3'
+            }`}
+          />
+          {activeTemplates.length > 0 && (
+            <select
+              value={selectedTemplateId}
+              onChange={(e) => {
+                const tpl = activeTemplates.find((t) => t.templateId === e.target.value);
+                if (tpl) applyWikiTemplate(tpl);
+                else setSelectedTemplateId('');
+              }}
+              aria-label="Aplicar predefinição"
+              className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="">Aplicar predefinição ({'{{...}}'})</option>
+              {activeTemplates.map((tpl) => (
+                <option key={tpl.templateId} value={tpl.templateId}>
+                  {tpl.name} · {tpl.syntaxTag}
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
 
         <RichWikiEditor
           value={content}

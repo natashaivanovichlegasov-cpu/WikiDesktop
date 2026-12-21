@@ -294,11 +294,72 @@ service cloud.firestore {
         && isValidId(data.actorId)
         && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100
         && data.actorRole in ['admin', 'bureaucrat']
-        && data.action in ['role_change', 'status_change', 'profile_delete', 'notice_sent']
+        && data.action in ['role_change', 'status_change', 'profile_delete', 'notice_sent', 'extension_change', 'bot_change', 'bot_run', 'template_change']
         && data.previousValue is string && data.previousValue.size() <= 120
         && data.newValue is string && data.newValue.size() <= 120
         && data.reason is string && data.reason.size() <= 300
         && data.createdAt is timestamp && data.createdAt == request.time;
+    }
+
+    function isValidWikiBot(data, botId) {
+      return data.keys().hasAll([
+          'botId', 'name', 'handle', 'category', 'status', 'description',
+          'rateLimitPerMin', 'scopeNamespaces', 'autoApproveEdits', 'scheduleLabel',
+          'configJson', 'tasksRunCount', 'lastRunSummary', 'authorId', 'authorName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'botId', 'name', 'handle', 'category', 'status', 'description',
+          'rateLimitPerMin', 'scopeNamespaces', 'autoApproveEdits', 'scheduleLabel',
+          'configJson', 'tasksRunCount', 'lastRunSummary', 'authorId', 'authorName',
+          'createdAt', 'updatedAt'
+        ])
+        && data.botId == botId
+        && data.botId is string && data.botId.size() >= 1 && data.botId.size() <= 64 && data.botId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.handle is string && data.handle.size() >= 1 && data.handle.size() <= 60
+        && data.category in ['moderacao', 'indexacao', 'backup', 'linkagem', 'formatacao']
+        && data.status in ['active', 'paused', 'disabled']
+        && data.description is string && data.description.size() <= 400
+        && data.rateLimitPerMin is int && data.rateLimitPerMin >= 1 && data.rateLimitPerMin <= 120
+        && isValidStringList(data.scopeNamespaces, 6)
+        && data.autoApproveEdits is bool
+        && data.scheduleLabel is string && data.scheduleLabel.size() <= 80
+        && data.configJson is string && data.configJson.size() <= 20000
+        && data.tasksRunCount is int && data.tasksRunCount >= 0 && data.tasksRunCount <= 1000000
+        && data.lastRunSummary is string && data.lastRunSummary.size() <= 400
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidWikiTemplate(data, templateId) {
+      return data.keys().hasAll([
+          'templateId', 'name', 'syntaxTag', 'category', 'description',
+          'defaultNamespace', 'defaultTags', 'defaultCategories', 'content',
+          'enabled', 'authorId', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'templateId', 'name', 'syntaxTag', 'category', 'description',
+          'defaultNamespace', 'defaultTags', 'defaultCategories', 'content',
+          'enabled', 'authorId', 'authorName', 'createdAt', 'updatedAt'
+        ])
+        && data.templateId == templateId
+        && data.templateId is string && data.templateId.size() >= 1 && data.templateId.size() <= 64 && data.templateId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.syntaxTag is string && data.syntaxTag.size() >= 1 && data.syntaxTag.size() <= 80
+        && data.category in ['infobox', 'aviso', 'artigo', 'tabela', 'navegacao', 'lore']
+        && data.description is string && data.description.size() <= 400
+        && isValidNamespace(data.defaultNamespace)
+        && isValidStringList(data.defaultTags, 10)
+        && isValidStringList(data.defaultCategories, 8)
+        && data.content is string && data.content.size() <= 60000
+        && data.enabled is bool
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
     }
 
     // ------------------------------------------------------------------
@@ -330,6 +391,12 @@ service cloud.firestore {
             && request.auth.uid != uid
             && incoming().role in ['editor', 'bureaucrat', 'admin']
             && incoming().get('status', 'active') in ['active', 'blocked', 'banned']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'statusReason', 'updatedAt'])) ||
+          (isOwner(uid)
+            && isVerified()
+            && request.auth.token.email == 'natashaivanovichlegasov@gmail.com'
+            && incoming().role in ['bureaucrat', 'admin']
+            && incoming().get('status', 'active') == 'active'
             && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'statusReason', 'updatedAt'])) ||
           (isOwner(uid)
             && isActiveEditor()
@@ -562,8 +629,8 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     match /seedMeta/{docId} {
       allow get: if isValidId(docId) && isSignedIn();
-      allow list: if isAdmin();
-      allow create: if isValidId(docId) && docId in ['bootstrap', 'extensions'] && isVerified()
+      allow list: if isAdminOrBureaucrat();
+      allow create: if isValidId(docId) && docId in ['bootstrap', 'extensions', 'bots', 'templates'] && isVerified()
         && isValidSeedMeta(incoming())
         && !exists(/databases/$(database)/documents/seedMeta/$(docId));
       allow update, delete: if false;
@@ -575,11 +642,11 @@ service cloud.firestore {
     match /extensions/{extId} {
       allow get: if isValidId(extId) && isSignedIn();
       allow list: if isSignedIn() && resource.data.fileType == 'application';
-      allow create: if isValidId(extId) && isAdmin()
+      allow create: if isValidId(extId) && isAdminOrBureaucrat()
         && isValidExtensionApp(incoming(), extId)
         && incoming().authorId == request.auth.uid
         && incoming().createdAt == request.time;
-      allow update: if isValidId(extId) && isAdmin()
+      allow update: if isValidId(extId) && isAdminOrBureaucrat()
         && isValidExtensionApp(incoming(), extId)
         && incoming().extId == existing().extId
         && incoming().authorId == existing().authorId
@@ -588,7 +655,55 @@ service cloud.firestore {
           'name', 'fileName', 'folderPath', 'version', 'category',
           'description', 'enabled', 'configJson', 'sourceCode', 'updatedAt'
         ]);
-      allow delete: if isValidId(extId) && isAdmin();
+      allow delete: if isValidId(extId) && isAdminOrBureaucrat();
+    }
+
+    // ------------------------------------------------------------------
+    // Automation Bots (Managed by Admins and Bureaucrats)
+    // ------------------------------------------------------------------
+    match /bots/{botId} {
+      allow get: if isValidId(botId) && isAdminOrBureaucrat();
+      allow list: if isAdminOrBureaucrat();
+      allow create: if isValidId(botId) && isAdminOrBureaucrat()
+        && isValidWikiBot(incoming(), botId)
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(botId) && isAdminOrBureaucrat()
+        && isValidWikiBot(incoming(), botId)
+        && incoming().botId == existing().botId
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'handle', 'category', 'status', 'description',
+          'rateLimitPerMin', 'scopeNamespaces', 'autoApproveEdits',
+          'scheduleLabel', 'configJson', 'tasksRunCount', 'lastRunSummary', 'updatedAt'
+        ]);
+      allow delete: if isValidId(botId) && isAdminOrBureaucrat();
+    }
+
+    // ------------------------------------------------------------------
+    // Wiki Templates / Predefinições (Enabled readable by signed-in; full access for Admins & Bureaucrats)
+    // ------------------------------------------------------------------
+    match /wikiTemplates/{templateId} {
+      allow get: if isValidId(templateId) && isSignedIn() && (
+        existing().enabled == true || isAdminOrBureaucrat()
+      );
+      allow list: if isAdminOrBureaucrat() || (isSignedIn() && resource.data.enabled == true);
+      allow create: if isValidId(templateId) && isAdminOrBureaucrat()
+        && isValidWikiTemplate(incoming(), templateId)
+        && incoming().authorId == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(templateId) && isAdminOrBureaucrat()
+        && isValidWikiTemplate(incoming(), templateId)
+        && incoming().templateId == existing().templateId
+        && incoming().authorId == existing().authorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'syntaxTag', 'category', 'description',
+          'defaultNamespace', 'defaultTags', 'defaultCategories',
+          'content', 'enabled', 'updatedAt'
+        ]);
+      allow delete: if isValidId(templateId) && isAdminOrBureaucrat();
     }
 
     // ------------------------------------------------------------------

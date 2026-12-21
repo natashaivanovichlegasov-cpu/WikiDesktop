@@ -49,6 +49,10 @@ import {
   subscribeUserDrafts,
   updatePrivatePreferences,
 } from './services/wikiService';
+import {
+  subscribeBots,
+  subscribeTemplates,
+} from './services/governanceService';
 import type {
   AppNotification,
   DesktopShortcutDef,
@@ -59,7 +63,9 @@ import type {
   RecentChange,
   ThemeMode,
   WallpaperId,
+  WikiBot,
   WikiPage,
+  WikiTemplate,
   WindowKind,
 } from './types/wiki';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -166,6 +172,8 @@ function DesktopOSApp() {
   const [pages, setPages] = useState<WikiPage[]>([]);
   const [drafts, setDrafts] = useState<WikiPage[]>([]);
   const [extensions, setExtensions] = useState<ExtensionApp[]>([]);
+  const [bots, setBots] = useState<WikiBot[]>([]);
+  const [templates, setTemplates] = useState<WikiTemplate[]>([]);
   const [recentChanges, setRecentChanges] = useState<RecentChange[]>([]);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [dataLoading, setDataLoading] = useState(true);
@@ -197,6 +205,7 @@ function DesktopOSApp() {
     targetShortcut?: DesktopShortcutDef;
   } | null>(null);
   const [newPageHint, setNewPageHint] = useState<string>('');
+  const [newPageTemplate, setNewPageTemplate] = useState<WikiTemplate | null>(null);
 
   const zCounterRef = useRef(100);
   const initialWindowOpenedRef = useRef(false);
@@ -251,9 +260,12 @@ function DesktopOSApp() {
         setPages([]);
         setDrafts([]);
         setExtensions([]);
+        setBots([]);
+        setTemplates([]);
         setRecentChanges([]);
         setNotifications([]);
         setWindows([]);
+        setNewPageTemplate(null);
         setExtBootStatus('idle');
         setExtBootReport(null);
         setExtBootProgress({ loaded: 0, total: 0, currentName: '' });
@@ -365,6 +377,22 @@ function DesktopOSApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [authReady, user?.uid]);
 
+  // Subscribe to governance collections respecting role boundaries
+  useEffect(() => {
+    if (!authReady || !user || user.isAnonymous || !user.uid) return;
+    const unsubTemplates = subscribeTemplates(setTemplates, canManageUsers);
+    let unsubBots: (() => void) | undefined;
+    if (canManageUsers) {
+      unsubBots = subscribeBots(setBots);
+    } else {
+      setBots([]);
+    }
+    return () => {
+      unsubTemplates();
+      if (unsubBots) unsubBots();
+    };
+  }, [authReady, user?.uid, user?.isAnonymous, canManageUsers]);
+
   const allAccessiblePages = [...pages, ...drafts];
 
   const openWindow = useCallback(
@@ -377,9 +405,13 @@ function DesktopOSApp() {
         slugHint?: string;
         initialPath?: string;
         shortcutId?: string;
+        template?: WikiTemplate | null;
       }
     ) => {
       if (opts?.slugHint !== undefined) setNewPageHint(opts.slugHint);
+      if (kind === 'newpage') {
+        setNewPageTemplate(opts?.template ?? null);
+      }
       const nextZ = ++zCounterRef.current;
 
       // Unify all OS-style browsers into a single 'filebrowser' window rooted at 'raiz'
@@ -500,7 +532,7 @@ function DesktopOSApp() {
           filebrowser: { title: 'Navegador de Arquivos', w: Math.min(1020, vw - 96), h: Math.min(640, vh - 56) },
           properties: { title: 'Propriedades — sistema', w: Math.min(720, vw - 96), h: Math.min(600, vh - 56) },
           privacy: { title: 'Central de Privacidade e Conformidade', w: Math.min(820, vw - 96), h: Math.min(620, vh - 56) },
-          usermgmt: { title: 'Gestão de Usuários (Admin / Burocrata)', w: Math.min(1040, vw - 80), h: Math.min(650, vh - 56) },
+          usermgmt: { title: 'Administração & Burocracia', w: Math.min(1140, vw - 64), h: Math.min(680, vh - 48) },
         };
 
         const d = defaults[effectiveKind];
@@ -994,13 +1026,19 @@ function DesktopOSApp() {
                 user={user}
                 publicUser={publicUser}
                 allPages={allAccessiblePages}
+                templates={templates}
+                initialTemplate={newPageTemplate}
                 initialSlugHint={newPageHint}
                 onNavigateSlug={handleNavigateSlug}
                 onCreated={(pageId) => {
+                  setNewPageTemplate(null);
                   handleCloseWindow(win.id);
                   openWindow('wiki', { pageId });
                 }}
-                onCancel={() => handleCloseWindow(win.id)}
+                onCancel={() => {
+                  setNewPageTemplate(null);
+                  handleCloseWindow(win.id);
+                }}
               />
             )}
 
@@ -1099,6 +1137,19 @@ function DesktopOSApp() {
                 publicUser={publicUser}
                 isAdmin={isAdmin}
                 isBureaucrat={isBureaucrat}
+                extensions={extensions}
+                bots={bots}
+                templates={templates}
+                allPages={allAccessiblePages}
+                onRefreshExtensions={() => {
+                  void (async () => {
+                    await seedInitialExtensionsIfMissing(user);
+                    await runExtensionBoot();
+                  })();
+                }}
+                onUseTemplate={(tpl) => {
+                  openWindow('newpage', { template: tpl });
+                }}
               />
             )}
           </DesktopWindow>

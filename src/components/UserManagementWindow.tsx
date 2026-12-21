@@ -18,15 +18,22 @@ import {
   History,
   KeyRound,
   AlertTriangle,
+  Puzzle,
+  Bot,
+  FileCode2,
 } from 'lucide-react';
 import { ADMIN_EMAIL } from '../lib/firebase';
 import type {
+  ExtensionApp,
   PublicUser,
   UserAccountStatus,
   UserAuditAction,
   UserAuditLog,
   UserFunctionPreset,
   UserRole,
+  WikiBot,
+  WikiPage,
+  WikiTemplate,
 } from '../types/wiki';
 import {
   AUDIT_ACTION_LABELS,
@@ -42,15 +49,24 @@ import {
   userToFunctionPreset,
   type ManagedUser,
 } from '../services/userManagementService';
+import { ExtensionsManagerPanel } from './governance/ExtensionsManagerPanel';
+import { BotsManagerPanel } from './governance/BotsManagerPanel';
+import { TemplatesManagerPanel } from './governance/TemplatesManagerPanel';
 
 interface UserManagementWindowProps {
   user: User;
   publicUser: PublicUser | null;
   isAdmin: boolean;
   isBureaucrat: boolean;
+  extensions: ExtensionApp[];
+  bots: WikiBot[];
+  templates: WikiTemplate[];
+  allPages: WikiPage[];
+  onRefreshExtensions: () => void;
+  onUseTemplate?: (template: WikiTemplate) => void;
 }
 
-type ActiveTab = 'users' | 'audit' | 'rbac';
+type ActiveTab = 'users' | 'extensions' | 'bots' | 'templates' | 'audit' | 'rbac';
 type UserFilter = 'all' | UserFunctionPreset;
 
 function formatTimestamp(ts?: { toDate?: () => Date } | null): string {
@@ -89,9 +105,16 @@ export function UserManagementWindow({
   publicUser,
   isAdmin,
   isBureaucrat,
+  extensions,
+  bots,
+  templates,
+  allPages,
+  onRefreshExtensions,
+  onUseTemplate,
 }: UserManagementWindowProps) {
   const canManageUsers = isAdmin || isBureaucrat;
-  const actorRole: 'admin' | 'bureaucrat' = isAdmin ? 'admin' : 'bureaucrat';
+  const actorRole: 'admin' | 'bureaucrat' =
+    publicUser?.role === 'bureaucrat' ? 'bureaucrat' : isAdmin ? 'admin' : 'bureaucrat';
   const actorName = publicUser?.displayName || user.displayName || 'Gestor';
 
   const [tab, setTab] = useState<ActiveTab>('users');
@@ -184,13 +207,17 @@ export function UserManagementWindow({
   const counts = useMemo(() => {
     return {
       total: users.length,
-      admins: users.filter((u) => u.status === 'active' && u.role === 'admin').length,
-      bureaucrats: users.filter((u) => u.status === 'active' && u.role === 'bureaucrat').length,
-      editors: users.filter((u) => u.status === 'active' && u.role === 'editor').length,
-      blocked: users.filter((u) => u.status === 'blocked').length,
-      banned: users.filter((u) => u.status === 'banned').length,
+      staff: users.filter(
+        (u) => u.status === 'active' && (u.role === 'admin' || u.role === 'bureaucrat')
+      ).length,
+      restricted: users.filter(
+        (u) => u.status === 'blocked' || u.status === 'banned'
+      ).length,
+      extensionsEnabled: extensions.filter((e) => e.enabled).length,
+      botsActive: bots.filter((b) => b.status === 'active').length,
+      templatesTotal: templates.length,
     };
-  }, [users]);
+  }, [users, extensions, bots, templates]);
 
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -228,7 +255,7 @@ export function UserManagementWindow({
           Acesso restrito
         </h2>
         <p className="mt-2 max-w-md text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-          A área de Gestão de Usuários é destinada exclusivamente a{' '}
+          O console de Administração & Burocracia é destinado exclusivamente a{' '}
           <strong className="font-semibold text-slate-900 dark:text-slate-200">
             Administradores
           </strong>{' '}
@@ -385,15 +412,15 @@ export function UserManagementWindow({
       {/* Top Header */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3.5 dark:border-slate-800 dark:bg-slate-900/80">
         <div className="flex min-w-0 items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-100 text-sky-600 dark:border-slate-700 dark:bg-slate-800 dark:text-sky-400">
-            <Users className="h-5 w-5" />
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200 bg-slate-100 text-amber-600 dark:border-slate-700 dark:bg-slate-800 dark:text-amber-400">
+            <ShieldAlert className="h-5 w-5" />
           </div>
           <div className="min-w-0">
             <h2 className="truncate text-sm font-semibold tracking-tight">
-              Gestão de Usuários
+              Administração & Burocracia
             </h2>
             <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-              Área restrita · Sessão como{' '}
+              Usuários, extensões, bots e predefinições · Sessão como{' '}
               <span className={`font-medium ${roleTextClass(actorRole)}`}>
                 {ROLE_LABELS[actorRole]}
               </span>
@@ -409,7 +436,7 @@ export function UserManagementWindow({
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
             <Download className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Exportar JSON</span>
+            <span className="hidden sm:inline">Exportar Usuários</span>
           </button>
           <button
             type="button"
@@ -434,42 +461,49 @@ export function UserManagementWindow({
           <p className="text-[10px] text-slate-500 dark:text-slate-400">Contas</p>
         </div>
         <div className="px-2 py-2">
-          <p className="font-mono-wiki text-sm font-semibold text-rose-600 tabular-nums dark:text-rose-400">
-            {counts.admins}
-          </p>
-          <p className="text-[10px] text-slate-500 dark:text-slate-400">Admins</p>
-        </div>
-        <div className="px-2 py-2">
           <p className="font-mono-wiki text-sm font-semibold text-amber-600 tabular-nums dark:text-amber-400">
-            {counts.bureaucrats}
+            {counts.staff}
           </p>
-          <p className="text-[10px] text-slate-500 dark:text-slate-400">Burocratas</p>
-        </div>
-        <div className="px-2 py-2">
-          <p className="font-mono-wiki text-sm font-semibold text-sky-600 tabular-nums dark:text-sky-400">
-            {counts.editors}
-          </p>
-          <p className="text-[10px] text-slate-500 dark:text-slate-400">Editores</p>
-        </div>
-        <div className="px-2 py-2">
-          <p className="font-mono-wiki text-sm font-semibold text-orange-600 tabular-nums dark:text-orange-400">
-            {counts.blocked}
-          </p>
-          <p className="text-[10px] text-slate-500 dark:text-slate-400">Bloqueados</p>
+          <p className="text-[10px] text-slate-500 dark:text-slate-400">Admins / Burocratas</p>
         </div>
         <div className="px-2 py-2">
           <p className="font-mono-wiki text-sm font-semibold text-red-700 tabular-nums dark:text-red-400">
-            {counts.banned}
+            {counts.restricted}
           </p>
-          <p className="text-[10px] text-slate-500 dark:text-slate-400">Banidos</p>
+          <p className="text-[10px] text-slate-500 dark:text-slate-400">Bloq. / Banidos</p>
+        </div>
+        <div className="px-2 py-2">
+          <p className="font-mono-wiki text-sm font-semibold text-sky-600 tabular-nums dark:text-sky-400">
+            {counts.extensionsEnabled}/{extensions.length}
+          </p>
+          <p className="text-[10px] text-slate-500 dark:text-slate-400">Extensões</p>
+        </div>
+        <div className="px-2 py-2">
+          <p className="font-mono-wiki text-sm font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">
+            {counts.botsActive}/{bots.length}
+          </p>
+          <p className="text-[10px] text-slate-500 dark:text-slate-400">Bots Ativos</p>
+        </div>
+        <div className="px-2 py-2">
+          <p className="font-mono-wiki text-sm font-semibold text-indigo-600 tabular-nums dark:text-indigo-400">
+            {counts.templatesTotal}
+          </p>
+          <p className="text-[10px] text-slate-500 dark:text-slate-400">Predefinições</p>
         </div>
       </div>
 
       {/* Tabs + Feedback */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white/80 px-4 pt-2 dark:border-slate-800 dark:bg-slate-900/40">
-        <div role="tablist" aria-label="Seções de gestão de usuários" className="flex gap-1">
+        <div
+          role="tablist"
+          aria-label="Seções de administração e burocracia"
+          className="flex max-w-full gap-1 overflow-x-auto"
+        >
           {[
             { id: 'users' as const, label: 'Usuários', icon: Users },
+            { id: 'extensions' as const, label: 'Extensões', icon: Puzzle },
+            { id: 'bots' as const, label: 'Bots', icon: Bot },
+            { id: 'templates' as const, label: 'Predefinições', icon: FileCode2 },
             { id: 'audit' as const, label: 'Logs de Auditoria', icon: History },
             { id: 'rbac' as const, label: 'Permissões (RBAC)', icon: KeyRound },
           ].map((item) => {
@@ -482,7 +516,7 @@ export function UserManagementWindow({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setTab(item.id)}
-                className={`inline-flex items-center gap-1.5 rounded-t-lg border-x border-t px-3 py-1.5 text-xs font-medium transition-colors ${
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-t-lg border-x border-t px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
                   active
                     ? 'border-slate-200 bg-slate-50 text-slate-900 dark:border-slate-700 dark:bg-[#0f1724] dark:text-slate-100'
                     : 'border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-100'
@@ -943,6 +977,43 @@ export function UserManagementWindow({
           </div>
         )}
 
+        {tab === 'extensions' && (
+          <ExtensionsManagerPanel
+            user={user}
+            actorName={actorName}
+            actorRole={actorRole}
+            extensions={extensions}
+            onRefreshExtensions={onRefreshExtensions}
+            onFlash={flash}
+            onLogsChanged={loadLogs}
+          />
+        )}
+
+        {tab === 'bots' && (
+          <BotsManagerPanel
+            user={user}
+            actorName={actorName}
+            actorRole={actorRole}
+            bots={bots}
+            pages={allPages}
+            onFlash={flash}
+            onLogsChanged={loadLogs}
+          />
+        )}
+
+        {tab === 'templates' && (
+          <TemplatesManagerPanel
+            user={user}
+            actorName={actorName}
+            actorRole={actorRole}
+            templates={templates}
+            allPages={allPages}
+            onFlash={flash}
+            onLogsChanged={loadLogs}
+            onUseTemplate={onUseTemplate}
+          />
+        )}
+
         {tab === 'audit' && (
           <div className="flex h-full flex-col">
             <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-slate-200 bg-slate-50/80 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/30">
@@ -953,6 +1024,10 @@ export function UserManagementWindow({
                   ['status_change', 'Status'],
                   ['notice_sent', 'Avisos'],
                   ['profile_delete', 'Remoções'],
+                  ['extension_change', 'Extensões'],
+                  ['bot_change', 'Bots'],
+                  ['bot_run', 'Execuções'],
+                  ['template_change', 'Predefinições'],
                 ] as Array<['all' | UserAuditAction, string]>
               ).map(([id, label]) => (
                 <button
@@ -1059,12 +1134,15 @@ export function UserManagementWindow({
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {[
                     ['Ler, criar e editar páginas publicadas', 'Sim', 'Sim', 'Sim'],
-                    ['Acessar área Gestão de Usuários', 'Não', 'Sim', 'Sim'],
+                    ['Acessar console Administração & Burocracia', 'Não', 'Sim', 'Sim'],
                     ['Consultar e-mails para auditoria e governança', 'Não', 'Sim', 'Sim'],
                     ['Editar funções (Administrador → Burocrata → Editor → Bloqueado → Banido)', 'Não', 'Sim', 'Sim'],
                     ['Reativar contas bloqueadas ou banidas (exceto própria / fundadora)', 'Não', 'Sim', 'Sim'],
-                    ['Enviar avisos e consultar Logs de Auditoria', 'Não', 'Sim', 'Sim'],
-                    ['Remover perfis públicos e gerenciar extensões', 'Não', 'Não', 'Sim'],
+                    ['Gerenciar extensões do sistema (.app, config.json e código)', 'Não', 'Sim', 'Sim'],
+                    ['Criar, configurar e executar ciclos diagnósticos de bots', 'Não', 'Sim', 'Sim'],
+                    ['Criar, editar e publicar predefinições globais ({{...}})', 'Não', 'Sim', 'Sim'],
+                    ['Enviar avisos e consultar Logs de Auditoria unificados', 'Não', 'Sim', 'Sim'],
+                    ['Remover perfis públicos definitivamente', 'Não', 'Não', 'Sim'],
                   ].map(([label, ed, bu, ad]) => (
                     <tr key={label}>
                       <td className="px-4 py-2.5">{label}</td>
@@ -1084,7 +1162,7 @@ export function UserManagementWindow({
             </div>
 
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-[11px] leading-relaxed text-amber-900 dark:text-amber-200">
-              <strong>Nota técnica de segurança:</strong> tanto <strong>Administradores</strong> quanto <strong>Burocratas</strong> podem alterar funções de outros usuários entre <strong>Administrador</strong>, <strong>Burocrata</strong>, <strong>Editor</strong>, <strong>Bloqueado</strong> e <strong>Banido</strong> diretamente nas regras do Firestore. Ao bloquear ou banir uma conta, o cargo é rebaixado automaticamente para <strong>Editor</strong>, impedindo qualquer escrita. A conta fundadora e a própria sessão permanecem protegidas contra auto-alteração.
+              <strong>Nota técnica de segurança:</strong> tanto <strong>Administradores</strong> quanto <strong>Burocratas</strong> gerenciam usuários, extensões, bots e predefinições diretamente nas regras do Firebase Firestore, com registro imutável em <code>userAuditLogs</code>. Ao bloquear ou banir uma conta, o cargo é rebaixado automaticamente para <strong>Editor</strong>, impedindo qualquer escrita. A conta fundadora e a própria sessão permanecem protegidas contra auto-alteração.
             </div>
           </div>
         )}

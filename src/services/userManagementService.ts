@@ -81,6 +81,10 @@ export const AUDIT_ACTION_LABELS: Record<UserAuditAction, string> = {
   status_change: 'Alteração de status',
   profile_delete: 'Remoção de perfil',
   notice_sent: 'Aviso enviado',
+  extension_change: 'Gestão de extensão',
+  bot_change: 'Gestão de bot',
+  bot_run: 'Execução de bot',
+  template_change: 'Gestão de predefinição',
 };
 
 export async function fetchAllUsersForManagement(): Promise<ManagedUser[]> {
