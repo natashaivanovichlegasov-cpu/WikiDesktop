@@ -5,6 +5,8 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   ExternalLink,
@@ -14,21 +16,35 @@ import {
   Quote,
   RefreshCw,
   Search,
-  ChevronDown,
-  ChevronUp,
+  SlidersHorizontal,
+  X,
 } from 'lucide-react';
 import type { PublicUser, WikiNamespace, WikiPage, WikiPageStatus } from '../types/wiki';
 import {
   ACADEMIC_COLLECTION_PACKS,
+  DOC_TYPE_LABELS,
+  EMPTY_ADVANCED_DRAFT,
+  LANG_FILTER_LABELS,
+  REPO_GROUP_LABELS,
+  SEARCH_FIELD_LABELS,
+  SORT_MODE_LABELS,
+  buildScholarQueryString,
   fetchRepoSources,
   findExistingPaperPage,
   generatePaperCitations,
   importAcademicPapers,
   isSafeAcademicUrl,
   searchAcademicRepos,
+  type AcademicDocType,
   type AcademicPaperItem,
+  type AdvancedSearchDraft,
   type CitationFormat,
+  type DocTypeFilter,
+  type LangFilter,
+  type RepoGroup,
   type RepoSourceInfo,
+  type SearchField,
+  type SortMode,
 } from '../services/repoExplorerService';
 
 interface RepoExplorerWindowProps {
@@ -37,8 +53,6 @@ interface RepoExplorerWindowProps {
   existingPages: WikiPage[];
   onOpenPage: (pageId: string) => void;
 }
-
-type SortMode = 'relevance' | 'year' | 'citations';
 
 const CITATION_LABELS: Record<CitationFormat, string> = {
   abnt: 'ABNT',
@@ -55,6 +69,18 @@ const NAMESPACE_OPTIONS: Array<{ value: WikiNamespace; label: string }> = [
   { value: 'rascunho', label: 'Rascunho (rascunho:)' },
 ];
 
+const GROUP_OPTIONS: Array<RepoGroup | 'all'> = [
+  'core',
+  'all',
+  'brasil',
+  'portugal_espanha',
+  'latam',
+  'norteamerica',
+  'europa',
+  'saude_ciencia',
+  'global',
+];
+
 export function RepoExplorerWindow({
   user,
   publicUser,
@@ -62,11 +88,19 @@ export function RepoExplorerWindow({
   onOpenPage,
 }: RepoExplorerWindowProps) {
   const [sources, setSources] = useState<RepoSourceInfo[]>([]);
-  const [selectedRepo, setSelectedRepo] = useState<string>('all');
+  // Value format: "group:<id>" or "repo:<id>"
+  const [scopeValue, setScopeValue] = useState<string>('group:core');
+  const [searchField, setSearchField] = useState<SearchField>('all');
   const [searchInput, setSearchInput] = useState(ACADEMIC_COLLECTION_PACKS[0].query);
   const [activeQuery, setActiveQuery] = useState(ACADEMIC_COLLECTION_PACKS[0].query);
+
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [advDraft, setAdvDraft] = useState<AdvancedSearchDraft>(EMPTY_ADVANCED_DRAFT);
+
   const [yearFrom, setYearFrom] = useState('');
   const [yearTo, setYearTo] = useState('');
+  const [langFilter, setLangFilter] = useState<LangFilter>('all');
+  const [docTypeFilter, setDocTypeFilter] = useState<DocTypeFilter>('all');
   const [oaOnly, setOaOnly] = useState(false);
   const [pdfOnly, setPdfOnly] = useState(false);
   const [sortMode, setSortMode] = useState<SortMode>('relevance');
@@ -74,7 +108,23 @@ export function RepoExplorerWindow({
   const [items, setItems] = useState<AcademicPaperItem[]>([]);
   const [fetchedAt, setFetchedAt] = useState<string | null>(null);
   const [activeReposCount, setActiveReposCount] = useState(0);
+  const [targetedReposCount, setTargetedReposCount] = useState(0);
   const [failedRepos, setFailedRepos] = useState<string[]>([]);
+  const [appliedOperators, setAppliedOperators] = useState<{
+    exactPhrases: string[];
+    anyTerms: string[];
+    excludedTerms: string[];
+    authorFilter: string[];
+    titleFilter: string[];
+    sourceFilter: string[];
+  }>({
+    exactPhrases: [],
+    anyTerms: [],
+    excludedTerms: [],
+    authorFilter: [],
+    titleFilter: [],
+    sourceFilter: [],
+  });
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -106,27 +156,46 @@ export function RepoExplorerWindow({
     fetchRepoSources(ctrl.signal)
       .then((list) => setSources(list))
       .catch(() => {
-        // Fallback keeps "all" active
+        // Fallback keeps default core group active
       });
     return () => ctrl.abort();
+  }, []);
+
+  const parseScope = useCallback((scope: string): { repo: string; group: RepoGroup | 'all' } => {
+    if (scope.startsWith('repo:')) {
+      return { repo: scope.slice(5), group: 'core' };
+    }
+    const grp = scope.startsWith('group:') ? scope.slice(6) : 'core';
+    return { repo: 'all', group: (grp as RepoGroup | 'all') || 'core' };
   }, []);
 
   const runSearch = useCallback(
     async (opts?: {
       fresh?: boolean;
       query?: string;
-      repo?: string;
+      scope?: string;
+      field?: SearchField;
+      lang?: LangFilter;
+      docType?: DocTypeFilter;
+      sort?: SortMode;
       oa?: boolean;
+      pdf?: boolean;
       from?: string;
       to?: string;
     }) => {
       const q = (opts?.query !== undefined ? opts.query : activeQuery).trim();
       if (!q) return;
-      const repo = opts?.repo !== undefined ? opts.repo : selectedRepo;
-      const fresh = Boolean(opts?.fresh);
+      const scope = opts?.scope !== undefined ? opts.scope : scopeValue;
+      const { repo, group } = parseScope(scope);
+      const field = opts?.field !== undefined ? opts.field : searchField;
+      const lang = opts?.lang !== undefined ? opts.lang : langFilter;
+      const docType = opts?.docType !== undefined ? opts.docType : docTypeFilter;
+      const sort = opts?.sort !== undefined ? opts.sort : sortMode;
       const oa = opts?.oa !== undefined ? opts.oa : oaOnly;
+      const pdf = opts?.pdf !== undefined ? opts.pdf : pdfOnly;
       const fromStr = opts?.from !== undefined ? opts.from : yearFrom;
       const toStr = opts?.to !== undefined ? opts.to : yearTo;
+      const fresh = Boolean(opts?.fresh);
 
       const parsedFrom = fromStr.trim() ? Number(fromStr.trim()) : null;
       const parsedTo = toStr.trim() ? Number(toStr.trim()) : null;
@@ -143,16 +212,24 @@ export function RepoExplorerWindow({
         const res = await searchAcademicRepos({
           query: q,
           repo,
+          group,
+          field,
+          lang,
+          docType,
+          sort,
           oaOnly: oa,
+          pdfOnly: pdf,
           yearFrom: parsedFrom && Number.isFinite(parsedFrom) ? parsedFrom : null,
           yearTo: parsedTo && Number.isFinite(parsedTo) ? parsedTo : null,
-          limit: 60,
+          limit: group === 'all' && repo === 'all' ? 90 : 60,
           fresh,
         });
         setItems(res.items);
         setFetchedAt(res.fetchedAt);
         setActiveReposCount(res.activeRepos);
+        setTargetedReposCount(res.targetedRepos);
         setFailedRepos(res.failedRepos);
+        setAppliedOperators(res.appliedOperators);
         setSelectedIds(new Set());
       } catch (err) {
         setError(
@@ -165,18 +242,36 @@ export function RepoExplorerWindow({
         setRefreshing(false);
       }
     },
-    [activeQuery, selectedRepo, oaOnly, yearFrom, yearTo]
+    [
+      activeQuery,
+      scopeValue,
+      parseScope,
+      searchField,
+      langFilter,
+      docTypeFilter,
+      sortMode,
+      oaOnly,
+      pdfOnly,
+      yearFrom,
+      yearTo,
+    ]
   );
 
   useEffect(() => {
     void runSearch();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedRepo, activeQuery, oaOnly]);
+  }, [scopeValue, activeQuery, searchField, langFilter, docTypeFilter, oaOnly, pdfOnly]);
 
   const visibleItems = useMemo(() => {
     let list = items;
     if (pdfOnly) {
       list = list.filter((it) => Boolean(it.pdfUrl) && isSafeAcademicUrl(it.pdfUrl));
+    }
+    if (langFilter !== 'all') {
+      list = list.filter((it) => it.language === langFilter);
+    }
+    if (docTypeFilter !== 'all') {
+      list = list.filter((it) => it.docType === docTypeFilter);
     }
     if (yearFrom.trim()) {
       const y = Number(yearFrom.trim());
@@ -190,14 +285,20 @@ export function RepoExplorerWindow({
         list = list.filter((it) => it.year !== null && it.year <= y);
       }
     }
-    if (sortMode === 'year') {
+    if (sortMode === 'year_desc') {
       return [...list].sort((a, b) => (b.year ?? 0) - (a.year ?? 0));
+    }
+    if (sortMode === 'year_asc') {
+      return [...list].sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999));
+    }
+    if (sortMode === 'title') {
+      return [...list].sort((a, b) => a.title.localeCompare(b.title, 'pt-BR'));
     }
     if (sortMode === 'citations') {
       return [...list].sort((a, b) => b.citationCount - a.citationCount);
     }
     return list;
-  }, [items, pdfOnly, yearFrom, yearTo, sortMode]);
+  }, [items, pdfOnly, langFilter, docTypeFilter, yearFrom, yearTo, sortMode]);
 
   const existingMap = useMemo(() => {
     const map = new Map<string, WikiPage>();
@@ -217,6 +318,29 @@ export function RepoExplorerWindow({
     () => visibleItems.filter((it) => selectedIds.has(it.id) && !existingMap.has(it.id)),
     [visibleItems, selectedIds, existingMap]
   );
+
+  const activeOperatorSummary = useMemo(() => {
+    const parts: string[] = [];
+    if (appliedOperators.exactPhrases.length > 0) {
+      parts.push(`Frase: "${appliedOperators.exactPhrases.join('", "')}"`);
+    }
+    if (appliedOperators.anyTerms.length > 0) {
+      parts.push(`Ou: ${appliedOperators.anyTerms.join(' / ')}`);
+    }
+    if (appliedOperators.excludedTerms.length > 0) {
+      parts.push(`Excluir: -${appliedOperators.excludedTerms.join(', -')}`);
+    }
+    if (appliedOperators.authorFilter.length > 0) {
+      parts.push(`Autor: ${appliedOperators.authorFilter.join(', ')}`);
+    }
+    if (appliedOperators.titleFilter.length > 0) {
+      parts.push(`Título: ${appliedOperators.titleFilter.join(', ')}`);
+    }
+    if (appliedOperators.sourceFilter.length > 0) {
+      parts.push(`Veículo: ${appliedOperators.sourceFilter.join(', ')}`);
+    }
+    return parts;
+  }, [appliedOperators]);
 
   const toggleItem = (id: string) => {
     setSelectedIds((prev) => {
@@ -267,12 +391,41 @@ export function RepoExplorerWindow({
     }
   };
 
-  const handlePackClick = (query: string) => {
-    setSearchInput(query);
-    if (query === activeQuery) {
-      void runSearch({ query });
+  const handleApplyAdvanced = (e: React.FormEvent) => {
+    e.preventDefault();
+    const built = buildScholarQueryString(advDraft);
+    if (!built) return;
+    setSearchInput(built);
+    setShowAdvanced(false);
+    if (built === activeQuery) {
+      void runSearch({ fresh: false, query: built });
     } else {
-      setActiveQuery(query);
+      setActiveQuery(built);
+    }
+  };
+
+  const handleClearFilters = () => {
+    setAdvDraft(EMPTY_ADVANCED_DRAFT);
+    setYearFrom('');
+    setYearTo('');
+    setLangFilter('all');
+    setDocTypeFilter('all');
+    setOaOnly(false);
+    setPdfOnly(false);
+    setSearchField('all');
+    setSortMode('relevance');
+  };
+
+  const handlePackClick = (pack: (typeof ACADEMIC_COLLECTION_PACKS)[number]) => {
+    setSearchInput(pack.query);
+    const nextScope = pack.defaultGroup ? `group:${pack.defaultGroup}` : scopeValue;
+    if (nextScope !== scopeValue) {
+      setScopeValue(nextScope);
+    }
+    if (pack.query === activeQuery && nextScope === scopeValue) {
+      void runSearch({ query: pack.query, scope: nextScope });
+    } else {
+      setActiveQuery(pack.query);
     }
   };
 
@@ -322,19 +475,19 @@ export function RepoExplorerWindow({
       } else if (result.failed.length > 0) {
         setImportFeedback({
           tone: 'warn',
-          message: `${importedCount} artigo(s) importado(s), ${result.skippedCount} já existente(s) e ${result.failed.length} com erro.`,
+          message: `${importedCount} registro(s) importado(s), ${result.skippedCount} já existente(s) e ${result.failed.length} com erro.`,
         });
       } else {
         setImportFeedback({
           tone: 'ok',
           message:
             importedCount > 0
-              ? `${importedCount} artigo(s) científico(s) importado(s) para a wiki com sucesso${
+              ? `${importedCount} registro(s) científico(s) importado(s) para a wiki${
                   result.skippedCount > 0
                     ? ` (${result.skippedCount} já existente(s) ignorado(s))`
                     : ''
                 }.`
-              : `Nenhum artigo novo para importar (${result.skippedCount} já existente(s)).`,
+              : `Nenhum registro novo para importar (${result.skippedCount} já existente(s)).`,
         });
       }
     } finally {
@@ -351,6 +504,8 @@ export function RepoExplorerWindow({
       })
     : '—';
 
+  const totalReposLabel = sources.length || 55;
+
   return (
     <div className="flex h-full flex-col bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Search Header */}
@@ -362,22 +517,46 @@ export function RepoExplorerWindow({
           <div className="leading-tight">
             <p className="text-xs font-semibold">Explorador Científico</p>
             <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              {sources.length || 14} repositórios acadêmicos abertos
+              {totalReposLabel} repositórios abertos ativos
             </p>
           </div>
         </div>
 
         <select
-          aria-label="Selecionar repositório científico"
-          value={selectedRepo}
-          onChange={(e) => setSelectedRepo(e.target.value)}
+          aria-label="Selecionar grupo ou repositório científico"
+          value={scopeValue}
+          onChange={(e) => setScopeValue(e.target.value)}
           disabled={loading || importing}
-          className="h-8 rounded-lg border border-slate-300 bg-white px-2.5 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800"
+          className="h-8 max-w-[230px] rounded-lg border border-slate-300 bg-white px-2 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800"
         >
-          <option value="all">Todos os repositórios ({sources.length || 14})</option>
-          {sources.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name} — {s.area}
+          <optgroup label="Grupos & Regiões">
+            {GROUP_OPTIONS.map((grp) => (
+              <option key={grp} value={`group:${grp}`}>
+                {REPO_GROUP_LABELS[grp]}
+              </option>
+            ))}
+          </optgroup>
+          {sources.length > 0 && (
+            <optgroup label={`Repositórios individuais (${sources.length})`}>
+              {sources.map((s) => (
+                <option key={s.id} value={`repo:${s.id}`}>
+                  {s.name} ({s.country})
+                </option>
+              ))}
+            </optgroup>
+          )}
+        </select>
+
+        <select
+          aria-label="Campo de busca"
+          value={searchField}
+          onChange={(e) => setSearchField(e.target.value as SearchField)}
+          disabled={loading || importing}
+          className="h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800"
+        >
+          {(Object.keys(SEARCH_FIELD_LABELS) as SearchField[]).map((f) => (
+            <option key={f} value={f}>
+              Campo: {SEARCH_FIELD_LABELS[f]}
             </option>
           ))}
         </select>
@@ -389,8 +568,8 @@ export function RepoExplorerWindow({
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Pesquisar artigos, autores, DOI ou tema científico..."
-              maxLength={120}
+              placeholder='Ex: "machine learning" -survey author:Hinton'
+              maxLength={220}
               className="h-8 w-full rounded-lg border border-slate-300 bg-white pr-3 pl-8 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800"
             />
           </div>
@@ -405,6 +584,19 @@ export function RepoExplorerWindow({
 
         <button
           type="button"
+          onClick={() => setShowAdvanced((v) => !v)}
+          className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors ${
+            showAdvanced
+              ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-200'
+              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+          }`}
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          Avançada
+        </button>
+
+        <button
+          type="button"
           onClick={() => void runSearch({ fresh: true })}
           disabled={loading || refreshing || importing}
           className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
@@ -413,6 +605,118 @@ export function RepoExplorerWindow({
           Atualizar
         </button>
       </div>
+
+      {/* Collapsible Advanced Scholar Search Panel */}
+      {showAdvanced && (
+        <form
+          onSubmit={handleApplyAdvanced}
+          className="border-b border-indigo-200 bg-indigo-50/40 px-4 py-3 text-xs dark:border-indigo-900/50 dark:bg-slate-900/95"
+        >
+          <div className="mb-2 flex items-center justify-between">
+            <p className="font-semibold text-indigo-800 dark:text-indigo-200">
+              Busca Avançada (operadores acadêmicos: frase exata, OR, -exclusão, author:, intitle:, source:)
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowAdvanced(false)}
+              className="rounded p-1 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800"
+              aria-label="Fechar busca avançada"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-slate-600 dark:text-slate-400">Todas as palavras</span>
+              <input
+                type="text"
+                value={advDraft.allWords}
+                onChange={(e) => setAdvDraft((d) => ({ ...d, allWords: e.target.value }))}
+                placeholder="ex: neural networks"
+                className="h-7 rounded border border-slate-300 bg-white px-2 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-slate-600 dark:text-slate-400">Frase exata</span>
+              <input
+                type="text"
+                value={advDraft.exactPhrase}
+                onChange={(e) => setAdvDraft((d) => ({ ...d, exactPhrase: e.target.value }))}
+                placeholder='ex: large language model'
+                className="h-7 rounded border border-slate-300 bg-white px-2 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-slate-600 dark:text-slate-400">Qualquer uma (OR)</span>
+              <input
+                type="text"
+                value={advDraft.anyWords}
+                onChange={(e) => setAdvDraft((d) => ({ ...d, anyWords: e.target.value }))}
+                placeholder="ex: solar wind hydro"
+                className="h-7 rounded border border-slate-300 bg-white px-2 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-slate-600 dark:text-slate-400">Excluir palavras (-)</span>
+              <input
+                type="text"
+                value={advDraft.excludeWords}
+                onChange={(e) => setAdvDraft((d) => ({ ...d, excludeWords: e.target.value }))}
+                placeholder="ex: survey review"
+                className="h-7 rounded border border-slate-300 bg-white px-2 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-slate-600 dark:text-slate-400">Onde ocorrem os termos</span>
+              <select
+                value={advDraft.where}
+                onChange={(e) =>
+                  setAdvDraft((d) => ({ ...d, where: e.target.value as 'anywhere' | 'title' }))
+                }
+                className="h-7 rounded border border-slate-300 bg-white px-2 text-xs outline-none dark:border-slate-700 dark:bg-slate-800"
+              >
+                <option value="anywhere">Em qualquer lugar do artigo</option>
+                <option value="title">Apenas no título</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-slate-600 dark:text-slate-400">Autor (author:)</span>
+              <input
+                type="text"
+                value={advDraft.author}
+                onChange={(e) => setAdvDraft((d) => ({ ...d, author: e.target.value }))}
+                placeholder="ex: Silva"
+                className="h-7 rounded border border-slate-300 bg-white px-2 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800"
+              />
+            </label>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] text-slate-600 dark:text-slate-400">Periódico / Veículo (source:)</span>
+              <input
+                type="text"
+                value={advDraft.source}
+                onChange={(e) => setAdvDraft((d) => ({ ...d, source: e.target.value }))}
+                placeholder="ex: Nature, PLOS"
+                className="h-7 rounded border border-slate-300 bg-white px-2 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800"
+              />
+            </label>
+            <div className="flex items-end gap-2">
+              <button
+                type="submit"
+                className="h-7 flex-1 rounded-md bg-indigo-600 px-3 text-xs font-semibold text-white hover:bg-indigo-500"
+              >
+                Aplicar &amp; Pesquisar
+              </button>
+              <button
+                type="button"
+                onClick={handleClearFilters}
+                className="h-7 rounded-md border border-slate-300 bg-white px-2.5 text-xs text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                Limpar
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
 
       {/* Collection Presets */}
       <div className="flex items-center gap-1.5 overflow-x-auto border-b border-slate-200 bg-white px-4 py-1.5 dark:border-slate-800 dark:bg-slate-900/60">
@@ -425,7 +729,7 @@ export function RepoExplorerWindow({
             <button
               key={pack.id}
               type="button"
-              onClick={() => handlePackClick(pack.query)}
+              onClick={() => handlePackClick(pack)}
               title={pack.description}
               className={`shrink-0 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
                 active
@@ -456,6 +760,33 @@ export function RepoExplorerWindow({
             Selecionar novos ({newVisibleItems.length})
           </label>
           <span className="text-slate-300 dark:text-slate-700">|</span>
+
+          <select
+            aria-label="Filtrar por tipo de documento"
+            value={docTypeFilter}
+            onChange={(e) => setDocTypeFilter(e.target.value as DocTypeFilter)}
+            className="h-6 rounded border border-slate-300 bg-white px-1.5 text-[11px] outline-none dark:border-slate-700 dark:bg-slate-800"
+          >
+            <option value="all">Todos os tipos</option>
+            {(Object.keys(DOC_TYPE_LABELS) as AcademicDocType[]).map((dt) => (
+              <option key={dt} value={dt}>
+                {DOC_TYPE_LABELS[dt]}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filtrar por idioma"
+            value={langFilter}
+            onChange={(e) => setLangFilter(e.target.value as LangFilter)}
+            className="h-6 rounded border border-slate-300 bg-white px-1.5 text-[11px] outline-none dark:border-slate-700 dark:bg-slate-800"
+          >
+            {(Object.keys(LANG_FILTER_LABELS) as LangFilter[]).map((l) => (
+              <option key={l} value={l}>
+                {LANG_FILTER_LABELS[l]}
+              </option>
+            ))}
+          </select>
 
           <div className="flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-300">
             <span>Ano:</span>
@@ -506,9 +837,11 @@ export function RepoExplorerWindow({
             onChange={(e) => setSortMode(e.target.value as SortMode)}
             className="h-6 rounded border border-slate-300 bg-white px-1.5 text-[11px] outline-none dark:border-slate-700 dark:bg-slate-800"
           >
-            <option value="relevance">Relevância</option>
-            <option value="year">Mais recentes</option>
-            <option value="citations">Mais citados</option>
+            {(Object.keys(SORT_MODE_LABELS) as SortMode[]).map((sm) => (
+              <option key={sm} value={sm}>
+                {SORT_MODE_LABELS[sm]}
+              </option>
+            ))}
           </select>
         </div>
 
@@ -568,6 +901,18 @@ export function RepoExplorerWindow({
           </button>
         </div>
       </div>
+
+      {/* Active Scholar Operators Hint */}
+      {activeOperatorSummary.length > 0 && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 bg-slate-50 px-4 py-1.5 text-[11px] text-slate-600 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-300">
+          <span className="font-medium text-indigo-600 dark:text-indigo-400">
+            Operadores ativos:
+          </span>
+          {activeOperatorSummary.map((txt, idx) => (
+            <span key={idx}>{txt}</span>
+          ))}
+        </div>
+      )}
 
       {/* Progress / Feedback */}
       {importing && importProgress && (
@@ -633,7 +978,14 @@ export function RepoExplorerWindow({
         ) : visibleItems.length === 0 ? (
           <div className="flex h-64 flex-col items-center justify-center gap-2 text-slate-500">
             <Library className="h-7 w-7 opacity-40" />
-            <p className="text-xs font-medium">Nenhum artigo encontrado com os filtros atuais.</p>
+            <p className="text-xs font-medium">Nenhum registro encontrado com os filtros atuais.</p>
+            <button
+              type="button"
+              onClick={handleClearFilters}
+              className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+            >
+              Limpar filtros avançados
+            </button>
           </div>
         ) : (
           <div className="divide-y divide-slate-200 overflow-hidden rounded-xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
@@ -673,7 +1025,7 @@ export function RepoExplorerWindow({
                           checked={isSelected}
                           onChange={() => toggleItem(paper.id)}
                           disabled={importing}
-                          aria-label={`Selecionar artigo ${paper.title}`}
+                          aria-label={`Selecionar ${paper.title}`}
                           className="h-3.5 w-3.5 rounded border-slate-400 accent-indigo-600"
                         />
                       )}
@@ -683,6 +1035,10 @@ export function RepoExplorerWindow({
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
                         <span className="font-semibold text-indigo-600 dark:text-indigo-400">
                           {paper.repoName}
+                        </span>
+                        <span>·</span>
+                        <span className="font-medium text-slate-700 dark:text-slate-300">
+                          {DOC_TYPE_LABELS[paper.docType]}
                         </span>
                         <span>·</span>
                         <span>{paper.area}</span>
@@ -891,11 +1247,12 @@ export function RepoExplorerWindow({
       {/* Footer */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-white px-4 py-2 text-[11px] text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
         <span className="tabular-nums">
-          {visibleItems.length} artigo(s) · {activeReposCount} repositório(s) ativo(s) · atualizado às {formattedUpdatedAt}
+          {visibleItems.length} registro(s) · {activeReposCount}/{targetedReposCount || activeReposCount} repositório(s) ativo(s) · atualizado às {formattedUpdatedAt}
         </span>
         {failedRepos.length > 0 && (
-          <span className="truncate text-amber-600 dark:text-amber-400">
-            Temporariamente indisponíveis: {failedRepos.join(', ')}
+          <span className="max-w-[50%] truncate text-amber-600 dark:text-amber-400" title={failedRepos.join(', ')}>
+            Temporariamente indisponíveis ({failedRepos.length}): {failedRepos.slice(0, 6).join(', ')}
+            {failedRepos.length > 6 ? '…' : ''}
           </span>
         )}
       </div>

@@ -3,11 +3,37 @@ import { BLUEPRINT_LIMITS, slugify, truncate } from '../lib/validation';
 import type { WikiNamespace, WikiPage, WikiPageStatus } from '../types/wiki';
 import { createWikiPage, type CreatePagePayload } from './wikiService';
 
+export type RepoGroup =
+  | 'core'
+  | 'brasil'
+  | 'portugal_espanha'
+  | 'latam'
+  | 'norteamerica'
+  | 'europa'
+  | 'saude_ciencia'
+  | 'global';
+
+export type AcademicDocType =
+  | 'artigo'
+  | 'preprint'
+  | 'tese'
+  | 'dataset'
+  | 'livro'
+  | 'relatorio';
+
+export type SearchField = 'all' | 'title' | 'author' | 'abstract';
+export type LangFilter = 'all' | 'pt' | 'en' | 'es';
+export type DocTypeFilter = 'all' | AcademicDocType;
+export type SortMode = 'relevance' | 'year_desc' | 'year_asc' | 'title' | 'citations';
+
 export interface RepoSourceInfo {
   id: string;
   name: string;
   shortName: string;
   area: string;
+  country: string;
+  defaultDocType: AcademicDocType;
+  groups: RepoGroup[];
   description: string;
   siteUrl: string;
 }
@@ -24,6 +50,7 @@ export interface AcademicPaperItem {
   repoId: string;
   repoName: string;
   area: string;
+  docType: AcademicDocType;
   language: string;
   openAccess: boolean;
   citationCount: number;
@@ -34,12 +61,23 @@ export interface AcademicPaperItem {
 
 export interface RepoSearchResponse {
   query: string;
+  effectiveQuery: string;
+  group: string;
   fetchedAt: string;
   cached: boolean;
   total: number;
   activeRepos: number;
+  targetedRepos: number;
   failedRepos: string[];
   items: AcademicPaperItem[];
+  appliedOperators: {
+    exactPhrases: string[];
+    anyTerms: string[];
+    excludedTerms: string[];
+    authorFilter: string[];
+    titleFilter: string[];
+    sourceFilter: string[];
+  };
 }
 
 export interface AcademicCollectionPack {
@@ -47,7 +85,71 @@ export interface AcademicCollectionPack {
   label: string;
   query: string;
   description: string;
+  defaultGroup?: RepoGroup | 'all';
 }
+
+export interface AdvancedSearchDraft {
+  allWords: string;
+  exactPhrase: string;
+  anyWords: string;
+  excludeWords: string;
+  where: 'anywhere' | 'title';
+  author: string;
+  source: string;
+}
+
+export const EMPTY_ADVANCED_DRAFT: AdvancedSearchDraft = {
+  allWords: '',
+  exactPhrase: '',
+  anyWords: '',
+  excludeWords: '',
+  where: 'anywhere',
+  author: '',
+  source: '',
+};
+
+export const REPO_GROUP_LABELS: Record<RepoGroup | 'all', string> = {
+  core: 'Principais (14 rápidos)',
+  all: 'Todos os repositórios (55)',
+  brasil: 'Brasil (7)',
+  portugal_espanha: 'Portugal & Espanha (2)',
+  latam: 'América Latina (9)',
+  norteamerica: 'EUA & Canadá (20)',
+  europa: 'Europa (17)',
+  saude_ciencia: 'Saúde, Ciência & Dados (21)',
+  global: 'Globais, ONU & Livros (13)',
+};
+
+export const DOC_TYPE_LABELS: Record<AcademicDocType, string> = {
+  artigo: 'Artigo',
+  preprint: 'Preprint',
+  tese: 'Tese / Dissertação',
+  dataset: 'Dataset',
+  livro: 'Livro',
+  relatorio: 'Relatório / Estudo',
+};
+
+export const SEARCH_FIELD_LABELS: Record<SearchField, string> = {
+  all: 'Tudo',
+  title: 'Título',
+  author: 'Autor',
+  abstract: 'Resumo',
+};
+
+export const LANG_FILTER_LABELS: Record<LangFilter, string> = {
+  all: 'Todos os idiomas',
+  pt: 'Português',
+  en: 'Inglês',
+  es: 'Espanhol',
+};
+
+export const SORT_MODE_LABELS: Record<SortMode, string> = {
+  relevance: 'Relevância',
+  year_desc: 'Mais recentes',
+  year_asc: 'Mais antigos',
+  title: 'Título (A–Z)',
+  citations: 'Mais citados',
+};
 
 export const ACADEMIC_COLLECTION_PACKS: AcademicCollectionPack[] = [
   {
@@ -55,44 +157,85 @@ export const ACADEMIC_COLLECTION_PACKS: AcademicCollectionPack[] = [
     label: 'Inteligência Artificial',
     query: 'machine learning transformer',
     description: 'Redes neurais, LLMs e aprendizado de máquina',
+    defaultGroup: 'core',
   },
   {
     id: 'quantum',
     label: 'Física Quântica',
     query: 'quantum computing',
     description: 'Computação quântica, emaranhamento e óptica',
+    defaultGroup: 'core',
   },
   {
     id: 'biomed',
     label: 'Biotecnologia & Saúde',
     query: 'crispr gene therapy',
     description: 'Genômica, terapêutica e biomedicina',
+    defaultGroup: 'saude_ciencia',
   },
   {
     id: 'climate',
     label: 'Clima & Energia',
     query: 'renewable energy climate',
     description: 'Sustentabilidade, matriz energética e clima',
+    defaultGroup: 'core',
   },
   {
-    id: 'brasil',
-    label: 'Ciência no Brasil',
-    query: 'Brazil biodiversity amazon',
-    description: 'Pesquisas sobre biodiversidade e ciência brasileira',
+    id: 'brasil-teses',
+    label: 'Teses no Brasil',
+    query: 'educacao tecnologia',
+    description: 'BDTD, UFMG, UFSCar, UFV, UNILA, UNESP e REDU',
+    defaultGroup: 'brasil',
+  },
+  {
+    id: 'iberia',
+    label: 'Portugal & Espanha',
+    query: 'energia sustentavel',
+    description: 'Repositórios ULisboa e UPV (RiuNet)',
+    defaultGroup: 'portugal_espanha',
   },
   {
     id: 'space',
     label: 'Astronomia & Espaço',
     query: 'exoplanet james webb',
     description: 'Astrofísica, missões espaciais e cosmologia',
+    defaultGroup: 'core',
   },
   {
-    id: 'education',
-    label: 'Educação & Sociedade',
-    query: 'open science education',
-    description: 'Pedagogia, ciência aberta e políticas educacionais',
+    id: 'datasets',
+    label: 'Datasets Abertos',
+    query: 'climate biodiversity',
+    description: 'Dryad, Zenodo, DataCite, CERN e Dataverses',
+    defaultGroup: 'saude_ciencia',
   },
 ];
+
+export function buildScholarQueryString(draft: AdvancedSearchDraft): string {
+  const parts: string[] = [];
+  const all = draft.allWords.trim();
+  const exact = draft.exactPhrase.trim().replace(/"/g, '');
+  const anyTokens = draft.anyWords
+    .trim()
+    .split(/\s+/)
+    .map((t) => t.replace(/"/g, ''))
+    .filter(Boolean);
+  const exclTokens = draft.excludeWords
+    .trim()
+    .split(/\s+/)
+    .map((t) => t.replace(/^[-"]+/, '').replace(/"/g, ''))
+    .filter(Boolean);
+  const author = draft.author.trim().replace(/"/g, '');
+  const source = draft.source.trim().replace(/"/g, '');
+
+  if (all) parts.push(draft.where === 'title' ? `intitle:"${all}"` : all);
+  if (exact) parts.push(draft.where === 'title' ? `intitle:"${exact}"` : `"${exact}"`);
+  if (anyTokens.length > 0) parts.push(anyTokens.join(' OR '));
+  for (const ex of exclTokens) parts.push(`-${ex}`);
+  if (author) parts.push(author.includes(' ') ? `author:"${author}"` : `author:${author}`);
+  if (source) parts.push(source.includes(' ') ? `source:"${source}"` : `source:${source}`);
+
+  return parts.join(' ').trim();
+}
 
 export type CitationFormat = 'abnt' | 'apa' | 'vancouver' | 'mla' | 'chicago' | 'bibtex';
 
@@ -106,19 +249,31 @@ export async function fetchRepoSources(signal?: AbortSignal): Promise<RepoSource
 export async function searchAcademicRepos(params: {
   query: string;
   repo?: string;
+  group?: RepoGroup | 'all';
+  field?: SearchField;
+  lang?: LangFilter;
+  docType?: DocTypeFilter;
+  sort?: SortMode;
   yearFrom?: number | null;
   yearTo?: number | null;
   oaOnly?: boolean;
+  pdfOnly?: boolean;
   limit?: number;
   fresh?: boolean;
   signal?: AbortSignal;
 }): Promise<RepoSearchResponse> {
   const sp = new URLSearchParams();
-  sp.set('q', params.query.trim().slice(0, 120));
+  sp.set('q', params.query.trim().slice(0, 220));
   sp.set('repo', params.repo || 'all');
+  sp.set('group', params.group || 'core');
+  sp.set('field', params.field || 'all');
+  sp.set('lang', params.lang || 'all');
+  sp.set('docType', params.docType || 'all');
+  sp.set('sort', params.sort || 'relevance');
   if (params.yearFrom) sp.set('yearFrom', String(params.yearFrom));
   if (params.yearTo) sp.set('yearTo', String(params.yearTo));
   if (params.oaOnly) sp.set('oaOnly', '1');
+  if (params.pdfOnly) sp.set('pdfOnly', '1');
   sp.set('limit', String(params.limit ?? 60));
   if (params.fresh) sp.set('fresh', '1');
 
@@ -194,7 +349,8 @@ export function generatePaperCitations(
     authors.length <= 3
       ? authors.map(formatAbntAuthor).join('; ')
       : `${formatAbntAuthor(authors[0])} et al.`;
-  const apaAuthors = authors.slice(0, 5).map(formatApaAuthor).join(', ') + (authors.length > 5 ? ', et al.' : '');
+  const apaAuthors =
+    authors.slice(0, 5).map(formatApaAuthor).join(', ') + (authors.length > 5 ? ', et al.' : '');
   const vancouverAuthors =
     authors.slice(0, 6).join(', ') + (authors.length > 6 ? ', et al.' : '');
   const mlaAuthors =
@@ -221,6 +377,7 @@ export function buildAcademicPagePayload(
 ): CreatePagePayload {
   const code = getPaperCode(paper);
   const yearLabel = paper.year ? String(paper.year) : 's.d.';
+  const docLabel = DOC_TYPE_LABELS[paper.docType] || 'Artigo';
   const citations = generatePaperCitations(paper);
   const safeLanding = isSafeAcademicUrl(paper.landingUrl) ? paper.landingUrl : '';
   const safePdf = isSafeAcademicUrl(paper.pdfUrl) ? paper.pdfUrl : '';
@@ -229,7 +386,7 @@ export function buildAcademicPagePayload(
 
   const lines = [
     '[[info]]',
-    `**Artigo científico importado** — Repositório: **${paper.repoName}** | Ano: **${yearLabel}** | Acesso: **${paper.openAccess ? 'Acesso Aberto' : 'Registro Bibliográfico'}**`,
+    `**${docLabel} importado** — Repositório: **${paper.repoName}** | Ano: **${yearLabel}** | Acesso: **${paper.openAccess ? 'Acesso Aberto' : 'Registro Bibliográfico'}**`,
     '[[/info]]',
     '',
     '== Resumo (Abstract) ==',
@@ -241,6 +398,7 @@ export function buildAcademicPagePayload(
     '|| Campo || Informação ||',
     `|| Título || ${cleanCell(paper.title)} ||`,
     `|| Autores || ${cleanCell(authorsText)} ||`,
+    `|| Tipo de Documento || ${docLabel} ||`,
     `|| Ano || ${yearLabel} ||`,
     `|| Veículo / Periódico || ${cleanCell(paper.venue)} ||`,
     `|| Repositório || ${cleanCell(paper.repoName)} ||`,
@@ -279,6 +437,7 @@ export function buildAcademicPagePayload(
   const tags = [
     'cientifico',
     'academico',
+    slugify(paper.docType).slice(0, 24),
     slugify(paper.repoId).slice(0, 24),
     slugify(paper.area).slice(0, 24),
     ...(paper.openAccess ? ['acesso-aberto'] : []),
@@ -291,11 +450,11 @@ export function buildAcademicPagePayload(
     slugInput,
     namespace,
     title: truncate(paper.title, BLUEPRINT_LIMITS.titleMax),
-    subtitle: truncate(`${paper.repoName} · ${yearLabel} · ${authorsText}`, BLUEPRINT_LIMITS.subtitleMax),
+    subtitle: truncate(`${paper.repoName} · ${docLabel} · ${yearLabel} · ${authorsText}`, BLUEPRINT_LIMITS.subtitleMax),
     summary: truncate(`Importado de ${paper.repoName} (${yearLabel}): ${paper.abstract || paper.title}`, BLUEPRINT_LIMITS.summaryMax),
     content: lines.join('\n'),
     infoboxTitle: truncate(paper.title, BLUEPRINT_LIMITS.infoboxTitleMax),
-    infoboxType: 'Artigo Científico',
+    infoboxType: truncate(docLabel, BLUEPRINT_LIMITS.infoboxTypeMax),
     infoboxStatus: paper.openAccess ? 'Acesso Aberto' : 'Referência',
     infoboxOrigin: truncate(paper.repoName, BLUEPRINT_LIMITS.infoboxOriginMax),
     infoboxEra: yearLabel,

@@ -449,11 +449,35 @@ async function startServer() {
   app.get('/api/repos/search', async (req, res) => {
     const rawQuery = typeof req.query.q === 'string' ? req.query.q : '';
     const reposParam = typeof req.query.repo === 'string' ? req.query.repo : 'all';
+    const rawGroup = typeof req.query.group === 'string' ? req.query.group.trim().toLowerCase() : 'core';
+    const rawField = typeof req.query.field === 'string' ? req.query.field.trim().toLowerCase() : 'all';
+    const rawLang = typeof req.query.lang === 'string' ? req.query.lang.trim().toLowerCase() : 'all';
+    const rawDocType = typeof req.query.docType === 'string' ? req.query.docType.trim().toLowerCase() : 'all';
+    const rawSort = typeof req.query.sort === 'string' ? req.query.sort.trim().toLowerCase() : 'relevance';
     const yearFromRaw = Number(req.query.yearFrom);
     const yearToRaw = Number(req.query.yearTo);
     const limitRaw = Number(req.query.limit);
     const oaOnly = req.query.oaOnly === '1' || req.query.oaOnly === 'true';
+    const pdfOnly = req.query.pdfOnly === '1' || req.query.pdfOnly === 'true';
     const fresh = req.query.fresh === '1' || req.query.fresh === 'true';
+
+    const allowedFields = ['all', 'title', 'author', 'abstract'] as const;
+    const allowedLangs = ['all', 'pt', 'en', 'es'] as const;
+    const allowedDocTypes = ['all', 'artigo', 'preprint', 'tese', 'dataset', 'livro', 'relatorio'] as const;
+    const allowedSorts = ['relevance', 'year_desc', 'year_asc', 'title', 'citations'] as const;
+
+    const field = (allowedFields.includes(rawField as (typeof allowedFields)[number])
+      ? rawField
+      : 'all') as (typeof allowedFields)[number];
+    const lang = (allowedLangs.includes(rawLang as (typeof allowedLangs)[number])
+      ? rawLang
+      : 'all') as (typeof allowedLangs)[number];
+    const docType = (allowedDocTypes.includes(rawDocType as (typeof allowedDocTypes)[number])
+      ? rawDocType
+      : 'all') as (typeof allowedDocTypes)[number];
+    const sort = (allowedSorts.includes(rawSort as (typeof allowedSorts)[number])
+      ? rawSort
+      : 'relevance') as (typeof allowedSorts)[number];
 
     const yearFrom =
       Number.isFinite(yearFromRaw) && yearFromRaw >= 1500 && yearFromRaw <= 2100
@@ -464,15 +488,21 @@ async function startServer() {
         ? Math.floor(yearToRaw)
         : null;
     const limit =
-      Number.isFinite(limitRaw) && limitRaw >= 1 ? Math.min(80, Math.floor(limitRaw)) : 60;
+      Number.isFinite(limitRaw) && limitRaw >= 1 ? Math.min(100, Math.floor(limitRaw)) : 60;
 
     try {
       const payload = await searchRepositories({
         query: rawQuery,
         reposParam,
+        group: rawGroup,
+        field,
+        lang,
+        docType,
+        sort,
         yearFrom,
         yearTo,
         oaOnly,
+        pdfOnly,
         limit,
         fresh,
       });
@@ -480,6 +510,10 @@ async function startServer() {
     } catch (err) {
       if (err instanceof Error && err.message === 'INVALID_REPO') {
         res.status(400).json({ error: 'Repositório científico inválido.' });
+        return;
+      }
+      if (err instanceof Error && err.message === 'INVALID_GROUP') {
+        res.status(400).json({ error: 'Grupo regional de repositórios inválido.' });
         return;
       }
       res.status(502).json({ error: 'Não foi possível consultar os repositórios científicos.' });
