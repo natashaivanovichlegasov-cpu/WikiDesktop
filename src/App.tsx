@@ -1077,6 +1077,11 @@ function DesktopOSApp() {
     <WikiImagesProvider
       wikiImages={wikiImages}
       onOpenPaintEditor={() => openWindow('paint')}
+      uploadUser={user}
+      uploadActorName={publicUser?.displayName || user?.displayName || 'Colaborador'}
+      canUploadImages={Boolean(
+        user && !user.isAnonymous && (!publicUser || publicUser.status === 'active')
+      )}
     >
     <div
       id="desktop"

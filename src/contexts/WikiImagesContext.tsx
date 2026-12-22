@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import type { User } from 'firebase/auth';
 import {
   getCachedWikiImageDataUrl,
   getWikiImageCacheKey,
@@ -12,6 +13,9 @@ interface WikiImagesContextValue {
   getDataUrl: (imageId: string) => string | undefined;
   ensureRendered: (imageId: string) => void;
   onOpenPaintEditor: () => void;
+  uploadUser: User | null;
+  uploadActorName: string;
+  canUploadImages: boolean;
 }
 
 const defaultValue: WikiImagesContextValue = {
@@ -20,6 +24,9 @@ const defaultValue: WikiImagesContextValue = {
   getDataUrl: () => undefined,
   ensureRendered: () => {},
   onOpenPaintEditor: () => {},
+  uploadUser: null,
+  uploadActorName: '',
+  canUploadImages: false,
 };
 
 const WikiImagesContext = createContext<WikiImagesContextValue>(defaultValue);
@@ -27,12 +34,18 @@ const WikiImagesContext = createContext<WikiImagesContextValue>(defaultValue);
 interface WikiImagesProviderProps {
   wikiImages: WikiImageAsset[];
   onOpenPaintEditor: () => void;
+  uploadUser?: User | null;
+  uploadActorName?: string;
+  canUploadImages?: boolean;
   children: React.ReactNode;
 }
 
 export function WikiImagesProvider({
   wikiImages,
   onOpenPaintEditor,
+  uploadUser = null,
+  uploadActorName = '',
+  canUploadImages = false,
   children,
 }: WikiImagesProviderProps) {
   const [renderedMap, setRenderedMap] = useState<Record<string, string>>({});
@@ -101,8 +114,20 @@ export function WikiImagesProvider({
       getDataUrl,
       ensureRendered,
       onOpenPaintEditor,
+      uploadUser,
+      uploadActorName,
+      canUploadImages,
     }),
-    [wikiImages, getImageById, getDataUrl, ensureRendered, onOpenPaintEditor]
+    [
+      wikiImages,
+      getImageById,
+      getDataUrl,
+      ensureRendered,
+      onOpenPaintEditor,
+      uploadUser,
+      uploadActorName,
+      canUploadImages,
+    ]
   );
 
   return (

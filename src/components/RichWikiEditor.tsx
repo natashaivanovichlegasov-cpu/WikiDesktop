@@ -53,11 +53,25 @@ import {
   Clock,
   Flame,
   MessageSquare,
+  Upload,
+  Download,
+  Loader2,
+  AlertCircle,
+  CheckCircle2,
+  FileJson,
 } from 'lucide-react';
 import { extractWikiLinks, extractWikiReferences, isSafeImageSrc, isSafeUrl } from '../lib/wikitext';
 import { isAdminTemplate } from '../services/governanceService';
 import { useWikiImages } from '../contexts/WikiImagesContext';
-import { formatByteSize } from '../lib/paintProject';
+import { formatByteSize, WAZZIMA_PAINT_JSON_SCHEMA } from '../lib/paintProject';
+import {
+  ARTICLE_IMAGE_MAX_JSON_BYTES,
+  ARTICLE_IMAGE_ONE_MB_BYTES,
+  downloadArticleImageJson,
+  encodeImageFileToArticleJson,
+  type EncodedArticleImageResult,
+} from '../lib/articleImageJson';
+import { saveWikiImageAsset } from '../services/wikiImagesService';
 import { isInternalSystemImageAsset } from '../lib/userAvatarJson';
 import { WikiRenderer } from './WikiRenderer';
 import { VisualWikiEditor, type VisualWikiEditorHandle } from './VisualWikiEditor';
@@ -179,13 +193,29 @@ export function RichWikiEditor({
   const [linkLabel, setLinkLabel] = useState('');
   const [extUrl, setExtUrl] = useState('https://');
   const [extLabel, setExtLabel] = useState('');
-  const { wikiImages, onOpenPaintEditor } = useWikiImages();
+  const {
+    wikiImages,
+    onOpenPaintEditor,
+    uploadUser,
+    uploadActorName,
+    canUploadImages,
+  } = useWikiImages();
 
-  const [imgTab, setImgTab] = useState<'library' | 'url'>('library');
+  const [imgTab, setImgTab] = useState<'library' | 'upload' | 'url'>('library');
   const [imgUrl, setImgUrl] = useState('https://');
   const [imgAlt, setImgAlt] = useState('');
   const [imgWidth, setImgWidth] = useState('480px');
   const [imgSearch, setImgSearch] = useState('');
+  const [uploadTitle, setUploadTitle] = useState('');
+  const [uploadEncoded, setUploadEncoded] = useState<EncodedArticleImageResult | null>(null);
+  const [uploadCompressing, setUploadCompressing] = useState(false);
+  const [uploadSaving, setUploadSaving] = useState(false);
+  const [uploadDragOver, setUploadDragOver] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState<{
+    kind: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const articleImgInputRef = useRef<HTMLInputElement | null>(null);
   const [tblRows, setTblRows] = useState(3);
   const [tblCols, setTblCols] = useState(3);
   const [tblSyntax, setTblSyntax] = useState<'wikidot' | 'markdown'>('wikidot');
@@ -452,6 +482,120 @@ export function RichWikiEditor({
       return `${cleanAlt}|${cleanW}`;
     }
     return cleanAlt;
+  };
+
+  const resetUploadDraft = () => {
+    setUploadEncoded(null);
+    setUploadTitle('');
+    setUploadStatus(null);
+    setUploadDragOver(false);
+  };
+
+  const insertWikiImageTag = (src: string, caption: string, width: string) => {
+    if (isVisual) {
+      visualRef.current?.insertImage(src, caption, width);
+    } else {
+      const altSpec = formatAltWithWidth(caption, width);
+      insertBlock(`![${altSpec}](${src})`);
+    }
+  };
+
+  const handlePrepareArticleImage = async (file: File | undefined) => {
+    if (!file) return;
+    setUploadCompressing(true);
+    setUploadStatus(null);
+    try {
+      const encoded = await encodeImageFileToArticleJson(file, {
+        authorName: uploadActorName || uploadUser?.displayName || 'Colaborador',
+        title: uploadTitle.trim() || undefined,
+      });
+      setUploadEncoded(encoded);
+      if (!uploadTitle.trim()) {
+        setUploadTitle(encoded.suggestedTitle);
+      }
+      if (!imgAlt.trim()) {
+        setImgAlt(encoded.suggestedTitle);
+      }
+    } catch (err) {
+      setUploadEncoded(null);
+      setUploadStatus({
+        kind: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível converter a imagem para JSON.',
+      });
+    } finally {
+      setUploadCompressing(false);
+    }
+  };
+
+  const handleSaveAndInsertUploadedImage = async () => {
+    if (!uploadEncoded || !uploadUser || !canUploadImages) {
+      setUploadStatus({
+        kind: 'error',
+        message: 'Sua conta precisa estar ativa e autenticada para enviar imagens.',
+      });
+      return;
+    }
+
+    setUploadSaving(true);
+    setUploadStatus(null);
+    try {
+      const finalTitle = (
+        uploadTitle.trim() ||
+        imgAlt.trim() ||
+        uploadEncoded.suggestedTitle
+      ).slice(0, 120);
+      const displayAuthor = uploadActorName || uploadUser.displayName || 'Colaborador';
+      const saved = await saveWikiImageAsset({
+        actor: uploadUser,
+        actorName: displayAuthor,
+        createId: uploadEncoded.project.id,
+        title: finalTitle,
+        description: `Imagem de artigo (${uploadEncoded.width}×${uploadEncoded.height} px, ${uploadEncoded.mimeUsed.replace('image/', '').toUpperCase()})`,
+        published: true,
+        project: {
+          ...uploadEncoded.project,
+          title: finalTitle,
+        },
+      });
+
+      insertWikiImageTag(`wiki-img://${saved.imageId}`, imgAlt || finalTitle, imgWidth);
+      setImgAlt('');
+      resetUploadDraft();
+      setPopover(null);
+    } catch (err) {
+      setUploadStatus({
+        kind: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível salvar a imagem JSON no Firebase.',
+      });
+    } finally {
+      setUploadSaving(false);
+    }
+  };
+
+  const handleDownloadPendingJson = () => {
+    if (!uploadEncoded) return;
+    const blob = new Blob([uploadEncoded.payloadJson], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${(uploadTitle.trim() || uploadEncoded.suggestedTitle || 'imagem_artigo')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '_')
+      .slice(0, 48)}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const stats = useMemo(() => {
@@ -1171,7 +1315,7 @@ export function RichWikiEditor({
         )}
 
         {popover === 'image' && (
-          <div className="absolute top-full left-2 z-30 mt-1 w-80 space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+          <div className="absolute top-full left-2 z-30 mt-1 w-[356px] max-w-[calc(100vw-2rem)] space-y-2.5 rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
             <div className="flex items-center justify-between gap-2">
               <p className="text-[11px] font-semibold">Inserir imagem</p>
               <button
@@ -1186,7 +1330,7 @@ export function RichWikiEditor({
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-950">
+            <div className="grid grid-cols-3 gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-950">
               <button
                 type="button"
                 onClick={() => setImgTab('library')}
@@ -1196,7 +1340,19 @@ export function RichWikiEditor({
                     : 'text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800'
                 }`}
               >
-                Anexos JSON ({articleWikiImages.length})
+                Anexos ({articleWikiImages.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setImgTab('upload')}
+                className={`inline-flex items-center justify-center gap-1 rounded-md py-1 text-[10px] font-medium ${
+                  imgTab === 'upload'
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Upload className="h-3 w-3" />
+                Enviar JSON
               </button>
               <button
                 type="button"
@@ -1229,7 +1385,7 @@ export function RichWikiEditor({
               />
             </div>
 
-            {imgTab === 'library' ? (
+            {imgTab === 'library' && (
               <div className="space-y-2">
                 <input
                   type="search"
@@ -1241,38 +1397,45 @@ export function RichWikiEditor({
                 {filteredWikiImages.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-slate-300 px-3 py-4 text-center text-[11px] text-slate-500 dark:border-slate-700 dark:text-slate-400">
                     <p>Nenhuma imagem JSON encontrada.</p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPopover(null);
-                        onOpenPaintEditor();
-                      }}
-                      className="mt-1.5 rounded-md bg-sky-600 px-2.5 py-1 text-[10px] font-medium text-white hover:bg-sky-500"
-                    >
-                      Criar no Editor de Imagens
-                    </button>
+                    <div className="mt-2 flex flex-wrap justify-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setImgTab('upload')}
+                        className="rounded-md bg-sky-600 px-2.5 py-1 text-[10px] font-medium text-white hover:bg-sky-500"
+                      >
+                        Enviar imagem
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPopover(null);
+                          onOpenPaintEditor();
+                        }}
+                        className="rounded-md border border-slate-300 px-2.5 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        Criar no Editor
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <ul className="max-h-48 space-y-1 overflow-y-auto pr-0.5">
                     {filteredWikiImages.map((asset) => (
-                      <li key={asset.imageId}>
+                      <li
+                        key={asset.imageId}
+                        className="flex items-center gap-1 rounded-lg border border-slate-200 p-1 hover:border-sky-400 hover:bg-sky-50/70 dark:border-slate-800 dark:hover:bg-sky-500/10"
+                      >
                         <button
                           type="button"
                           onClick={() => {
-                            if (isVisual) {
-                              visualRef.current?.insertImage(
-                                `wiki-img://${asset.imageId}`,
-                                imgAlt || asset.title,
-                                imgWidth
-                              );
-                            } else {
-                              const altSpec = formatAltWithWidth(imgAlt || asset.title, imgWidth);
-                              insertBlock(`![${altSpec}](wiki-img://${asset.imageId})`);
-                            }
+                            insertWikiImageTag(
+                              `wiki-img://${asset.imageId}`,
+                              imgAlt || asset.title,
+                              imgWidth
+                            );
                             setImgAlt('');
                             setPopover(null);
                           }}
-                          className="flex w-full items-center gap-2 rounded-lg border border-slate-200 p-1.5 text-left hover:border-sky-400 hover:bg-sky-50/70 dark:border-slate-800 dark:hover:bg-sky-500/10"
+                          className="flex min-w-0 flex-1 items-center gap-2 p-0.5 text-left"
                         >
                           <PickerThumbnail asset={asset} />
                           <div className="min-w-0 flex-1">
@@ -1282,12 +1445,192 @@ export function RichWikiEditor({
                             </p>
                           </div>
                         </button>
+                        <button
+                          type="button"
+                          title="Baixar JSON desta imagem"
+                          aria-label={`Baixar JSON de ${asset.title}`}
+                          onClick={() => downloadArticleImageJson(asset)}
+                          className="shrink-0 rounded-md p-1.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </button>
                       </li>
                     ))}
                   </ul>
                 )}
               </div>
-            ) : (
+            )}
+
+            {imgTab === 'upload' && (
+              <div className="space-y-2.5">
+                <input
+                  ref={articleImgInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    void handlePrepareArticleImage(file);
+                  }}
+                />
+
+                {!uploadEncoded ? (
+                  <button
+                    type="button"
+                    disabled={!canUploadImages || uploadCompressing}
+                    onClick={() => articleImgInputRef.current?.click()}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      if (canUploadImages) setUploadDragOver(true);
+                    }}
+                    onDragLeave={() => setUploadDragOver(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setUploadDragOver(false);
+                      if (!canUploadImages) return;
+                      void handlePrepareArticleImage(e.dataTransfer.files?.[0]);
+                    }}
+                    className={`flex w-full flex-col items-center justify-center gap-1.5 rounded-lg border-2 border-dashed px-3 py-5 text-center transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                      uploadDragOver
+                        ? 'border-sky-500 bg-sky-50 dark:bg-sky-500/10'
+                        : 'border-slate-300 bg-slate-50 hover:border-sky-400 hover:bg-sky-50/60 dark:border-slate-700 dark:bg-slate-950/60 dark:hover:border-sky-500/70'
+                    }`}
+                  >
+                    {uploadCompressing ? (
+                      <>
+                        <Loader2 className="h-5 w-5 animate-spin text-sky-500" />
+                        <span className="text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                          Compactando imagem em JSON (&lt; 1 MB)...
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <FileJson className="h-5 w-5 text-sky-500" />
+                        <span className="text-[11px] font-semibold text-slate-800 dark:text-slate-100">
+                          Clique ou arraste uma imagem aqui
+                        </span>
+                        <span className="text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+                          PNG, JPG, WebP, GIF ou SVG · gravada em {WAZZIMA_PAINT_JSON_SCHEMA} (&lt; 1 MB) e recompilada ao exibir o artigo.
+                        </span>
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <div className="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+                    <div className="flex items-start gap-2.5">
+                      <img
+                        src={uploadEncoded.project.rasterSnapshotDataUrl}
+                        alt={uploadTitle || uploadEncoded.suggestedTitle}
+                        className="h-14 w-14 shrink-0 rounded-md border border-slate-200 bg-white object-contain dark:border-slate-700 dark:bg-slate-900"
+                      />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <input
+                          type="text"
+                          value={uploadTitle}
+                          onChange={(e) => setUploadTitle(e.target.value)}
+                          maxLength={120}
+                          placeholder="Título do anexo"
+                          className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+                        />
+                        <p className="font-mono-wiki text-[10px] text-slate-500 tabular-nums dark:text-slate-400">
+                          {uploadEncoded.width}×{uploadEncoded.height} px ·{' '}
+                          {uploadEncoded.mimeUsed.replace('image/', '').toUpperCase()}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="font-medium text-slate-600 dark:text-slate-300">
+                          Tamanho do JSON final
+                        </span>
+                        <span className="font-mono-wiki tabular-nums text-emerald-700 dark:text-emerald-400">
+                          {formatByteSize(uploadEncoded.sizeBytes)} ·{' '}
+                          {((uploadEncoded.sizeBytes / ARTICLE_IMAGE_ONE_MB_BYTES) * 100).toFixed(1)}% de 1 MB
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+                        <div
+                          className={`h-full rounded-full ${
+                            uploadEncoded.sizeBytes <= ARTICLE_IMAGE_MAX_JSON_BYTES
+                              ? 'bg-emerald-500'
+                              : 'bg-amber-500'
+                          }`}
+                          style={{
+                            width: `${Math.max(
+                              2,
+                              Math.min(
+                                100,
+                                (uploadEncoded.sizeBytes / ARTICLE_IMAGE_ONE_MB_BYTES) * 100
+                              )
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        disabled={uploadSaving || !canUploadImages}
+                        onClick={() => void handleSaveAndInsertUploadedImage()}
+                        className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-50"
+                      >
+                        {uploadSaving ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                        )}
+                        Salvar JSON e inserir
+                      </button>
+                      <button
+                        type="button"
+                        disabled={uploadSaving}
+                        title="Baixar JSON compactado"
+                        onClick={handleDownloadPendingJson}
+                        className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white p-1.5 text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={uploadSaving}
+                        onClick={resetUploadDraft}
+                        className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[10px] font-medium text-slate-600 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                      >
+                        Trocar
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {!canUploadImages && (
+                  <p className="text-[10px] text-amber-700 dark:text-amber-400">
+                    Apenas contas autenticadas e ativas podem enviar imagens para artigos.
+                  </p>
+                )}
+
+                {uploadStatus && (
+                  <div
+                    className={`flex items-start gap-1.5 rounded-lg border px-2 py-1.5 text-[10px] leading-snug ${
+                      uploadStatus.kind === 'success'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-300'
+                        : 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300'
+                    }`}
+                  >
+                    {uploadStatus.kind === 'success' ? (
+                      <CheckCircle2 className="mt-0.5 h-3 w-3 shrink-0" />
+                    ) : (
+                      <AlertCircle className="mt-0.5 h-3 w-3 shrink-0" />
+                    )}
+                    <span>{uploadStatus.message}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {imgTab === 'url' && (
               <div className="space-y-2">
                 <input
                   type="text"
@@ -1301,12 +1644,7 @@ export function RichWikiEditor({
                   type="button"
                   disabled={!isSafeImageSrc(imgUrl)}
                   onClick={() => {
-                    if (isVisual) {
-                      visualRef.current?.insertImage(imgUrl.trim(), imgAlt, imgWidth);
-                    } else {
-                      const altSpec = formatAltWithWidth(imgAlt, imgWidth);
-                      insertBlock(`![${altSpec}](${imgUrl.trim()})`);
-                    }
+                    insertWikiImageTag(imgUrl.trim(), imgAlt, imgWidth);
                     setImgUrl('https://');
                     setImgAlt('');
                     setPopover(null);

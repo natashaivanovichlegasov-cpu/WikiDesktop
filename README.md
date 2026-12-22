@@ -65,7 +65,7 @@ Agregador ao vivo com cache de 3 minutos, deduplicação por link/título e impo
 
 ### 4. Editor de Imagens (`wazzima-paint-json/v1`), Ícones e Foto de Perfil
 - Editor vetorial/bitmap integrado para criação, edição, **redimensionamento de imagem** e exportação/importação em JSON (`wazzima-paint-json/v1`) e GIF/PNG/JPG.
-- Armazenamento vinculado ao banco de dados para inserção direta em artigos e páginas da wiki (`wiki-img://`).
+- **Upload direto de imagens em artigos**: no botão *Inserir imagem* do editor (*Formatado*, *Dividido* ou *Código*), a aba **Enviar JSON** permite enviar ou arrastar imagens (PNG, JPG, WebP, GIF ou SVG) compactadas preservando proporção em JSON (`wazzima-paint-json/v1`, sempre **abaixo de 1 MB**, teto seguro de 700 KB), gravadas no Firestore (`wikiImages`), recompiladas sob demanda via `wiki-img://` e disponíveis para download em `.json`.
 - **Customização de ícones de atalho**: em *Propriedades do Atalho*, é possível enviar uma imagem (PNG, JPG, WebP, GIF ou SVG) que é compactada em JSON (`wazzima-paint-json/v1`, sempre **abaixo de 1 MB**, teto seguro de 700 KB), salva de forma privada no Firestore por usuário, recompilada automaticamente ao exibir o atalho e disponível para download do `.json` ou restauração do ícone padrão.
 - **Customização da foto do usuário**: na aba *Perfil Público* (em `usuario/perfil` no Navegador e em **Configurações**), o usuário pode enviar uma foto recortada em formato quadrado, compactada em JSON (`wazzima-paint-json/v1`, sempre **abaixo de 1 MB**, teto seguro de 700 KB), salva no Firestore vinculada à conta e recompilada em menus, contas, diretório de contribuidores e gestão de usuários — com download do `.json` e restauração da foto padrão.
 - **Separação automática**: ícones de atalho e fotos de perfil personalizados não poluem o seletor de imagens dos artigos nem a biblioteca do Editor de Imagens.
@@ -123,6 +123,7 @@ Agregador ao vivo com cache de 3 minutos, deduplicação por link/título e impo
 │   ├── lib/
 │   │   ├── firebase.ts                # Inicialização resiliente do Firestore (long polling + cache)
 │   │   ├── paintProject.ts            # Formato wazzima-paint-json/v1 e compressão automática
+│   │   ├── articleImageJson.ts        # Upload e compressão de imagens de artigos em JSON (< 1 MB)
 │   │   ├── shortcutIconJson.ts        # Conversão de ícones de atalho para JSON (< 1 MB)
 │   │   ├── userAvatarJson.ts          # Conversão de foto do usuário para JSON (< 1 MB)
 │   │   ├── wikiVisualCodec.ts         # Conversão bidirecional Wikitext <-> HTML seguro
