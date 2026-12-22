@@ -55,6 +55,7 @@ import { ExtensionsManagerPanel } from './governance/ExtensionsManagerPanel';
 import { BotsManagerPanel } from './governance/BotsManagerPanel';
 import { TemplatesManagerPanel } from './governance/TemplatesManagerPanel';
 import { VerificationManagerPanel } from './governance/VerificationManagerPanel';
+import { UserAvatar } from './UserAvatar';
 
 interface UserManagementWindowProps {
   user: User;
@@ -655,18 +656,13 @@ export function UserManagementWindow({
                             >
                               <td className="px-3.5 py-2.5">
                                 <div className="flex items-center gap-2.5">
-                                  {u.photoURL ? (
-                                    <img
-                                      src={u.photoURL}
-                                      alt={u.displayName}
-                                      referrerPolicy="no-referrer"
-                                      className="h-7 w-7 shrink-0 rounded-full border border-slate-300 object-cover dark:border-slate-700"
-                                    />
-                                  ) : (
-                                    <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-sky-600 text-[11px] font-semibold text-white">
-                                      {u.displayName.charAt(0).toUpperCase()}
-                                    </div>
-                                  )}
+                                  <UserAvatar
+                                    uid={u.uid}
+                                    fallbackUrl={u.photoURL}
+                                    displayName={u.displayName}
+                                    className="h-7 w-7 border border-slate-300 dark:border-slate-700"
+                                    textClassName="text-[11px]"
+                                  />
                                   <div className="min-w-0">
                                     <p className="truncate font-medium">
                                       {u.displayName}
@@ -713,18 +709,13 @@ export function UserManagementWindow({
                 <div className="space-y-4 text-xs">
                   {/* Profile Header */}
                   <div className="flex items-start gap-3 border-b border-slate-200 pb-3.5 dark:border-slate-800">
-                    {selectedUser.photoURL ? (
-                      <img
-                        src={selectedUser.photoURL}
-                        alt={selectedUser.displayName}
-                        referrerPolicy="no-referrer"
-                        className="h-12 w-12 shrink-0 rounded-full border border-slate-300 object-cover dark:border-slate-700"
-                      />
-                    ) : (
-                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-sky-600 text-base font-semibold text-white">
-                        {selectedUser.displayName.charAt(0).toUpperCase()}
-                      </div>
-                    )}
+                    <UserAvatar
+                      uid={selectedUser.uid}
+                      fallbackUrl={selectedUser.photoURL}
+                      displayName={selectedUser.displayName}
+                      className="h-12 w-12 border border-slate-300 dark:border-slate-700"
+                      textClassName="text-base"
+                    />
                     <div className="min-w-0 flex-1">
                       <h3 className="truncate text-sm font-semibold">
                         {selectedUser.displayName}

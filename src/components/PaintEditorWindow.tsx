@@ -64,6 +64,7 @@ import {
   type PaintToolId,
   type WazzimaPaintProjectV1,
 } from '../lib/paintProject';
+import { isInternalSystemImageAsset } from '../lib/userAvatarJson';
 import { deleteWikiImageAsset, saveWikiImageAsset } from '../services/wikiImagesService';
 import { useWikiImages } from '../contexts/WikiImagesContext';
 import type { PublicUser, WikiImageAsset } from '../types/wiki';
@@ -72,6 +73,7 @@ interface PaintEditorWindowProps {
   user: User;
   publicUser: PublicUser | null;
   canManageAll: boolean;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 interface SelectionRect {
@@ -151,7 +153,19 @@ export function PaintEditorWindow({
   user,
   publicUser,
   canManageAll,
+  onDirtyChange,
 }: PaintEditorWindowProps) {
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+
+  useEffect(() => {
+    onDirtyChange?.(hasUnsavedChanges);
+  }, [hasUnsavedChanges, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
   const { wikiImages } = useWikiImages();
   const authorName = publicUser?.displayName || user.displayName || 'Colaborador Wiki';
 
@@ -314,6 +328,7 @@ export function PaintEditorWindow({
     if (!snap) return;
     setUndoStack((prev) => [...prev.slice(-(MAX_UNDO - 1)), snap]);
     setRedoStack([]);
+    setHasUnsavedChanges(true);
   }, [captureSnapshot]);
 
   const handleUndo = useCallback(() => {
@@ -917,6 +932,7 @@ export function PaintEditorWindow({
       setUndoStack([]);
       setRedoStack([]);
       setSelection(null);
+      setHasUnsavedChanges(false);
     },
     []
   );
@@ -1015,6 +1031,7 @@ export function PaintEditorWindow({
       });
       setAttachedImageId(result.imageId);
       setProjectTitle(saveTitle.trim());
+      setHasUnsavedChanges(false);
       const syntax = `![${saveTitle.trim()}|${Math.min(result.width, 640)}](wiki-img://${result.imageId})`;
       setLastSavedSyntax(syntax);
       showToast(
@@ -1067,16 +1084,21 @@ export function PaintEditorWindow({
     }
   };
 
+  const libraryWikiImages = useMemo(
+    () => wikiImages.filter((img) => !isInternalSystemImageAsset(img)),
+    [wikiImages]
+  );
+
   const filteredLibrary = useMemo(() => {
     const q = libraryQuery.trim().toLowerCase();
-    return wikiImages.filter(
+    return libraryWikiImages.filter(
       (img) =>
         !q ||
         img.title.toLowerCase().includes(q) ||
         img.description.toLowerCase().includes(q) ||
         img.imageId.toLowerCase().includes(q)
     );
-  }, [libraryQuery, wikiImages]);
+  }, [libraryQuery, libraryWikiImages]);
 
   const zoomScale = zoomPercent / 100;
   const displayedW = Math.round(canvasWidth * zoomScale);
@@ -1205,7 +1227,7 @@ export function PaintEditorWindow({
           >
             <Library className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Biblioteca</span>
-            <span className="tabular-nums opacity-75">({wikiImages.length})</span>
+            <span className="tabular-nums opacity-75">({libraryWikiImages.length})</span>
           </button>
 
           <button
@@ -1592,7 +1614,7 @@ export function PaintEditorWindow({
               <div>
                 <p className="text-xs font-semibold">Biblioteca JSON (Banco)</p>
                 <p className="text-[11px] text-slate-500 tabular-nums dark:text-slate-400">
-                  {wikiImages.length} anexos no Firestore
+                  {libraryWikiImages.length} anexos no Firestore
                 </p>
               </div>
               <button

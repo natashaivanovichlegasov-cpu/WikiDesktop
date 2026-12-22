@@ -65,7 +65,7 @@ export function subscribeWikiImages(
   onData: (images: WikiImageAsset[]) => void
 ): Unsubscribe {
   if (canManageAll) {
-    const q = query(collection(db, COLLECTION_NAME), limit(40));
+    const q = query(collection(db, COLLECTION_NAME), limit(100));
     return onSnapshot(
       q,
       (snap) => {
@@ -90,12 +90,12 @@ export function subscribeWikiImages(
   const qPub = query(
     collection(db, COLLECTION_NAME),
     where('published', '==', true),
-    limit(40)
+    limit(50)
   );
   const qOwn = query(
     collection(db, COLLECTION_NAME),
     where('authorId', '==', uid),
-    limit(20)
+    limit(40)
   );
 
   const unsubPub = onSnapshot(
@@ -130,6 +130,7 @@ export async function saveWikiImageAsset(params: {
   actor: User;
   actorName: string;
   existingId?: string;
+  createId?: string;
   title: string;
   description: string;
   published: boolean;
@@ -159,6 +160,8 @@ export async function saveWikiImageAsset(params: {
   const isUpdate = Boolean(params.existingId);
   const imageId = isUpdate
     ? sanitizeImageDocId(params.existingId!)
+    : params.createId
+    ? sanitizeImageDocId(params.createId)
     : sanitizeImageDocId(`${cleanTitle}_${Date.now().toString(36)}`);
   const ref = doc(db, COLLECTION_NAME, imageId);
 

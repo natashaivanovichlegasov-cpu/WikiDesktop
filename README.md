@@ -1,14 +1,27 @@
 # WazzimaGiygg Core — Wiki Desktop
 
-Plataforma colaborativa de wiki em formato de sistema operacional desktop (**MediaWiki + Wikidot + Fandom**), construída com **React 19**, **TypeScript**, **Vite**, **Tailwind CSS v4**, **Express** e **Firebase Firestore**.
+Plataforma colaborativa de wiki em formato de sistema operacional desktop (**MediaWiki + Wikidot + WikiWiki/PukiWiki + Fandom**), construída com **React 19**, **TypeScript**, **Vite**, **Tailwind CSS v4**, **Express** e **Firebase Firestore**.
 
 ---
 
 ## Principais Recursos
 
 ### 1. Experiência Desktop & Wiki Colaborativa
-- Interface de área de trabalho com múltiplas janelas redimensionáveis, barra de tarefas, menus de contexto, busca global (`Ctrl+K` / popup de pesquisa) e propriedades de atalhos.
-- Editor rico com sintaxe wiki (títulos, infoboxes, tabelas, avisos `[[info]]`, blocos expansíveis `[[spoiler|...]]`, categorias, tags, namespaces `artigo:`, `arquivo:` e `rascunho:`).
+- Interface de área de trabalho com múltiplas janelas redimensionáveis, barra de tarefas, busca global (`Ctrl+K` / popup de pesquisa) e propriedades de atalhos.
+- **Menus de contexto globais (botão direito em todo o site)**: menu inteligente com ajuste automático às bordas da tela para ícones da área de trabalho, barra de tarefas, janelas e barras de título, campos de texto e **Editor Wikitext** (recortar, copiar, colar, formatação rápida), texto selecionado, links internos `[[slug]]`, links externos, imagens, tabelas (copiar célula, linha TSV ou tabela CSV), blocos de código, títulos com âncora e artigos da wiki (abrir, editar, discussão, histórico, código-fonte, vigiar e imprimir). Segure `Shift + botão direito` para acessar o menu nativo do navegador.
+- **Gerenciador de Tarefas (`Ctrl+Shift+Esc`)**: janela estilo Windows com abas **Processos**, **Desempenho** e **Dados em memória**. Lista todas as janelas abertas e serviços em segundo plano com uso de memória (`performance.memory` real em navegadores Chromium, com estimativa DOM + dados nos demais), contagem de nós DOM por janela, tempo ativo, gráficos históricos ao vivo (Memória, DOM e FPS), mapa de calor de consumo e controles para focar, minimizar, maximizar, colocar em cascata ou finalizar tarefas.
+- **Editor duplo (Formatado & Código)** e **proteção contra perda de dados**: alterne a qualquer momento entre **Formatado** (edição visual estilo documento com títulos, negrito/itálico/sublinhado, cores, tabelas editáveis, checklists clicáveis, imagens `wiki-img://`, links e preservação automática de blocos/macros), **Dividido** (código + prévia lado a lado), **Código** (Wikitext completo) e **Prévia**. Cola texto puro com segurança, inclui barra de formatação, modelos e namespaces `artigo:`, `arquivo:` e `rascunho:`, e exibe indicador âmbar na barra de tarefas/janela + alerta de confirmação antes de fechar janelas (ou a aba do navegador) com alterações não salvas.
+- **Recursos importados do Wikidot**:
+  - **Abas interativas**: `[[tabview]]` com `[[tab Título]]...[[/tab]]`.
+  - **Módulos dinâmicos**: `[[module ListPages]]`, `[[module TagCloud]]`, `[[module Backlinks]]`, `[[module WantedPages]]`, `[[module OrphanPages]]`, `[[module PageTree]]`, `[[module Rate]]` e `[[footnoteblock]]`.
+  - **Transclusão e blocos**: `[[include slug]]` (com proteção contra ciclos e profundidade máxima), caixas `[[box|Título]]...[[/box]]` / `[[div]]...[[/div]]` e botões `[[button|Rótulo|destino]]`.
+  - **Sintaxe inline**: notas de rodapé `[[footnote]]...[[/footnote]]`, texto monoespaçado `{{mono}}` e tamanho `[[size:small|large|xl|texto]]`.
+  - **Ferramentas Wikidot na barra lateral**: página aleatória, copiar link `[[slug|Título]]`, baixar código-fonte (`.wikitext`), imprimir e clonar página para `rascunho:`.
+- **Recursos importados do WikiWiki (PukiWiki)**:
+  - **Plugins de bloco**: `#recent(N)` (atualizações agrupadas por data), `#popular(N)` (mais acessadas), `#ls2(prefixo)` (subpáginas), `#region(Título)` / `#endregion` (seção recolhível), `#tablesort` (tabelas ordenáveis e filtráveis), `#comment` (atalho para Discussão), `#counter`, `#contents`, `#taglist`, `#aname(id)`, `#includex(slug)`, `#br` e `#hr`.
+  - **Listas de definição e tabelas interativas**: `:Termo|Descrição`, cabeçalhos de célula com `~`, alinhamento `LEFT:`/`CENTER:`/`RIGHT:`, ordenação por coluna e filtro de linhas.
+  - **Sintaxe inline**: furigana/leitura `&ruby(leitura){texto};`, cores `&color(cor,fundo){texto};`, tamanho `&size(px){texto};`, glossário `&tooltip(dica){texto};`, selo `&new;`, `&counter;`, `&page;`, `&lastmod;`, tachado `%%texto%%` e notas `((nota))`.
+  - **MenuBar WikiWiki e navegação**: painel lateral com abas **Recentes** e **Populares** e botão **Voltar ao topo** no rodapé dos artigos.
 - Sistema completo de revisões, comentários, favoritos, lixeira e restauração.
 - **Resiliência de conexão com Firestore**: long polling forçado com cache persistente multi-abas (fallback automático para memória), retentativas automáticas em erros transitórios de rede e botão de reconexão na inicialização.
 
@@ -50,49 +63,87 @@ Agregador ao vivo com cache de 3 minutos, deduplicação por link/título e impo
 - Tecnoblog
 - Busca personalizada via Google Notícias (PT-BR)
 
-### 4. Editor de Imagens (`wazzima-paint-json/v1`)
-- Editor vetorial/bitmap integrado para criação, edição, **redimensionamento de imagem** e exportação/importação em JSON (`wazzima-paint-json/v1`).
-- Armazenamento vinculado ao banco de dados para inserção direta em artigos e páginas da wiki.
+### 4. Editor de Imagens (`wazzima-paint-json/v1`), Ícones e Foto de Perfil
+- Editor vetorial/bitmap integrado para criação, edição, **redimensionamento de imagem** e exportação/importação em JSON (`wazzima-paint-json/v1`) e GIF/PNG/JPG.
+- Armazenamento vinculado ao banco de dados para inserção direta em artigos e páginas da wiki (`wiki-img://`).
+- **Customização de ícones de atalho**: em *Propriedades do Atalho*, é possível enviar uma imagem (PNG, JPG, WebP, GIF ou SVG) que é compactada em JSON (`wazzima-paint-json/v1`, sempre **abaixo de 1 MB**, teto seguro de 700 KB), salva de forma privada no Firestore por usuário, recompilada automaticamente ao exibir o atalho e disponível para download do `.json` ou restauração do ícone padrão.
+- **Customização da foto do usuário**: na aba *Perfil Público* (em `usuario/perfil` no Navegador e em **Configurações**), o usuário pode enviar uma foto recortada em formato quadrado, compactada em JSON (`wazzima-paint-json/v1`, sempre **abaixo de 1 MB**, teto seguro de 700 KB), salva no Firestore vinculada à conta e recompilada em menus, contas, diretório de contribuidores e gestão de usuários — com download do `.json` e restauração da foto padrão.
+- **Separação automática**: ícones de atalho e fotos de perfil personalizados não poluem o seletor de imagens dos artigos nem a biblioteca do Editor de Imagens.
 
 ### 5. Governança, Controle de Acesso e 90 Predefinições
 - Autenticação via Google Sign-In com papéis e status de conta (`bureaucrat`, moderação, restrição/bloqueio).
 - Catálogo expandido com **90 predefinições** integradas (58 de uso comum + 32 administrativas).
-- Gerenciamento de usuários, conformidade de privacidade/cookies e ferramentas administrativas especiais.
+- Gerenciamento de usuários, conformidade de privacidade/cookies (LGPD e leis da UE) e ferramentas administrativas especiais.
+
+---
+
+## Atalhos de Teclado
+
+| Atalho | Ação |
+| --- | --- |
+| `Ctrl+K` | Abrir busca global do sistema desktop |
+| `Ctrl+Shift+Esc` | Abrir Gerenciador de Tarefas |
+| `Botão direito` | Abrir menu de contexto inteligente |
+| `Shift + botão direito` | Abrir menu nativo do navegador |
 
 ---
 
 ## Arquitetura do Projeto
 
 ```text
-├── server.ts                        # Servidor Express + Vite (dev/prod) e rotas /api/*
+├── server.ts                          # Servidor Express + Vite (dev/prod) e rotas /api/*
 ├── server/
-│   └── repoExplorer.ts              # Allowlist e adaptadores dos 55 repositórios + parser de busca
+│   └── repoExplorer.ts                # Allowlist e adaptadores dos 55 repositórios + parser de busca
 ├── src/
-│   ├── App.tsx                      # Shell do desktop OS, gerenciamento de janelas e bootstrap
+│   ├── App.tsx                        # Shell do desktop OS, janelas, menus de contexto e guarda de alterações
+│   ├── contexts/
+│   │   └── WikiImagesContext.tsx      # Cache e recompilação sob demanda de imagens JSON
 │   ├── components/
-│   │   ├── RepoExplorerWindow.tsx   # Explorador Científico + painel de Busca Avançada
-│   │   ├── NewsImporterWindow.tsx   # Central de Notícias Recentes
-│   │   ├── PaintEditorWindow.tsx    # Editor de Imagens JSON com redimensionamento
-│   │   ├── WikiBrowserWindow.tsx    # Leitor e editor de páginas da wiki
-│   │   ├── RichWikiEditor.tsx       # Editor rico com atalhos e predefinições
-│   │   ├── WikiRenderer.tsx         # Renderizador seguro da sintaxe wiki
-│   │   ├── GlobalSearchPopup.tsx    # Busca global do sistema desktop
-│   │   ├── UserManagementWindow.tsx # Administração de usuários e papéis
-│   │   └── governance/              # Módulos de governança e predefinições
+│   │   ├── RepoExplorerWindow.tsx     # Explorador Científico + painel de Busca Avançada
+│   │   ├── NewsImporterWindow.tsx     # Central de Notícias Recentes
+│   │   ├── PaintEditorWindow.tsx      # Editor de Imagens JSON com redimensionamento
+│   │   ├── WikiBrowserWindow.tsx      # Leitor e editor de páginas da wiki
+│   │   ├── RichWikiEditor.tsx         # Editor duplo (Formatado, Dividido, Código e Prévia)
+│   │   ├── VisualWikiEditor.tsx       # Editor visual WYSIWYG sincronizado com Wikitext
+│   │   ├── WikiRenderer.tsx           # Renderizador seguro MediaWiki + Wikidot + WikiWiki
+│   │   ├── TaskManagerWindow.tsx      # Gerenciador de Tarefas (memória, DOM e FPS)
+│   │   ├── GlobalContextMenu.tsx      # Menu de contexto flutuante global
+│   │   ├── UnsavedChangesModal.tsx    # Modal de confirmação para alterações não salvas
+│   │   ├── ShortcutPropertiesWindow.tsx # Propriedades do atalho e upload de ícone JSON (< 1 MB)
+│   │   ├── ShortcutIconGraphic.tsx    # Recompilação sob demanda do ícone do atalho
+│   │   ├── UserAvatarEditor.tsx       # Upload/download/restauração da foto de perfil JSON (< 1 MB)
+│   │   ├── UserAvatar.tsx             # Exibição de avatar recompilado com fallback
+│   │   ├── UnifiedFileExplorerWindow.tsx # Navegador de arquivos, perfil e banco Firestore
+│   │   ├── SpecialToolsWindows.tsx    # Nova página, Laboratório Wikitext e utilitários
+│   │   ├── DesktopMenus.tsx           # Menu iniciar, ferramentas, notificações e usuário
+│   │   ├── GlobalSearchPopup.tsx      # Busca global do sistema desktop
+│   │   ├── UserManagementWindow.tsx   # Administração de usuários, papéis e auditoria
+│   │   ├── PrivacyComplianceWindow.tsx # Central de privacidade, LGPD e cookies
+│   │   └── governance/                # Módulos de governança, bots e predefinições
 │   ├── lib/
-│   │   ├── firebase.ts              # Inicialização resiliente do Firestore (long polling + cache)
-│   │   ├── assets.ts                # Ícones e recursos do desktop
-│   │   └── validation.ts            # Sanitização, slugs e limites do blueprint
+│   │   ├── firebase.ts                # Inicialização resiliente do Firestore (long polling + cache)
+│   │   ├── paintProject.ts            # Formato wazzima-paint-json/v1 e compressão automática
+│   │   ├── shortcutIconJson.ts        # Conversão de ícones de atalho para JSON (< 1 MB)
+│   │   ├── userAvatarJson.ts          # Conversão de foto do usuário para JSON (< 1 MB)
+│   │   ├── wikiVisualCodec.ts         # Conversão bidirecional Wikitext <-> HTML seguro
+│   │   ├── buildContextMenu.tsx       # Construtor das ações de botão direito
+│   │   ├── wikitext.ts                # Utilitários e parser de sintaxe wiki
+│   │   ├── gifEncoder.ts              # Exportação GIF no Editor de Imagens
+│   │   ├── assets.ts                  # Atalhos padrão e papéis de parede
+│   │   ├── privacyCompliance.ts       # Preferências de consentimento e privacidade
+│   │   └── validation.ts              # Sanitização, slugs e limites do blueprint
 │   ├── services/
-│   │   ├── repoExplorerService.ts   # Tipos, operadores, citações e importação científica
-│   │   ├── newsService.ts           # Integração com /api/news
-│   │   ├── wikiService.ts           # Operações CRUD e seed no Firestore
-│   │   ├── governanceService.ts     # 90 predefinições e governança
-│   │   └── wikiImagesService.ts     # Persistência de imagens JSON no banco
+│   │   ├── repoExplorerService.ts     # Tipos, operadores, citações e importação científica
+│   │   ├── newsService.ts             # Integração com /api/news
+│   │   ├── wikiService.ts             # Operações CRUD e seed no Firestore
+│   │   ├── governanceService.ts       # 90 predefinições e governança
+│   │   ├── userManagementService.ts   # Gestão de papéis, status e logs de auditoria
+│   │   ├── fileSystemService.ts       # Explorador virtual do banco Firestore
+│   │   └── wikiImagesService.ts       # Persistência e cache de imagens JSON no Firestore
 │   └── types/
-│       └── wiki.ts                  # Tipagens centrais da aplicação
-├── firestore.rules                  # Regras de segurança do Cloud Firestore
-├── firebase-blueprint.json          # Esquema das coleções Firestore
+│       └── wiki.ts                    # Tipagens centrais da aplicação
+├── firestore.rules                    # Regras de segurança do Cloud Firestore
+├── firebase-blueprint.json            # Esquema das coleções Firestore
 ├── index.html
 ├── package.json
 └── vite.config.ts
@@ -135,6 +186,7 @@ npm run lint
 ## Segurança e Boas Práticas
 - **Lista fixa de destinos externos**: tanto os feeds RSS quanto os 55 repositórios acadêmicos são consultados exclusivamente a partir de listas estáticas no servidor, impedindo redirecionamento arbitrário de requisições.
 - **Validação rigorosa de entrada**: grupos, campos de busca, idiomas, tipos de documento, ordenação, anos e limites numéricos são validados no servidor antes de executar consultas.
-- **Sanitização de texto e links**: todos os metadados externos têm HTML removido e entidades decodificadas com segurança, aceitando apenas URLs nos protocolos `http:` e `https:`.
+- **Sanitização de texto, imagens e links**: metadados externos têm HTML removido com segurança, URLs aceitam apenas `http:` e `https:`, e uploads de imagem (incluindo SVG) são rasterizados em `<canvas>` antes de gravar no formato JSON (`< 1 MB`), impedindo injeção de scripts.
+- **Propriedade verificada para avatares e ícones**: fotos de usuário e ícones de atalho só são aplicados quando `authorId` corresponde ao proprietário do documento no Firestore.
 - **Concorrência controlada e cache em memória**: buscas amplas (como `Todos os repositórios`) usam limite de concorrência, timeout por repositório e cache de 5 minutos para manter resposta estável.
-- **Firestore protegido**: todas as gravações de artigos, imagens e governança respeitam `firestore.rules` e o controle de papéis/status da conta autenticada.
+- **Firestore protegido**: todas as gravações de artigos, imagens JSON e governança respeitam `firestore.rules` e o controle de papéis/status da conta autenticada.

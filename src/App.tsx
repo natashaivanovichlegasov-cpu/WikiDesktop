@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -25,6 +25,7 @@ import {
   Image as ImageIcon,
   Newspaper,
   Library,
+  Activity,
 } from 'lucide-react';
 import {
   auth,
@@ -90,6 +91,8 @@ import { NewPageWindow, SandboxWindow } from './components/SpecialToolsWindows';
 import { UnifiedFileExplorerWindow } from './components/UnifiedFileExplorerWindow';
 import { SystemPropertiesWindow } from './components/SystemPropertiesWindow';
 import { ShortcutPropertiesWindow } from './components/ShortcutPropertiesWindow';
+import { ShortcutIconGraphic } from './components/ShortcutIconGraphic';
+import { getShortcutIdFromIconAsset } from './lib/shortcutIconJson';
 import { ExtensionBootScreen } from './components/ExtensionBootScreen';
 import { GlobalSearchPopup } from './components/GlobalSearchPopup';
 import { PrivacyComplianceWindow } from './components/PrivacyComplianceWindow';
@@ -97,6 +100,13 @@ import { UserManagementWindow } from './components/UserManagementWindow';
 import { PaintEditorWindow } from './components/PaintEditorWindow';
 import { NewsImporterWindow } from './components/NewsImporterWindow';
 import { RepoExplorerWindow } from './components/RepoExplorerWindow';
+import { TaskManagerWindow } from './components/TaskManagerWindow';
+import {
+  GlobalContextMenu,
+  type GlobalContextMenuState,
+} from './components/GlobalContextMenu';
+import { buildContextMenuEntries } from './lib/buildContextMenu';
+import { UnsavedChangesModal } from './components/UnsavedChangesModal';
 import {
   COOKIE_LEGACY_KEY,
   getStoredPrivacyConsent,
@@ -134,6 +144,8 @@ function shortcutIcon(kind: DesktopShortcutDef['icon']) {
       return <FolderOpen className="h-6 w-6 text-amber-300" />;
     case 'shieldAlert':
       return <ShieldAlert className="h-6 w-6 text-amber-300" />;
+    case 'activity':
+      return <Activity className="h-6 w-6 text-sky-300" />;
   }
 }
 
@@ -169,6 +181,8 @@ function windowIcon(kind: WindowKind) {
       return <ShieldCheck className="h-3.5 w-3.5" />;
     case 'usermgmt':
       return <ShieldAlert className="h-3.5 w-3.5" />;
+    case 'taskmanager':
+      return <Activity className="h-3.5 w-3.5" />;
   }
 }
 
@@ -227,16 +241,46 @@ function DesktopOSApp() {
     'start' | 'admin' | 'tools' | 'user' | 'notifications' | 'search' | null
   >(null);
   const [selectedIconId, setSelectedIconId] = useState<string | null>(null);
-  const [contextMenu, setContextMenu] = useState<{
-    x: number;
-    y: number;
-    targetShortcut?: DesktopShortcutDef;
-  } | null>(null);
+  const [globalMenu, setGlobalMenu] = useState<GlobalContextMenuState | null>(null);
+  const [ctxToast, setCtxToast] = useState<string | null>(null);
+  const [dirtyWindowIds, setDirtyWindowIds] = useState<string[]>([]);
+  const [pendingCloseIds, setPendingCloseIds] = useState<string[] | null>(null);
   const [newPageHint, setNewPageHint] = useState<string>('');
   const [newPageTemplate, setNewPageTemplate] = useState<WikiTemplate | null>(null);
 
   const zCounterRef = useRef(100);
   const initialWindowOpenedRef = useRef(false);
+  const ctxToastTimerRef = useRef<number | null>(null);
+  const dirtyWindowsRef = useRef<Set<string>>(new Set());
+  const dirtyCallbacksRef = useRef<Record<string, (dirty: boolean) => void>>({});
+
+  const getDirtyCallback = useCallback((winId: string) => {
+    if (!dirtyCallbacksRef.current[winId]) {
+      dirtyCallbacksRef.current[winId] = (dirty: boolean) => {
+        const set = dirtyWindowsRef.current;
+        const had = set.has(winId);
+        if (dirty && !had) {
+          set.add(winId);
+          setDirtyWindowIds(Array.from(set));
+        } else if (!dirty && had) {
+          set.delete(winId);
+          setDirtyWindowIds(Array.from(set));
+        }
+      };
+    }
+    return dirtyCallbacksRef.current[winId];
+  }, []);
+
+  // Warn before closing/reloading browser tab when any editor has unsaved changes
+  useEffect(() => {
+    if (dirtyWindowIds.length === 0) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [dirtyWindowIds.length]);
   const iconDragRef = useRef<{
     id: string;
     startX: number;
@@ -245,6 +289,41 @@ function DesktopOSApp() {
     origY: number;
     moved: boolean;
   } | null>(null);
+
+  const closeGlobalMenu = useCallback(() => setGlobalMenu(null), []);
+
+  const showCtxToast = useCallback((msg: string) => {
+    setCtxToast(msg);
+    if (ctxToastTimerRef.current !== null) {
+      window.clearTimeout(ctxToastTimerRef.current);
+    }
+    ctxToastTimerRef.current = window.setTimeout(() => {
+      setCtxToast(null);
+      ctxToastTimerRef.current = null;
+    }, 2200);
+  }, []);
+
+  const handleCopyText = useCallback(
+    (text: string, msg = 'Copiado para a área de transferência.') => {
+      if (!navigator.clipboard?.writeText) {
+        showCtxToast('Área de transferência indisponível neste navegador.');
+        return;
+      }
+      void navigator.clipboard
+        .writeText(text)
+        .then(() => showCtxToast(msg))
+        .catch(() => showCtxToast('Não foi possível copiar automaticamente.'));
+    },
+    [showCtxToast]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (ctxToastTimerRef.current !== null) {
+        window.clearTimeout(ctxToastTimerRef.current);
+      }
+    };
+  }, []);
 
   const isFounderEmail = isUserAdminEmail(user);
   const accountStatus = publicUser?.status ?? 'active';
@@ -269,7 +348,7 @@ function DesktopOSApp() {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setContextMenu(null);
+        setGlobalMenu(null);
         setActiveMenu((cur) => (cur === 'search' ? null : 'search'));
       }
     };
@@ -426,6 +505,18 @@ function DesktopOSApp() {
     };
   }, [authReady, user?.uid, user?.isAnonymous, canManageUsers]);
 
+  const customIconByShortcut = useMemo(() => {
+    const map: Record<string, WikiImageAsset> = {};
+    if (!user?.uid) return map;
+    for (const img of wikiImages) {
+      const scId = getShortcutIdFromIconAsset(img, user.uid);
+      if (scId && !map[scId]) {
+        map[scId] = img;
+      }
+    }
+    return map;
+  }, [wikiImages, user?.uid]);
+
   const allAccessiblePages = [...pages, ...drafts];
 
   const openWindow = useCallback(
@@ -569,6 +660,7 @@ function DesktopOSApp() {
           properties: { title: 'Propriedades — sistema', w: Math.min(720, vw - 96), h: Math.min(600, vh - 56) },
           privacy: { title: 'Central de Privacidade e Conformidade', w: Math.min(820, vw - 96), h: Math.min(620, vh - 56) },
           usermgmt: { title: 'Administração & Burocracia', w: Math.min(1140, vw - 64), h: Math.min(680, vh - 48) },
+          taskmanager: { title: 'Gerenciador de Tarefas', w: Math.min(960, vw - 80), h: Math.min(620, vh - 56) },
         };
 
         const d = defaults[effectiveKind];
@@ -612,6 +704,7 @@ function DesktopOSApp() {
           explorerFilter: opts?.explorerFilter ?? 'all',
           initialPath: resolvedPath,
           shortcutId: effectiveKind === 'properties' ? opts?.shortcutId : undefined,
+          openedAt: Date.now(),
         };
         setActiveWindowId(id);
         return [...prev, newWin];
@@ -619,6 +712,20 @@ function DesktopOSApp() {
     },
     [allAccessiblePages, pages]
   );
+
+  // Global Ctrl+Shift+Esc shortcut to open/focus Task Manager (Windows hotkey)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'Escape') {
+        e.preventDefault();
+        setGlobalMenu(null);
+        setActiveMenu(null);
+        openWindow('taskmanager');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [openWindow]);
 
   const handleNavigateSlug = useCallback(
     (slugOrTitle: string) => {
@@ -677,15 +784,40 @@ function DesktopOSApp() {
     );
   };
 
-  const handleCloseWindow = (id: string) => {
+  const forceCloseWindowIds = (idsToClose: string[]) => {
+    const closeSet = new Set(idsToClose);
+    for (const id of idsToClose) {
+      dirtyWindowsRef.current.delete(id);
+      delete dirtyCallbacksRef.current[id];
+    }
+    setDirtyWindowIds(Array.from(dirtyWindowsRef.current));
     setWindows((prev) => {
-      const next = prev.filter((w) => w.id !== id);
-      if (activeWindowId === id) {
+      const next = prev.filter((w) => !closeSet.has(w.id));
+      if (activeWindowId && closeSet.has(activeWindowId)) {
         const top = next.filter((w) => !w.minimized).sort((a, b) => b.zIndex - a.zIndex)[0];
         setActiveWindowId(top?.id ?? null);
       }
       return next;
     });
+  };
+
+  const handleCloseWindow = (id: string) => {
+    if (dirtyWindowsRef.current.has(id)) {
+      setPendingCloseIds([id]);
+      return;
+    }
+    forceCloseWindowIds([id]);
+  };
+
+  const handleCloseOtherWindows = (keepId: string) => {
+    const others = windows.filter((w) => w.id !== keepId).map((w) => w.id);
+    if (others.length === 0) return;
+    const dirtyOthers = others.filter((id) => dirtyWindowsRef.current.has(id));
+    if (dirtyOthers.length > 0) {
+      setPendingCloseIds(others);
+      return;
+    }
+    forceCloseWindowIds(others);
   };
 
   const handleMinimizeWindow = (id: string) => {
@@ -724,6 +856,35 @@ function DesktopOSApp() {
       }
       return prev.map((w) => ({ ...w, minimized: false }));
     });
+  };
+
+  const handleCascadeWindows = () => {
+    const vw = window.innerWidth;
+    const vh = window.innerHeight - 48;
+    setWindows((prev) =>
+      prev.map((w, idx) => {
+        const width = Math.min(w.width, vw - 80);
+        const height = Math.min(w.height, vh - 60);
+        const offset = (idx % 7) * 32;
+        return {
+          ...w,
+          minimized: false,
+          maximized: false,
+          x: Math.max(16, Math.min(vw - width - 16, 40 + offset)),
+          y: Math.max(12, Math.min(vh - height - 12, 24 + offset)),
+          zIndex: ++zCounterRef.current,
+        };
+      })
+    );
+  };
+
+  const handleMinimizeAll = () => {
+    setWindows((prev) => prev.map((w) => ({ ...w, minimized: true })));
+    setActiveWindowId(null);
+  };
+
+  const handleRestoreAll = () => {
+    setWindows((prev) => prev.map((w) => ({ ...w, minimized: false })));
   };
 
   const handleToggleWatchlist = async (pageId: string) => {
@@ -776,7 +937,7 @@ function DesktopOSApp() {
     e.stopPropagation();
     setSelectedIconId(shortcut.id);
     setActiveMenu(null);
-    setContextMenu(null);
+    setGlobalMenu(null);
     const pos = iconPositions[shortcut.id] ?? {
       x: shortcut.defaultX,
       y: shortcut.defaultY,
@@ -921,16 +1082,44 @@ function DesktopOSApp() {
       id="desktop"
       className={`relative h-full w-full overflow-hidden select-none ${wp.className}`}
       onContextMenu={(e) => {
+        if (e.shiftKey) return;
         e.preventDefault();
         setActiveMenu(null);
-        setContextMenu({
-          x: Math.min(e.clientX, window.innerWidth - 220),
-          y: Math.min(e.clientY, window.innerHeight - 220),
+        const target = e.target as HTMLElement;
+        const shortcutHit = target.closest<HTMLElement>('[data-ctx-shortcut-id]');
+        if (shortcutHit?.dataset.ctxShortcutId) {
+          setSelectedIconId(shortcutHit.dataset.ctxShortcutId);
+        }
+        const entries = buildContextMenuEntries({
+          target,
+          windows,
+          pages: allAccessiblePages,
+          watchlistIds: privateUser?.watchlist ?? [],
+          theme,
+          canManageUsers,
+          onCopy: handleCopyText,
+          onNotify: showCtxToast,
+          onOpenWindow: openWindow,
+          onLaunchShortcut: launchShortcut,
+          onNavigateSlug: handleNavigateSlug,
+          onFocusWindow: handleFocusWindow,
+          onMinimizeWindow: handleMinimizeWindow,
+          onToggleMaximize: handleToggleMaximize,
+          onCloseWindow: handleCloseWindow,
+          onCloseOtherWindows: handleCloseOtherWindows,
+          onCascadeWindows: handleCascadeWindows,
+          onMinimizeAll: handleMinimizeAll,
+          onRestoreAll: handleRestoreAll,
+          onToggleTheme: () => void handleChangeTheme(theme === 'dark' ? 'light' : 'dark'),
+          onResetIcons: () => void handleResetIcons(),
+          onOpenSearch: () => setActiveMenu('search'),
+          onToggleWatchlist: (pageId) => void handleToggleWatchlist(pageId),
         });
+        setGlobalMenu({ x: e.clientX, y: e.clientY, entries });
       }}
       onClick={() => {
         setSelectedIconId(null);
-        setContextMenu(null);
+        setGlobalMenu(null);
       }}
     >
       {/* Wallpaper Backdrop */}
@@ -956,21 +1145,11 @@ function DesktopOSApp() {
               key={s.id}
               type="button"
               style={{ left: pos.x, top: pos.y }}
+              data-ctx-shortcut-id={s.id}
               onPointerDown={(e) => handleIconPointerDown(e, s)}
               onPointerMove={handleIconPointerMove}
               onPointerUp={() => handleIconPointerUp(s)}
               onDoubleClick={() => launchShortcut(s)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setSelectedIconId(s.id);
-                setActiveMenu(null);
-                setContextMenu({
-                  x: Math.min(e.clientX, window.innerWidth - 230),
-                  y: Math.min(e.clientY, window.innerHeight - 240),
-                  targetShortcut: s,
-                });
-              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') launchShortcut(s);
               }}
@@ -980,8 +1159,13 @@ function DesktopOSApp() {
                   : 'hover:bg-white/10'
               }`}
             >
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/15 bg-slate-900/65 shadow-lg backdrop-blur-md">
-                {shortcutIcon(s.icon)}
+              <div className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl border border-white/15 bg-slate-900/65 p-1 shadow-lg backdrop-blur-md">
+                <ShortcutIconGraphic
+                  customImageId={customIconByShortcut[s.id]?.imageId}
+                  alt=""
+                  className="h-full w-full rounded-lg object-contain"
+                  fallback={shortcutIcon(s.icon)}
+                />
               </div>
               <span className="line-clamp-2 text-[11px] font-medium leading-tight text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
                 {s.label}
@@ -1012,6 +1196,7 @@ function DesktopOSApp() {
             onMinimize={handleMinimizeWindow}
             onToggleMaximize={handleToggleMaximize}
             onMoveResize={handleMoveResize}
+            dirty={dirtyWindowIds.includes(win.id)}
           >
             {win.kind === 'wiki' && (
               <WikiBrowserWindow
@@ -1050,9 +1235,10 @@ function DesktopOSApp() {
                       )
                     );
                   } else {
-                    handleCloseWindow(win.id);
+                    forceCloseWindowIds([win.id]);
                   }
                 }}
+                onDirtyChange={getDirtyCallback(win.id)}
               />
             )}
 
@@ -1061,6 +1247,7 @@ function DesktopOSApp() {
                 allPages={allAccessiblePages}
                 templates={templates}
                 onNavigateSlug={handleNavigateSlug}
+                onDirtyChange={getDirtyCallback(win.id)}
               />
             )}
 
@@ -1069,6 +1256,7 @@ function DesktopOSApp() {
                 user={user}
                 publicUser={publicUser}
                 canManageAll={canManageUsers}
+                onDirtyChange={getDirtyCallback(win.id)}
               />
             )}
 
@@ -1101,13 +1289,18 @@ function DesktopOSApp() {
                 onNavigateSlug={handleNavigateSlug}
                 onCreated={(pageId) => {
                   setNewPageTemplate(null);
-                  handleCloseWindow(win.id);
+                  forceCloseWindowIds([win.id]);
                   openWindow('wiki', { pageId });
                 }}
                 onCancel={() => {
+                  if (dirtyWindowsRef.current.has(win.id)) {
+                    setPendingCloseIds([win.id]);
+                    return;
+                  }
                   setNewPageTemplate(null);
-                  handleCloseWindow(win.id);
+                  forceCloseWindowIds([win.id]);
                 }}
+                onDirtyChange={getDirtyCallback(win.id)}
               />
             )}
 
@@ -1164,6 +1357,16 @@ function DesktopOSApp() {
                     <ShortcutPropertiesWindow
                       shortcut={targetShortcut}
                       position={pos}
+                      user={user}
+                      actorName={
+                        publicUser?.displayName || user?.displayName || 'Colaborador'
+                      }
+                      customIconAsset={customIconByShortcut[targetShortcut.id]}
+                      canEditIcon={Boolean(
+                        user &&
+                          !user.isAnonymous &&
+                          (!publicUser || publicUser.status === 'active')
+                      )}
                       onLaunch={() => launchShortcut(targetShortcut)}
                       onClose={() => handleCloseWindow(win.id)}
                     />
@@ -1225,128 +1428,42 @@ function DesktopOSApp() {
                 }}
               />
             )}
+
+            {win.kind === 'taskmanager' && (
+              <TaskManagerWindow
+                windows={windows}
+                activeWindowId={activeWindowId}
+                pages={pages}
+                drafts={drafts}
+                extensions={extensions}
+                templates={templates}
+                wikiImages={wikiImages}
+                recentChanges={recentChanges}
+                notifications={notifications}
+                onFocusWindow={handleFocusWindow}
+                onMinimizeWindow={handleMinimizeWindow}
+                onToggleMaximize={handleToggleMaximize}
+                onCloseWindow={handleCloseWindow}
+                onCascadeWindows={handleCascadeWindows}
+                onMinimizeAll={handleMinimizeAll}
+                onRestoreAll={handleRestoreAll}
+              />
+            )}
           </DesktopWindow>
         );
       })}
 
-      {/* Desktop Context Menu */}
-      {contextMenu && (
+      {/* Global Right-Click Context Menu */}
+      <GlobalContextMenu menu={globalMenu} onClose={closeGlobalMenu} />
+
+      {/* Context Menu Action Toast */}
+      {ctxToast && (
         <div
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-          className="fixed z-[960] w-56 overflow-hidden rounded-xl border border-slate-300/80 bg-white/95 p-1.5 text-xs text-slate-900 shadow-2xl backdrop-blur-xl dark:border-slate-700/80 dark:bg-slate-900/95 dark:text-slate-100"
-          onClick={(e) => e.stopPropagation()}
+          role="status"
+          aria-live="polite"
+          className="pointer-events-none fixed bottom-16 left-1/2 z-[1200] -translate-x-1/2 rounded-xl border border-slate-700/80 bg-slate-900/95 px-3.5 py-2 text-xs font-medium text-slate-100 shadow-2xl backdrop-blur-xl"
         >
-          {contextMenu.targetShortcut ? (
-            <>
-              <div className="truncate px-2.5 py-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                {contextMenu.targetShortcut.label}
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const target = contextMenu.targetShortcut!;
-                  launchShortcut(target);
-                  setContextMenu(null);
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <FolderOpen className="h-3.5 w-3.5 text-amber-500" />
-                Abrir
-              </button>
-              <div className="my-1 h-px bg-slate-200 dark:bg-slate-800" />
-              <button
-                type="button"
-                onClick={() => {
-                  const target = contextMenu.targetShortcut!;
-                  const isSystemFolder =
-                    target.id === 'system-folder' ||
-                    target.initialPath === 'sistema' ||
-                    target.label.toLowerCase() === 'sistema';
-                  if (isSystemFolder) {
-                    openWindow('properties');
-                  } else {
-                    openWindow('properties', { shortcutId: target.id });
-                  }
-                  setContextMenu(null);
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <Info className="h-3.5 w-3.5 text-sky-500" />
-                Propriedades
-              </button>
-              <div className="my-1 h-px bg-slate-200 dark:bg-slate-800" />
-              <button
-                type="button"
-                onClick={() => {
-                  void handleResetIcons();
-                  setContextMenu(null);
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <RefreshCw className="h-3.5 w-3.5 text-slate-400" />
-                Organizar ícones
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  openWindow('newpage');
-                  setContextMenu(null);
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <FilePlus className="h-3.5 w-3.5 text-sky-500" />
-                Nova página na wiki
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  openWindow('filebrowser', { initialPath: 'raiz' });
-                  setContextMenu(null);
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <FolderOpen className="h-3.5 w-3.5 text-amber-500" />
-                Navegador de Arquivos (Raiz)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  openWindow('explorer');
-                  setContextMenu(null);
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <Compass className="h-3.5 w-3.5 text-indigo-500" />
-                Abrir Índice Geral
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  void handleResetIcons();
-                  setContextMenu(null);
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <RefreshCw className="h-3.5 w-3.5 text-slate-400" />
-                Organizar ícones
-              </button>
-              <div className="my-1 h-px bg-slate-200 dark:bg-slate-800" />
-              <button
-                type="button"
-                onClick={() => {
-                  openWindow('settings');
-                  setContextMenu(null);
-                }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                <Settings className="h-3.5 w-3.5 text-slate-400" />
-                Personalizar desktop
-              </button>
-            </>
-          )}
+          {ctxToast}
         </div>
       )}
 
@@ -1391,7 +1508,28 @@ function DesktopOSApp() {
         onToggleMenu={(m) => setActiveMenu((cur) => (cur === m ? null : m))}
         onTaskbarWindowClick={handleTaskbarWindowClick}
         onShowAllWindows={handleShowAllWindows}
+        onOpenTaskManager={() => openWindow('taskmanager')}
         onToggleTheme={() => void handleChangeTheme(theme === 'dark' ? 'light' : 'dark')}
+        dirtyWindowIds={dirtyWindowIds}
+      />
+
+      {/* Unsaved Changes Confirmation Modal */}
+      <UnsavedChangesModal
+        open={Boolean(pendingCloseIds && pendingCloseIds.length > 0)}
+        windowTitles={(pendingCloseIds ?? [])
+          .filter((id) => dirtyWindowsRef.current.has(id))
+          .map((id) => windows.find((w) => w.id === id)?.title || 'Janela')}
+        onCancel={() => setPendingCloseIds(null)}
+        onDiscard={() => {
+          if (pendingCloseIds && pendingCloseIds.length > 0) {
+            const closingNewPage = pendingCloseIds.some(
+              (id) => windows.find((w) => w.id === id)?.kind === 'newpage'
+            );
+            if (closingNewPage) setNewPageTemplate(null);
+            forceCloseWindowIds(pendingCloseIds);
+          }
+          setPendingCloseIds(null);
+        }}
       />
     </div>
     </WikiImagesProvider>

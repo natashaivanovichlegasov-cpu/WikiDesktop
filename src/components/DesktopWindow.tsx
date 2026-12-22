@@ -14,6 +14,7 @@ interface DesktopWindowProps {
     id: string,
     rect: { x: number; y: number; width: number; height: number }
   ) => void;
+  dirty?: boolean;
   children: ReactNode;
 }
 
@@ -26,6 +27,7 @@ export function DesktopWindow({
   onMinimize,
   onToggleMaximize,
   onMoveResize,
+  dirty = false,
   children,
 }: DesktopWindowProps) {
   const dragState = useRef<{
@@ -124,6 +126,7 @@ export function DesktopWindow({
 
   return (
     <section
+      data-window-id={win.id}
       style={style}
       aria-label={win.title}
       onMouseDown={() => onFocus(win.id)}
@@ -137,6 +140,7 @@ export function DesktopWindow({
     >
       {/* Window Title Bar */}
       <div
+        data-ctx-titlebar-id={win.id}
         onPointerDown={handleTitlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
@@ -150,6 +154,13 @@ export function DesktopWindow({
         <div className="flex min-w-0 items-center gap-2">
           {icon && <span className="shrink-0 text-sky-600 dark:text-sky-400">{icon}</span>}
           <h2 className="truncate text-xs font-semibold tracking-tight">{win.title}</h2>
+          {dirty && (
+            <span
+              title="Alterações não salvas"
+              aria-label="Alterações não salvas"
+              className="h-2 w-2 shrink-0 rounded-full bg-amber-500"
+            />
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">

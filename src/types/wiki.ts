@@ -283,7 +283,8 @@ export type WindowKind =
   | 'filebrowser'
   | 'properties'
   | 'privacy'
-  | 'usermgmt';
+  | 'usermgmt'
+  | 'taskmanager';
 
 export interface DesktopWindowState {
   id: string;
@@ -301,6 +302,7 @@ export interface DesktopWindowState {
   explorerFilter?: 'all' | 'categories' | 'tags' | 'drafts' | 'watchlist';
   initialPath?: string;
   shortcutId?: string;
+  openedAt?: number;
 }
 
 export interface DesktopShortcutDef {
@@ -320,7 +322,8 @@ export interface DesktopShortcutDef {
     | 'archive'
     | 'database'
     | 'folder'
-    | 'shieldAlert';
+    | 'shieldAlert'
+    | 'activity';
   actionKind: WindowKind;
   pageSlug?: string;
   explorerFilter?: 'all' | 'categories' | 'tags' | 'drafts' | 'watchlist';

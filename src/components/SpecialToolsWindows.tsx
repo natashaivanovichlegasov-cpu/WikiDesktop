@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   FilePlus,
@@ -51,6 +51,8 @@ import { isAdminTemplate } from '../services/governanceService';
 import { WikiRenderer } from './WikiRenderer';
 import { RichWikiEditor } from './RichWikiEditor';
 import { OsExplorerChrome } from './OsExplorerChrome';
+import { UserAvatar } from './UserAvatar';
+import { UserAvatarEditor } from './UserAvatarEditor';
 
 function useExplorerHistory(initialPath: string) {
   const [history, setHistory] = useState<string[]>([initialPath]);
@@ -754,18 +756,13 @@ export function ContributorsWindow() {
                 key={u.uid}
                 className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-900/50"
               >
-                {u.photoURL ? (
-                  <img
-                    src={u.photoURL}
-                    alt={u.displayName}
-                    referrerPolicy="no-referrer"
-                    className="h-11 w-11 shrink-0 rounded-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-sky-600 text-sm font-semibold text-white">
-                    {u.displayName.charAt(0).toUpperCase()}
-                  </div>
-                )}
+                <UserAvatar
+                  uid={u.uid}
+                  fallbackUrl={u.photoURL}
+                  displayName={u.displayName}
+                  className="h-11 w-11"
+                  textClassName="text-sm"
+                />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <p className="truncate text-sm font-semibold">{u.displayName}</p>
@@ -818,14 +815,26 @@ interface SandboxWindowProps {
   allPages: WikiPage[];
   templates?: WikiTemplate[];
   onNavigateSlug: (slugOrTitle: string) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export function SandboxWindow({
   allPages,
   templates = [],
   onNavigateSlug,
+  onDirtyChange,
 }: SandboxWindowProps) {
   const [source, setSource] = useState(SANDBOX_SAMPLE);
+
+  useEffect(() => {
+    onDirtyChange?.(source !== SANDBOX_SAMPLE);
+  }, [onDirtyChange, source]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
 
   return (
     <div className="flex h-full flex-col">
@@ -1304,8 +1313,9 @@ export function SettingsWindow({
       )}
 
       {leaf === 'perfil' && (
-        <div className="max-w-xl space-y-3 p-5 md:p-6">
+        <div className="max-w-xl space-y-4 p-5 md:p-6">
           <h3 className="text-sm font-semibold">Perfil público de editor</h3>
+          <UserAvatarEditor user={user} publicUser={publicUser} />
           <form onSubmit={(e) => void handleSaveProfile(e)} className="space-y-3">
             <input
               type="text"
@@ -1492,18 +1502,13 @@ export function SettingsWindow({
       {leaf === 'conta' && (
         <div className="max-w-lg space-y-4 p-5 md:p-6">
           <div className="flex items-center gap-3">
-            {publicUser?.photoURL ? (
-              <img
-                src={publicUser.photoURL}
-                alt={publicUser.displayName}
-                referrerPolicy="no-referrer"
-                className="h-12 w-12 rounded-full object-cover"
-              />
-            ) : (
-              <div className="flex h-12 w-12 items-center justify-center rounded-full bg-sky-600 text-base font-semibold text-white">
-                {(publicUser?.displayName || 'C').charAt(0).toUpperCase()}
-              </div>
-            )}
+            <UserAvatar
+              uid={user.uid}
+              fallbackUrl={publicUser?.photoURL}
+              displayName={publicUser?.displayName || 'Colaborador'}
+              className="h-12 w-12"
+              textClassName="text-base"
+            />
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold">
                 {publicUser?.displayName || 'Colaborador'}
@@ -1598,6 +1603,7 @@ interface NewPageWindowProps {
   onNavigateSlug?: (slugOrTitle: string) => void;
   onCreated: (pageId: string) => void;
   onCancel: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export function NewPageWindow({
@@ -1610,6 +1616,7 @@ export function NewPageWindow({
   onNavigateSlug,
   onCreated,
   onCancel,
+  onDirtyChange,
 }: NewPageWindowProps) {
   const accountStatus = publicUser?.status ?? 'active';
   const canCreate = isVerifiedLoggedInUser(user) && accountStatus === 'active';
@@ -1672,11 +1679,74 @@ export function NewPageWindow({
     setContent(tpl.content);
   };
 
+  const baselineRef = useRef<string>(
+    JSON.stringify({
+      title: initialSlugHint.includes(':')
+        ? initialSlugHint.split(':')[1].replace(/-/g, ' ')
+        : initialSlugHint,
+      subtitle: '',
+      namespace: initialTemplate?.defaultNamespace || 'artigo',
+      content: initialTemplate ? initialTemplate.content : TEMPLATES.artigo.body,
+      tags: initialTemplate ? initialTemplate.defaultTags.join(', ') : '',
+      categories: initialTemplate ? initialTemplate.defaultCategories.join(', ') : '',
+      infoboxTitle: '',
+      infoboxCode: '',
+      infoboxType: '',
+      infoboxStatus: '',
+      infoboxOrigin: '',
+      infoboxEra: '',
+      infoboxBanner: '',
+    })
+  );
+
+  const isFormDirty =
+    canCreate &&
+    JSON.stringify({
+      title,
+      subtitle,
+      namespace,
+      content,
+      tags,
+      categories,
+      infoboxTitle,
+      infoboxCode,
+      infoboxType,
+      infoboxStatus,
+      infoboxOrigin,
+      infoboxEra,
+      infoboxBanner,
+    }) !== baselineRef.current;
+
+  useEffect(() => {
+    onDirtyChange?.(isFormDirty);
+  }, [isFormDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
   useEffect(() => {
     if (initialTemplate) {
       applyWikiTemplate(initialTemplate);
+      baselineRef.current = JSON.stringify({
+        title,
+        subtitle: '',
+        namespace: initialTemplate.defaultNamespace,
+        content: initialTemplate.content,
+        tags: initialTemplate.defaultTags.join(', '),
+        categories: initialTemplate.defaultCategories.join(', '),
+        infoboxTitle: '',
+        infoboxCode: '',
+        infoboxType: '',
+        infoboxStatus: '',
+        infoboxOrigin: '',
+        infoboxEra: '',
+        infoboxBanner: '',
+      });
     }
-  }, [initialTemplate]);
+  }, [initialTemplate]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSelectNamespace = (ns: WikiNamespace) => {
     setNamespace(ns);
@@ -1712,6 +1782,7 @@ export function NewPageWindow({
         categories: parseCsvList(categories, 8),
         status,
       });
+      onDirtyChange?.(false);
       onCreated(id);
     } finally {
       setBusy(false);

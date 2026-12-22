@@ -350,12 +350,22 @@ export function GlobalSearchPopup({
       {
         id: 'sys-repos',
         title: 'Explorador Científico (Repositórios)',
-        subtitle: 'Pesquisar artigos em 14 repositórios acadêmicos com citações ABNT/APA/BibTeX',
+        subtitle: 'Pesquisar artigos em 55 repositórios acadêmicos com citações ABNT/APA/BibTeX',
         typeLabel: 'Ferramenta',
         category: 'sistema',
         keywords: 'repositorios cientificos academico artigos arxiv crossref pubmed doaj zenodo scielo doi bibtex abnt',
         icon: 'tool',
         onSelect: () => launch('repos'),
+      },
+      {
+        id: 'sys-taskmanager',
+        title: 'Gerenciador de Tarefas',
+        subtitle: 'Monitorar janelas abertas, uso de memória, nós DOM e FPS (Ctrl+Shift+Esc)',
+        typeLabel: 'Sistema',
+        category: 'sistema',
+        keywords: 'gerenciador tarefas janelas memoria ram heap desempenho processos fps dom finalizar',
+        icon: 'system',
+        onSelect: () => launch('taskmanager'),
       },
       {
         id: 'sys-newpage',

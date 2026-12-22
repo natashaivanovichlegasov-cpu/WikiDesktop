@@ -19,6 +19,7 @@ import {
   Image as ImageIcon,
   Newspaper,
   Library,
+  Activity,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -29,6 +30,7 @@ import type {
 } from '../types/wiki';
 import { ASSETS } from '../lib/assets';
 import { NAMESPACE_LABELS } from '../lib/wikitext';
+import { UserAvatar } from './UserAvatar';
 
 interface DesktopMenusProps {
   activeMenu: 'start' | 'admin' | 'tools' | 'user' | 'notifications' | null;
@@ -226,6 +228,14 @@ export function DesktopMenus({
             >
               <Database className="h-4 w-4 text-sky-500" />
               <span>Banco Firebase (Admin)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('taskmanager')}
+              className={itemClass}
+            >
+              <Activity className="h-4 w-4 text-sky-500" />
+              <span>Gerenciador de Tarefas</span>
             </button>
             <button
               type="button"
@@ -511,6 +521,14 @@ export function DesktopMenus({
             </button>
             <button
               type="button"
+              onClick={() => launch('taskmanager')}
+              className={itemClass}
+            >
+              <Activity className="h-4 w-4 text-sky-500" />
+              <span>Gerenciador de Tarefas</span>
+            </button>
+            <button
+              type="button"
               onClick={() => launch('filebrowser', { initialPath: 'firebase' })}
               className={itemClass}
             >
@@ -551,18 +569,13 @@ export function DesktopMenus({
       {activeMenu === 'user' && (
         <div id="userMenu" className={`${panelClass} right-2.5 w-72`}>
           <div className="flex items-center gap-3 border-b border-slate-200 p-4 dark:border-slate-800">
-            {publicUser?.photoURL ? (
-              <img
-                src={publicUser.photoURL}
-                alt={publicUser.displayName}
-                referrerPolicy="no-referrer"
-                className="h-10 w-10 rounded-full border border-slate-300 object-cover dark:border-slate-700"
-              />
-            ) : (
-              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-sky-600 text-sm font-semibold text-white">
-                {(publicUser?.displayName || 'C').charAt(0).toUpperCase()}
-              </div>
-            )}
+            <UserAvatar
+              uid={publicUser?.uid}
+              fallbackUrl={publicUser?.photoURL}
+              displayName={publicUser?.displayName || 'Colaborador'}
+              className="h-10 w-10 border border-slate-300 dark:border-slate-700"
+              textClassName="text-sm"
+            />
             <div className="min-w-0">
               <p className="truncate text-sm font-semibold">
                 {publicUser?.displayName || 'Colaborador'}

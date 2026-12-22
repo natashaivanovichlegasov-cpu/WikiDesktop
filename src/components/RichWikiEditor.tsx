@@ -43,12 +43,24 @@ import {
   Omega,
   BookmarkPlus,
   LayoutTemplate,
+  Layers,
+  Tag,
+  FolderTree,
+  FilePlus2,
+  FileWarning,
+  ArrowRight,
+  Square,
+  Clock,
+  Flame,
+  MessageSquare,
 } from 'lucide-react';
 import { extractWikiLinks, extractWikiReferences, isSafeImageSrc, isSafeUrl } from '../lib/wikitext';
 import { isAdminTemplate } from '../services/governanceService';
 import { useWikiImages } from '../contexts/WikiImagesContext';
 import { formatByteSize } from '../lib/paintProject';
+import { isInternalSystemImageAsset } from '../lib/userAvatarJson';
 import { WikiRenderer } from './WikiRenderer';
+import { VisualWikiEditor, type VisualWikiEditorHandle } from './VisualWikiEditor';
 import type { WikiImageAsset, WikiPage, WikiTemplate } from '../types/wiki';
 
 function PickerThumbnail({ asset }: { asset: WikiImageAsset }) {
@@ -75,7 +87,7 @@ function PickerThumbnail({ asset }: { asset: WikiImageAsset }) {
   );
 }
 
-type EditorViewMode = 'write' | 'split' | 'preview';
+type EditorViewMode = 'visual' | 'split' | 'write' | 'preview';
 type ActivePopover =
   | 'color'
   | 'link'
@@ -149,9 +161,11 @@ export function RichWikiEditor({
   maxLength = 120000,
 }: RichWikiEditorProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const visualRef = useRef<VisualWikiEditorHandle>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
 
   const [viewMode, setViewMode] = useState<EditorViewMode>(defaultViewMode);
+  const isVisual = viewMode === 'visual';
   const [popover, setPopover] = useState<ActivePopover>(null);
   const [showHelp, setShowHelp] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -225,6 +239,11 @@ export function RichWikiEditor({
     setRedoStack((prev) => prev.slice(0, -1));
     setUndoStack((prev) => [...prev.slice(-49), value]);
     onChange(next);
+  };
+
+  const togglePopover = (name: Exclude<ActivePopover, null>) => {
+    if (isVisual) visualRef.current?.saveSelection();
+    setPopover((p) => (p === name ? null : name));
   };
 
   const wrapSelection = (before: string, after = '', fallback = 'texto') => {
@@ -410,16 +429,21 @@ export function RichWikiEditor({
     return { common, admin };
   }, [activeTemplates, tplQuery, tplScope]);
 
+  const articleWikiImages = useMemo(
+    () => wikiImages.filter((img) => !isInternalSystemImageAsset(img)),
+    [wikiImages]
+  );
+
   const filteredWikiImages = useMemo(() => {
     const q = imgSearch.trim().toLowerCase();
-    return wikiImages.filter(
+    return articleWikiImages.filter(
       (img) =>
         !q ||
         img.title.toLowerCase().includes(q) ||
         img.description.toLowerCase().includes(q) ||
         img.imageId.toLowerCase().includes(q)
     );
-  }, [imgSearch, wikiImages]);
+  }, [imgSearch, articleWikiImages]);
 
   const formatAltWithWidth = (caption: string, rawWidth: string) => {
     const cleanAlt = caption.trim();
@@ -441,6 +465,11 @@ export function RichWikiEditor({
   }, [value]);
 
   const handleInsertTable = () => {
+    if (isVisual) {
+      visualRef.current?.insertTable(tblRows, tblCols);
+      setPopover(null);
+      return;
+    }
     const rows = Math.max(2, Math.min(10, tblRows));
     const cols = Math.max(2, Math.min(8, tblCols));
     const headerCells = Array.from({ length: cols }, (_, i) => `Coluna ${i + 1}`);
@@ -465,6 +494,14 @@ export function RichWikiEditor({
     setPopover(null);
   };
 
+  const smartInsertBlock = (snippet: string, cursorOffset = 0) => {
+    if (isVisual) {
+      visualRef.current?.insertRawBlock(snippet);
+      return;
+    }
+    insertBlock(snippet, cursorOffset);
+  };
+
   const btnCls =
     'inline-flex h-7 min-w-[28px] items-center justify-center rounded-md px-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-200/80 hover:text-slate-950 disabled:opacity-35 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-white';
   const btnActiveCls = 'bg-sky-500/20 text-sky-700 dark:text-sky-300';
@@ -479,6 +516,13 @@ export function RichWikiEditor({
       {/* Formatting Toolbar */}
       <div
         ref={toolbarRef}
+        onMouseDown={(e) => {
+          // Keep selection alive in visual editor when clicking toolbar buttons
+          const t = e.target as HTMLElement;
+          if (isVisual && t.closest('button')) {
+            visualRef.current?.saveSelection();
+          }
+        }}
         className="relative flex flex-wrap items-center gap-0.5 border-b border-slate-200 bg-slate-50 px-2 py-1.5 dark:border-slate-800 dark:bg-slate-900"
       >
         {/* History */}
@@ -510,7 +554,12 @@ export function RichWikiEditor({
           type="button"
           title="Seção H2 (== Seção ==)"
           aria-label="Seção nível 2"
-          onClick={() => wrapSelection('== ', ' ==', 'Título da Seção')}
+          onMouseDown={(e) => isVisual && e.preventDefault()}
+          onClick={() =>
+            isVisual
+              ? visualRef.current?.setHeading(2)
+              : wrapSelection('== ', ' ==', 'Título da Seção')
+          }
           className={btnCls}
         >
           <Heading2 className="h-3.5 w-3.5" />
@@ -519,7 +568,12 @@ export function RichWikiEditor({
           type="button"
           title="Subseção H3 (=== Subseção ===)"
           aria-label="Subseção nível 3"
-          onClick={() => wrapSelection('=== ', ' ===', 'Subseção')}
+          onMouseDown={(e) => isVisual && e.preventDefault()}
+          onClick={() =>
+            isVisual
+              ? visualRef.current?.setHeading(3)
+              : wrapSelection('=== ', ' ===', 'Subseção')
+          }
           className={btnCls}
         >
           <Heading3 className="h-3.5 w-3.5" />
@@ -528,7 +582,12 @@ export function RichWikiEditor({
           type="button"
           title="Tópico H4 (==== Tópico ====)"
           aria-label="Tópico nível 4"
-          onClick={() => wrapSelection('==== ', ' ====', 'Tópico')}
+          onMouseDown={(e) => isVisual && e.preventDefault()}
+          onClick={() =>
+            isVisual
+              ? visualRef.current?.setHeading(4)
+              : wrapSelection('==== ', ' ====', 'Tópico')
+          }
           className={btnCls}
         >
           <Heading4 className="h-3.5 w-3.5" />
@@ -541,7 +600,12 @@ export function RichWikiEditor({
           type="button"
           title="Negrito (Ctrl+B)"
           aria-label="Negrito"
-          onClick={() => wrapSelection('**', '**', 'negrito')}
+          onMouseDown={(e) => isVisual && e.preventDefault()}
+          onClick={() =>
+            isVisual
+              ? visualRef.current?.execCommand('bold')
+              : wrapSelection('**', '**', 'negrito')
+          }
           className={btnCls}
         >
           <Bold className="h-3.5 w-3.5" />
@@ -550,7 +614,12 @@ export function RichWikiEditor({
           type="button"
           title="Itálico (Ctrl+I)"
           aria-label="Itálico"
-          onClick={() => wrapSelection('*', '*', 'itálico')}
+          onMouseDown={(e) => isVisual && e.preventDefault()}
+          onClick={() =>
+            isVisual
+              ? visualRef.current?.execCommand('italic')
+              : wrapSelection('*', '*', 'itálico')
+          }
           className={btnCls}
         >
           <Italic className="h-3.5 w-3.5" />
@@ -559,7 +628,12 @@ export function RichWikiEditor({
           type="button"
           title="Sublinhado (Ctrl+U)"
           aria-label="Sublinhado"
-          onClick={() => wrapSelection('__', '__', 'sublinhado')}
+          onMouseDown={(e) => isVisual && e.preventDefault()}
+          onClick={() =>
+            isVisual
+              ? visualRef.current?.execCommand('underline')
+              : wrapSelection('__', '__', 'sublinhado')
+          }
           className={btnCls}
         >
           <Underline className="h-3.5 w-3.5" />
@@ -568,7 +642,12 @@ export function RichWikiEditor({
           type="button"
           title="Tachado (~~texto~~)"
           aria-label="Tachado"
-          onClick={() => wrapSelection('~~', '~~', 'tachado')}
+          onMouseDown={(e) => isVisual && e.preventDefault()}
+          onClick={() =>
+            isVisual
+              ? visualRef.current?.toggleInlineTag('s')
+              : wrapSelection('~~', '~~', 'tachado')
+          }
           className={btnCls}
         >
           <Strikethrough className="h-3.5 w-3.5" />
@@ -577,7 +656,12 @@ export function RichWikiEditor({
           type="button"
           title="Marca-texto (==destaque==)"
           aria-label="Marca-texto"
-          onClick={() => wrapSelection('==', '==', 'destaque')}
+          onMouseDown={(e) => isVisual && e.preventDefault()}
+          onClick={() =>
+            isVisual
+              ? visualRef.current?.toggleInlineTag('mark')
+              : wrapSelection('==', '==', 'destaque')
+          }
           className={btnCls}
         >
           <Highlighter className="h-3.5 w-3.5" />
@@ -586,7 +670,12 @@ export function RichWikiEditor({
           type="button"
           title="Sobrescrito (^texto^)"
           aria-label="Sobrescrito"
-          onClick={() => wrapSelection('^', '^', '2')}
+          onMouseDown={(e) => isVisual && e.preventDefault()}
+          onClick={() =>
+            isVisual
+              ? visualRef.current?.toggleInlineTag('sup')
+              : wrapSelection('^', '^', '2')
+          }
           className={btnCls}
         >
           <Superscript className="h-3.5 w-3.5" />
@@ -595,7 +684,12 @@ export function RichWikiEditor({
           type="button"
           title="Subscrito (~texto~)"
           aria-label="Subscrito"
-          onClick={() => wrapSelection('~', '~', '2')}
+          onMouseDown={(e) => isVisual && e.preventDefault()}
+          onClick={() =>
+            isVisual
+              ? visualRef.current?.toggleInlineTag('sub')
+              : wrapSelection('~', '~', '2')
+          }
           className={btnCls}
         >
           <Subscript className="h-3.5 w-3.5" />
@@ -606,7 +700,7 @@ export function RichWikiEditor({
           type="button"
           title="Cor do texto"
           aria-label="Cor do texto"
-          onClick={() => setPopover((p) => (p === 'color' ? null : 'color'))}
+          onClick={() => togglePopover('color')}
           className={`${btnCls} ${popover === 'color' ? btnActiveCls : ''}`}
         >
           <Palette className="h-3.5 w-3.5" />
@@ -615,7 +709,12 @@ export function RichWikiEditor({
           type="button"
           title="Limpar formatação da seleção"
           aria-label="Limpar formatação"
-          onClick={clearInlineFormatting}
+          onMouseDown={(e) => isVisual && e.preventDefault()}
+          onClick={() =>
+            isVisual
+              ? visualRef.current?.clearFormatting()
+              : clearInlineFormatting()
+          }
           className={btnCls}
         >
           <RemoveFormatting className="h-3.5 w-3.5" />
@@ -628,8 +727,11 @@ export function RichWikiEditor({
           type="button"
           title="Centralizar bloco"
           aria-label="Centralizar"
+          onMouseDown={(e) => isVisual && e.preventDefault()}
           onClick={() =>
-            wrapSelection('[[center]]\n', '\n[[/center]]', 'Texto centralizado')
+            isVisual
+              ? visualRef.current?.applyAlignment('center')
+              : wrapSelection('[[center]]\n', '\n[[/center]]', 'Texto centralizado')
           }
           className={btnCls}
         >
@@ -639,8 +741,11 @@ export function RichWikiEditor({
           type="button"
           title="Alinhar à direita"
           aria-label="Alinhar à direita"
+          onMouseDown={(e) => isVisual && e.preventDefault()}
           onClick={() =>
-            wrapSelection('[[right]]\n', '\n[[/right]]', 'Texto à direita')
+            isVisual
+              ? visualRef.current?.applyAlignment('right')
+              : wrapSelection('[[right]]\n', '\n[[/right]]', 'Texto à direita')
           }
           className={btnCls}
         >
@@ -650,8 +755,11 @@ export function RichWikiEditor({
           type="button"
           title="Justificar parágrafo"
           aria-label="Justificar"
+          onMouseDown={(e) => isVisual && e.preventDefault()}
           onClick={() =>
-            wrapSelection('[[justify]]\n', '\n[[/justify]]', 'Texto justificado')
+            isVisual
+              ? visualRef.current?.applyAlignment('justify')
+              : wrapSelection('[[justify]]\n', '\n[[/justify]]', 'Texto justificado')
           }
           className={btnCls}
         >
@@ -665,7 +773,12 @@ export function RichWikiEditor({
           type="button"
           title="Lista com marcadores"
           aria-label="Lista com marcadores"
-          onClick={() => prefixLines('- ')}
+          onMouseDown={(e) => isVisual && e.preventDefault()}
+          onClick={() =>
+            isVisual
+              ? visualRef.current?.execCommand('insertUnorderedList')
+              : prefixLines('- ')
+          }
           className={btnCls}
         >
           <List className="h-3.5 w-3.5" />
@@ -674,7 +787,12 @@ export function RichWikiEditor({
           type="button"
           title="Lista numerada"
           aria-label="Lista numerada"
-          onClick={() => prefixLines('1. ')}
+          onMouseDown={(e) => isVisual && e.preventDefault()}
+          onClick={() =>
+            isVisual
+              ? visualRef.current?.execCommand('insertOrderedList')
+              : prefixLines('1. ')
+          }
           className={btnCls}
         >
           <ListOrdered className="h-3.5 w-3.5" />
@@ -683,7 +801,12 @@ export function RichWikiEditor({
           type="button"
           title="Lista de tarefas (Checklist)"
           aria-label="Checklist"
-          onClick={() => prefixLines('- [ ] ')}
+          onMouseDown={(e) => isVisual && e.preventDefault()}
+          onClick={() =>
+            isVisual
+              ? visualRef.current?.insertChecklist()
+              : prefixLines('- [ ] ')
+          }
           className={btnCls}
         >
           <CheckSquare className="h-3.5 w-3.5" />
@@ -692,7 +815,12 @@ export function RichWikiEditor({
           type="button"
           title="Citação em bloco"
           aria-label="Citação"
-          onClick={() => prefixLines('> ')}
+          onMouseDown={(e) => isVisual && e.preventDefault()}
+          onClick={() =>
+            isVisual
+              ? visualRef.current?.execCommand('formatBlock', 'BLOCKQUOTE')
+              : prefixLines('> ')
+          }
           className={btnCls}
         >
           <Quote className="h-3.5 w-3.5" />
@@ -701,7 +829,12 @@ export function RichWikiEditor({
           type="button"
           title="Código inline"
           aria-label="Código inline"
-          onClick={() => wrapSelection('`', '`', 'código')}
+          onMouseDown={(e) => isVisual && e.preventDefault()}
+          onClick={() =>
+            isVisual
+              ? visualRef.current?.toggleInlineTag('code')
+              : wrapSelection('`', '`', 'código')
+          }
           className={btnCls}
         >
           <Code className="h-3.5 w-3.5" />
@@ -710,7 +843,12 @@ export function RichWikiEditor({
           type="button"
           title="Bloco de código"
           aria-label="Bloco de código"
-          onClick={() => wrapSelection('```wikitext\n', '\n```', '// seu código aqui')}
+          onMouseDown={(e) => isVisual && e.preventDefault()}
+          onClick={() =>
+            isVisual
+              ? visualRef.current?.insertCodeBlock('wikitext')
+              : wrapSelection('```wikitext\n', '\n```', '// seu código aqui')
+          }
           className={btnCls}
         >
           <FileCode2 className="h-3.5 w-3.5" />
@@ -719,7 +857,12 @@ export function RichWikiEditor({
           type="button"
           title="Linha horizontal (---)"
           aria-label="Linha horizontal"
-          onClick={() => insertBlock('---')}
+          onMouseDown={(e) => isVisual && e.preventDefault()}
+          onClick={() =>
+            isVisual
+              ? visualRef.current?.insertHorizontalRule()
+              : insertBlock('---')
+          }
           className={btnCls}
         >
           <Minus className="h-3.5 w-3.5" />
@@ -732,7 +875,7 @@ export function RichWikiEditor({
           type="button"
           title="Inserir link interno (Ctrl+K)"
           aria-label="Link interno"
-          onClick={() => setPopover((p) => (p === 'link' ? null : 'link'))}
+          onClick={() => togglePopover('link')}
           className={`${btnCls} gap-1 ${popover === 'link' ? btnActiveCls : ''}`}
         >
           <Link2 className="h-3.5 w-3.5" />
@@ -742,7 +885,7 @@ export function RichWikiEditor({
           type="button"
           title="Inserir link externo"
           aria-label="Link externo"
-          onClick={() => setPopover((p) => (p === 'extlink' ? null : 'extlink'))}
+          onClick={() => togglePopover('extlink')}
           className={`${btnCls} ${popover === 'extlink' ? btnActiveCls : ''}`}
         >
           <ExternalLink className="h-3.5 w-3.5" />
@@ -751,7 +894,7 @@ export function RichWikiEditor({
           type="button"
           title="Inserir imagem"
           aria-label="Imagem"
-          onClick={() => setPopover((p) => (p === 'image' ? null : 'image'))}
+          onClick={() => togglePopover('image')}
           className={`${btnCls} ${popover === 'image' ? btnActiveCls : ''}`}
         >
           <ImageIcon className="h-3.5 w-3.5" />
@@ -760,7 +903,7 @@ export function RichWikiEditor({
           type="button"
           title="Inserir tabela"
           aria-label="Tabela"
-          onClick={() => setPopover((p) => (p === 'table' ? null : 'table'))}
+          onClick={() => togglePopover('table')}
           className={`${btnCls} ${popover === 'table' ? btnActiveCls : ''}`}
         >
           <Table2 className="h-3.5 w-3.5" />
@@ -769,7 +912,7 @@ export function RichWikiEditor({
           type="button"
           title="Blocos especiais (Nota, Aviso, Dica, Spoiler, Sumário)"
           aria-label="Blocos especiais"
-          onClick={() => setPopover((p) => (p === 'blocks' ? null : 'blocks'))}
+          onClick={() => togglePopover('blocks')}
           className={`${btnCls} gap-0.5 ${popover === 'blocks' ? btnActiveCls : ''}`}
         >
           <BookmarkPlus className="h-3.5 w-3.5" />
@@ -781,7 +924,7 @@ export function RichWikiEditor({
             type="button"
             title="Inserir predefinição (Uso comum ou Administrativa)"
             aria-label="Inserir predefinição"
-            onClick={() => setPopover((p) => (p === 'templates' ? null : 'templates'))}
+            onClick={() => togglePopover('templates')}
             className={`${btnCls} gap-0.5 ${popover === 'templates' ? btnActiveCls : ''}`}
           >
             <LayoutTemplate className="h-3.5 w-3.5" />
@@ -793,47 +936,71 @@ export function RichWikiEditor({
           type="button"
           title="Símbolos especiais"
           aria-label="Símbolos especiais"
-          onClick={() => setPopover((p) => (p === 'symbols' ? null : 'symbols'))}
+          onClick={() => togglePopover('symbols')}
           className={`${btnCls} ${popover === 'symbols' ? btnActiveCls : ''}`}
         >
           <Omega className="h-3.5 w-3.5" />
         </button>
 
-        {/* Right Controls: Mode Toggle, Help, Expand */}
+        {/* Right Controls: Mode Toggle (Formatado / Dividido / Código / Prévia), Help, Expand */}
         <div className="ml-auto flex items-center gap-0.5">
-          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-950">
+          <div
+            role="tablist"
+            aria-label="Modo de edição"
+            className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-950"
+          >
             <button
               type="button"
-              title="Apenas editor"
-              aria-label="Apenas editor"
-              onClick={() => setViewMode('write')}
-              className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
-                viewMode === 'write'
+              role="tab"
+              aria-selected={viewMode === 'visual'}
+              title="Edição formatada (visual / WYSIWYG)"
+              onClick={() => setViewMode('visual')}
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                viewMode === 'visual'
                   ? 'bg-sky-600 text-white'
                   : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
               }`}
             >
               <Edit3 className="h-3 w-3" />
+              <span className="hidden sm:inline">Formatado</span>
             </button>
             <button
               type="button"
-              title="Editor + prévia lado a lado"
-              aria-label="Modo dividido"
+              role="tab"
+              aria-selected={viewMode === 'split'}
+              title="Código + prévia lado a lado"
               onClick={() => setViewMode('split')}
-              className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
                 viewMode === 'split'
                   ? 'bg-sky-600 text-white'
                   : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
               }`}
             >
               <SplitSquareHorizontal className="h-3 w-3" />
+              <span className="hidden lg:inline">Dividido</span>
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={viewMode === 'write'}
+              title="Edição por código Wikitext"
+              onClick={() => setViewMode('write')}
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                viewMode === 'write'
+                  ? 'bg-sky-600 text-white'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Code className="h-3 w-3" />
+              <span className="hidden sm:inline">Código</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === 'preview'}
               title="Apenas prévia"
-              aria-label="Apenas prévia"
               onClick={() => setViewMode('preview')}
-              className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
                 viewMode === 'preview'
                   ? 'bg-sky-600 text-white'
                   : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
@@ -877,7 +1044,8 @@ export function RichWikiEditor({
                   type="button"
                   title={sw.label}
                   onClick={() => {
-                    wrapSelection(`[[color:${sw.hex}|`, ']]', 'texto colorido');
+                    if (isVisual) visualRef.current?.applyTextColor(sw.hex);
+                    else wrapSelection(`[[color:${sw.hex}|`, ']]', 'texto colorido');
                     setPopover(null);
                   }}
                   className="flex flex-col items-center gap-1 rounded-lg border border-slate-200 p-1.5 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
@@ -921,8 +1089,12 @@ export function RichWikiEditor({
                       type="button"
                       onClick={() => {
                         const label = linkLabel.trim();
-                        const snippet = label ? `[[${p.slug}|${label}]]` : `[[${p.slug}|${p.title}]]`;
-                        wrapSelection(snippet, '', '');
+                        if (isVisual) {
+                          visualRef.current?.insertInternalLink(p.slug, label || p.title);
+                        } else {
+                          const snippet = label ? `[[${p.slug}|${label}]]` : `[[${p.slug}|${p.title}]]`;
+                          wrapSelection(snippet, '', '');
+                        }
                         setLinkQuery('');
                         setLinkLabel('');
                         setPopover(null);
@@ -944,7 +1116,11 @@ export function RichWikiEditor({
               onClick={() => {
                 const slug = linkQuery.trim();
                 const label = linkLabel.trim();
-                wrapSelection(label ? `[[${slug}|${label}]]` : `[[${slug}]]`, '', '');
+                if (isVisual) {
+                  visualRef.current?.insertInternalLink(slug, label || slug);
+                } else {
+                  wrapSelection(label ? `[[${slug}|${label}]]` : `[[${slug}]]`, '', '');
+                }
                 setLinkQuery('');
                 setLinkLabel('');
                 setPopover(null);
@@ -978,7 +1154,11 @@ export function RichWikiEditor({
               type="button"
               disabled={!isSafeUrl(extUrl)}
               onClick={() => {
-                wrapSelection(`[${extLabel.trim() || extUrl.trim()}](${extUrl.trim()})`, '', '');
+                if (isVisual) {
+                  visualRef.current?.insertExternalLink(extUrl.trim(), extLabel.trim() || extUrl.trim());
+                } else {
+                  wrapSelection(`[${extLabel.trim() || extUrl.trim()}](${extUrl.trim()})`, '', '');
+                }
                 setExtUrl('https://');
                 setExtLabel('');
                 setPopover(null);
@@ -1016,7 +1196,7 @@ export function RichWikiEditor({
                     : 'text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800'
                 }`}
               >
-                Anexos JSON ({wikiImages.length})
+                Anexos JSON ({articleWikiImages.length})
               </button>
               <button
                 type="button"
@@ -1079,8 +1259,16 @@ export function RichWikiEditor({
                         <button
                           type="button"
                           onClick={() => {
-                            const altSpec = formatAltWithWidth(imgAlt || asset.title, imgWidth);
-                            insertBlock(`![${altSpec}](wiki-img://${asset.imageId})`);
+                            if (isVisual) {
+                              visualRef.current?.insertImage(
+                                `wiki-img://${asset.imageId}`,
+                                imgAlt || asset.title,
+                                imgWidth
+                              );
+                            } else {
+                              const altSpec = formatAltWithWidth(imgAlt || asset.title, imgWidth);
+                              insertBlock(`![${altSpec}](wiki-img://${asset.imageId})`);
+                            }
                             setImgAlt('');
                             setPopover(null);
                           }}
@@ -1113,8 +1301,12 @@ export function RichWikiEditor({
                   type="button"
                   disabled={!isSafeImageSrc(imgUrl)}
                   onClick={() => {
-                    const altSpec = formatAltWithWidth(imgAlt, imgWidth);
-                    insertBlock(`![${altSpec}](${imgUrl.trim()})`);
+                    if (isVisual) {
+                      visualRef.current?.insertImage(imgUrl.trim(), imgAlt, imgWidth);
+                    } else {
+                      const altSpec = formatAltWithWidth(imgAlt, imgWidth);
+                      insertBlock(`![${altSpec}](${imgUrl.trim()})`);
+                    }
                     setImgUrl('https://');
                     setImgAlt('');
                     setPopover(null);
@@ -1180,44 +1372,145 @@ export function RichWikiEditor({
                 label: 'Nota informativa',
                 icon: <Info className="h-3.5 w-3.5 text-sky-500" />,
                 action: () =>
-                  insertBlock('[[note]]\nEscreva uma nota de destaque.\n[[/note]]'),
+                  smartInsertBlock('[[note]]\nEscreva uma nota de destaque.\n[[/note]]'),
               },
               {
                 label: 'Dica prática',
                 icon: <Lightbulb className="h-3.5 w-3.5 text-emerald-500" />,
                 action: () =>
-                  insertBlock('[[tip]]\nCompartilhe uma dica útil aqui.\n[[/tip]]'),
+                  smartInsertBlock('[[tip]]\nCompartilhe uma dica útil aqui.\n[[/tip]]'),
               },
               {
                 label: 'Aviso editorial',
                 icon: <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />,
                 action: () =>
-                  insertBlock('[[warning]]\nAtenção: verifique fontes antes de editar.\n[[/warning]]'),
+                  smartInsertBlock('[[warning]]\nAtenção: verifique fontes antes de editar.\n[[/warning]]'),
               },
               {
                 label: 'Registro de arquivo / Lore',
                 icon: <BookMarked className="h-3.5 w-3.5 text-indigo-500" />,
                 action: () =>
-                  insertBlock('[[lore]]\nTrecho histórico ou epígrafe de arquivo.\n[[/lore]]'),
+                  smartInsertBlock('[[lore]]\nTrecho histórico ou epígrafe de arquivo.\n[[/lore]]'),
               },
               {
                 label: 'Bloco recolhível (Spoiler)',
                 icon: <ChevronRight className="h-3.5 w-3.5 text-slate-500" />,
                 action: () =>
-                  insertBlock(
+                  smartInsertBlock(
                     '[[spoiler|Clique para expandir]]\nConteúdo oculto ou detalhes extras.\n[[/spoiler]]'
                   ),
               },
               {
                 label: 'Sumário automático',
                 icon: <List className="h-3.5 w-3.5 text-cyan-500" />,
-                action: () => insertBlock('[[toc]]'),
+                action: () => smartInsertBlock('[[toc]]'),
               },
               {
                 label: 'Referência / Nota de rodapé',
                 icon: <BookmarkPlus className="h-3.5 w-3.5 text-sky-500" />,
                 action: () =>
-                  wrapSelection('[[ref|', ']]', 'Autor, Título da Fonte, 2026'),
+                  isVisual
+                    ? visualRef.current?.insertText('[[footnote]]Fonte[[/footnote]]')
+                    : wrapSelection('[[footnote]]', '[[/footnote]]', 'Autor, Título da Fonte, 2026'),
+              },
+              {
+                label: 'Abas interativas (Tabview)',
+                icon: <Layers className="h-3.5 w-3.5 text-indigo-500" />,
+                action: () =>
+                  smartInsertBlock(
+                    '[[tabview]]\n[[tab Aba 1]]\nConteúdo da primeira aba.\n[[/tab]]\n[[tab Aba 2]]\nConteúdo da segunda aba.\n[[/tab]]\n[[/tabview]]'
+                  ),
+              },
+              {
+                label: 'Caixa estilizada (Box)',
+                icon: <Square className="h-3.5 w-3.5 text-slate-500" />,
+                action: () =>
+                  smartInsertBlock('[[box|Título da Caixa]]\nConteúdo em destaque.\n[[/box]]'),
+              },
+              {
+                label: 'Botão de ação (Button)',
+                icon: <ArrowRight className="h-3.5 w-3.5 text-sky-600" />,
+                action: () =>
+                  smartInsertBlock('[[button|Abrir página|artigo:inicio]]'),
+              },
+              {
+                label: 'Incluir outra página (include)',
+                icon: <FileCode2 className="h-3.5 w-3.5 text-emerald-500" />,
+                action: () => smartInsertBlock('[[include artigo:slug-da-pagina]]'),
+              },
+              {
+                label: 'Módulo: ListPages',
+                icon: <Layers className="h-3.5 w-3.5 text-cyan-500" />,
+                action: () =>
+                  smartInsertBlock('[[module ListPages order="rating desc" limit="8"]]'),
+              },
+              {
+                label: 'Módulo: Nuvem de Tags',
+                icon: <Tag className="h-3.5 w-3.5 text-violet-500" />,
+                action: () => smartInsertBlock('[[module TagCloud limit="24"]]'),
+              },
+              {
+                label: 'Módulo: Árvore de Páginas',
+                icon: <FolderTree className="h-3.5 w-3.5 text-emerald-600" />,
+                action: () => smartInsertBlock('[[module PageTree]]'),
+              },
+              {
+                label: 'Módulo: Páginas Procuradas',
+                icon: <FilePlus2 className="h-3.5 w-3.5 text-rose-500" />,
+                action: () => smartInsertBlock('[[module WantedPages]]'),
+              },
+              {
+                label: 'Módulo: Páginas Órfãs',
+                icon: <FileWarning className="h-3.5 w-3.5 text-amber-500" />,
+                action: () => smartInsertBlock('[[module OrphanPages]]'),
+              },
+              {
+                label: 'WikiWiki: Região recolhível (#region)',
+                icon: <ChevronRight className="h-3.5 w-3.5 text-indigo-500" />,
+                action: () =>
+                  smartInsertBlock('#region(Título da seção)\nConteúdo recolhível.\n#endregion'),
+              },
+              {
+                label: 'WikiWiki: Recentes por data (#recent)',
+                icon: <Clock className="h-3.5 w-3.5 text-sky-500" />,
+                action: () => smartInsertBlock('#recent(10)'),
+              },
+              {
+                label: 'WikiWiki: Mais acessadas (#popular)',
+                icon: <Flame className="h-3.5 w-3.5 text-amber-500" />,
+                action: () => smartInsertBlock('#popular(10)'),
+              },
+              {
+                label: 'WikiWiki: Subpáginas (#ls2)',
+                icon: <FolderTree className="h-3.5 w-3.5 text-emerald-500" />,
+                action: () => smartInsertBlock('#ls2(artigo)'),
+              },
+              {
+                label: 'WikiWiki: Tabela ordenável (#tablesort)',
+                icon: <Table2 className="h-3.5 w-3.5 text-cyan-600" />,
+                action: () =>
+                  smartInsertBlock(
+                    '#tablesort\n|| Item || Categoria || Valor ||\n|| Alfa || A || 10 ||\n|| Beta || B || 25 ||'
+                  ),
+              },
+              {
+                label: 'WikiWiki: Lista de definições',
+                icon: <List className="h-3.5 w-3.5 text-slate-500" />,
+                action: () =>
+                  smartInsertBlock(':Termo 1|Descrição objetiva do primeiro termo.\n:Termo 2|Descrição do segundo termo.'),
+              },
+              {
+                label: 'WikiWiki: Atalho de comentários (#comment)',
+                icon: <MessageSquare className="h-3.5 w-3.5 text-sky-600" />,
+                action: () => smartInsertBlock('#comment'),
+              },
+              {
+                label: 'WikiWiki: Leitura / Furigana (&ruby)',
+                icon: <Omega className="h-3.5 w-3.5 text-rose-500" />,
+                action: () =>
+                  isVisual
+                    ? visualRef.current?.insertText('&ruby(leitura){termo};')
+                    : wrapSelection('&ruby(leitura){', '};', 'termo'),
               },
             ].map((item) => (
               <button
@@ -1291,7 +1584,7 @@ export function RichWikiEditor({
                           key={tpl.templateId}
                           type="button"
                           onClick={() => {
-                            insertBlock(tpl.content);
+                            smartInsertBlock(tpl.content);
                             setPopover(null);
                             setTplQuery('');
                           }}
@@ -1317,7 +1610,7 @@ export function RichWikiEditor({
                           key={tpl.templateId}
                           type="button"
                           onClick={() => {
-                            insertBlock(tpl.content);
+                            smartInsertBlock(tpl.content);
                             setPopover(null);
                             setTplQuery('');
                           }}
@@ -1348,7 +1641,8 @@ export function RichWikiEditor({
                   key={sym}
                   type="button"
                   onClick={() => {
-                    wrapSelection(sym, '', '');
+                    if (isVisual) visualRef.current?.insertText(sym);
+                    else wrapSelection(sym, '', '');
                     setPopover(null);
                   }}
                   className="flex h-8 items-center justify-center rounded-md border border-slate-200 text-sm hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
@@ -1395,6 +1689,36 @@ export function RichWikiEditor({
           <span>
             <code className="font-mono-wiki">[[spoiler|Título]]...[[/spoiler]]</code>
           </span>
+          <span>
+            <code className="font-mono-wiki">[[tabview]] [[tab A]]...</code>
+          </span>
+          <span>
+            <code className="font-mono-wiki">[[module ListPages]]</code>
+          </span>
+          <span>
+            <code className="font-mono-wiki">[[include slug]]</code> ·{' '}
+            <code className="font-mono-wiki">{'{{mono}}'}</code>
+          </span>
+          <span>
+            <code className="font-mono-wiki">[[footnote]]...[[/footnote]]</code> ·{' '}
+            <code className="font-mono-wiki">((nota))</code>
+          </span>
+          <span>
+            <code className="font-mono-wiki">&amp;ruby(l){'{texto}'};</code> ·{' '}
+            <code className="font-mono-wiki">%%tachado%%</code>
+          </span>
+          <span>
+            <code className="font-mono-wiki">&amp;color(red){'{texto}'};</code> ·{' '}
+            <code className="font-mono-wiki">&amp;tooltip(dica){'{t}'};</code>
+          </span>
+          <span>
+            <code className="font-mono-wiki">#recent(10)</code> ·{' '}
+            <code className="font-mono-wiki">#popular(10)</code>
+          </span>
+          <span>
+            <code className="font-mono-wiki">#region(T)...#endregion</code> ·{' '}
+            <code className="font-mono-wiki">:Termo|Def</code>
+          </span>
         </div>
       )}
 
@@ -1406,9 +1730,23 @@ export function RichWikiEditor({
             : 'grid-cols-1'
         }`}
       >
-        {viewMode !== 'preview' && (
+        {viewMode === 'visual' && (
+          <VisualWikiEditor
+            ref={visualRef}
+            value={value}
+            onCommit={commitChange}
+            onNavigateSlug={onNavigateSlug}
+            onOpenLinkPopover={() => togglePopover('link')}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            placeholder={placeholder}
+            className={expanded ? 'h-full' : minHeightClass}
+          />
+        )}
+        {(viewMode === 'write' || viewMode === 'split') && (
           <textarea
             ref={textareaRef}
+            data-ctx-wiki-editor="true"
             value={value}
             maxLength={maxLength}
             onChange={(e) => commitChange(e.target.value)}
@@ -1419,7 +1757,7 @@ export function RichWikiEditor({
             }`}
           />
         )}
-        {viewMode !== 'write' && (
+        {(viewMode === 'preview' || viewMode === 'split') && (
           <div
             className={`overflow-y-auto bg-slate-50/50 p-4 dark:bg-slate-900/40 ${
               expanded ? 'h-full' : minHeightClass
@@ -1443,6 +1781,15 @@ export function RichWikiEditor({
       {/* Bottom Status Bar */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/90 px-3 py-1.5 text-[11px] text-slate-500 tabular-nums dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400">
         <div className="flex flex-wrap items-center gap-3">
+          <span className="font-medium text-sky-700 dark:text-sky-400">
+            {viewMode === 'visual'
+              ? 'Modo Formatado (visual)'
+              : viewMode === 'write'
+                ? 'Modo Código (Wikitext)'
+                : viewMode === 'split'
+                  ? 'Modo Dividido (Código + Prévia)'
+                  : 'Somente prévia'}
+          </span>
           <span>{stats.words} palavras</span>
           <span>
             {stats.chars.toLocaleString('pt-BR')} / {maxLength.toLocaleString('pt-BR')} car.

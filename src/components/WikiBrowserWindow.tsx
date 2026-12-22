@@ -26,6 +26,12 @@ import {
   ShieldCheck,
   ShieldAlert,
   Clock,
+  Shuffle,
+  Printer,
+  Download,
+  CopyPlus,
+  Flame,
+  ArrowUp,
 } from 'lucide-react';
 import type {
   PageDiscussion,
@@ -43,11 +49,12 @@ import {
   parseWikiDocument,
   STATUS_LABELS,
 } from '../lib/wikitext';
-import { parseCsvList } from '../lib/validation';
+import { BLUEPRINT_LIMITS, parseCsvList, slugify, truncate } from '../lib/validation';
 import { ASSETS } from '../lib/assets';
 import {
   addDiscussionComment,
   castWikiVote,
+  createWikiPage,
   deleteDiscussionComment,
   deleteWikiPage,
   fetchPageRevisions,
@@ -79,6 +86,7 @@ interface WikiBrowserWindowProps {
   onToggleWatchlist: (pageId: string) => void;
   onCreateMissingPage: (slugOrTitle: string) => void;
   onPageDeleted: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 type WikiTab = 'read' | 'talk' | 'edit' | 'history' | 'source';
@@ -98,6 +106,7 @@ export function WikiBrowserWindow({
   onToggleWatchlist,
   onCreateMissingPage,
   onPageDeleted,
+  onDirtyChange,
 }: WikiBrowserWindowProps) {
   const [tab, setTab] = useState<WikiTab>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
@@ -110,6 +119,7 @@ export function WikiBrowserWindow({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [imgFailed, setImgFailed] = useState(false);
+  const [railActivityTab, setRailActivityTab] = useState<'recent' | 'popular'>('recent');
 
   // Talk state
   const [discussions, setDiscussions] = useState<PageDiscussion[]>([]);
@@ -143,23 +153,49 @@ export function WikiBrowserWindow({
 
   const viewedIdsRef = useRef<Set<string>>(new Set());
   const articleScrollRef = useRef<HTMLDivElement | null>(null);
+  const editBaselineRef = useRef<string>('');
+  const [dirtySuspendedForSave, setDirtySuspendedForSave] = useState(false);
 
   const pageId = page?.id;
   const pageStatus = page?.status;
+
+  const makeEditSnapshot = (vals: {
+    title: string;
+    subtitle: string;
+    namespace: WikiNamespace;
+    content: string;
+    tags: string;
+    categories: string;
+    status: WikiPageStatus;
+    infoboxTitle: string;
+    infoboxType: string;
+    infoboxStatus: string;
+    infoboxOrigin: string;
+    infoboxEra: string;
+    infoboxCode: string;
+    infoboxBanner: string;
+  }) => JSON.stringify(vals);
 
   // Reset state when page changes
   useEffect(() => {
     setImgFailed(false);
     setConfirmDelete(false);
     setFeedback(null);
-    if (!page) return;
+    setDirtySuspendedForSave(false);
+    if (!page) {
+      editBaselineRef.current = '';
+      onDirtyChange?.(false);
+      return;
+    }
+    const tagsStr = page.tags.join(', ');
+    const catsStr = page.categories.join(', ');
     setEditTitle(page.title);
     setEditSubtitle(page.subtitle);
     setEditNamespace(page.namespace);
     setEditContent(page.content);
     setEditSummary('');
-    setEditTags(page.tags.join(', '));
-    setEditCategories(page.categories.join(', '));
+    setEditTags(tagsStr);
+    setEditCategories(catsStr);
     setEditStatus(page.status);
     setEditInfoboxTitle(page.infoboxTitle);
     setEditInfoboxType(page.infoboxType);
@@ -168,6 +204,23 @@ export function WikiBrowserWindow({
     setEditInfoboxEra(page.infoboxEra);
     setEditInfoboxCode(page.infoboxCode);
     setEditInfoboxBanner(page.infoboxBanner);
+    editBaselineRef.current = makeEditSnapshot({
+      title: page.title,
+      subtitle: page.subtitle,
+      namespace: page.namespace,
+      content: page.content,
+      tags: tagsStr,
+      categories: catsStr,
+      status: page.status,
+      infoboxTitle: page.infoboxTitle,
+      infoboxType: page.infoboxType,
+      infoboxStatus: page.infoboxStatus,
+      infoboxOrigin: page.infoboxOrigin,
+      infoboxEra: page.infoboxEra,
+      infoboxCode: page.infoboxCode,
+      infoboxBanner: page.infoboxBanner,
+    });
+    onDirtyChange?.(false);
 
     if (
       page.status !== 'draft' &&
@@ -177,6 +230,37 @@ export function WikiBrowserWindow({
       void incrementPageView(page);
     }
   }, [page?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Notify parent when editor has unsaved changes
+  const isEditDirty =
+    Boolean(page && editBaselineRef.current) &&
+    !dirtySuspendedForSave &&
+    makeEditSnapshot({
+      title: editTitle,
+      subtitle: editSubtitle,
+      namespace: editNamespace,
+      content: editContent,
+      tags: editTags,
+      categories: editCategories,
+      status: editStatus,
+      infoboxTitle: editInfoboxTitle,
+      infoboxType: editInfoboxType,
+      infoboxStatus: editInfoboxStatus,
+      infoboxOrigin: editInfoboxOrigin,
+      infoboxEra: editInfoboxEra,
+      infoboxCode: editInfoboxCode,
+      infoboxBanner: editInfoboxBanner,
+    }) !== editBaselineRef.current;
+
+  useEffect(() => {
+    onDirtyChange?.(isEditDirty);
+  }, [isEditDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
 
   // Load user's vote for this page
   useEffect(() => {
@@ -249,6 +333,28 @@ export function WikiBrowserWindow({
       );
     });
   }, [page, allPages]);
+
+  const recentPages = useMemo(() => {
+    const getMs = (ts?: { toMillis?: () => number; toDate?: () => Date } | null) => {
+      if (!ts) return 0;
+      if (typeof ts.toMillis === 'function') return ts.toMillis();
+      if (typeof ts.toDate === 'function') return ts.toDate().getTime();
+      return 0;
+    };
+    return [...allPages]
+      .filter((p) => p.status !== 'draft')
+      .sort((a, b) => getMs(b.updatedAt) - getMs(a.updatedAt))
+      .slice(0, 6);
+  }, [allPages]);
+
+  const popularPages = useMemo(
+    () =>
+      [...allPages]
+        .filter((p) => p.status !== 'draft')
+        .sort((a, b) => b.viewsCount - a.viewsCount)
+        .slice(0, 6),
+    [allPages]
+  );
 
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -339,9 +445,28 @@ export function WikiBrowserWindow({
         },
         editStatus !== page.status ? 'status' : 'edit'
       );
+      editBaselineRef.current = makeEditSnapshot({
+        title: editTitle,
+        subtitle: editSubtitle,
+        namespace: editNamespace,
+        content: editContent,
+        tags: editTags,
+        categories: editCategories,
+        status: editStatus,
+        infoboxTitle: editInfoboxTitle,
+        infoboxType: editInfoboxType,
+        infoboxStatus: editInfoboxStatus,
+        infoboxOrigin: editInfoboxOrigin,
+        infoboxEra: editInfoboxEra,
+        infoboxCode: editInfoboxCode,
+        infoboxBanner: editInfoboxBanner,
+      });
+      setDirtySuspendedForSave(true);
+      onDirtyChange?.(false);
       setEditSummary('');
       setTab('read');
       showToast('Revisão publicada com sucesso.');
+      window.setTimeout(() => setDirtySuspendedForSave(false), 300);
     } finally {
       setSaving(false);
     }
@@ -460,6 +585,70 @@ export function WikiBrowserWindow({
     if (!canDelete) return;
     await deleteWikiPage(page.id);
     onPageDeleted();
+  };
+
+  const handleRandomPage = () => {
+    const candidates = allPages.filter((p) => p.id !== page.id && p.status !== 'draft');
+    if (candidates.length === 0) {
+      showToast('Nenhuma outra página publicada disponível.');
+      return;
+    }
+    const picked = candidates[Math.floor(Math.random() * candidates.length)];
+    onNavigatePage(picked.id);
+  };
+
+  const handleCopyWikiLink = async () => {
+    try {
+      await navigator.clipboard.writeText(`[[${page.slug}|${page.title}]]`);
+      showToast('Link interno [[slug|título]] copiado.');
+    } catch {
+      showToast('Não foi possível copiar automaticamente.');
+    }
+  };
+
+  const handleDownloadSource = () => {
+    const safeName = page.slug.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64) || 'pagina';
+    const blob = new Blob([page.content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeName}.wikitext`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`Exportado como ${safeName}.wikitext`);
+  };
+
+  const handleCloneToDraft = async () => {
+    if (!isLoggedInEditor || isAccountRestricted) return;
+    setSaving(true);
+    try {
+      const rand = Math.random().toString(36).slice(2, 6);
+      const baseSlug = page.slug.includes(':') ? page.slug.split(':')[1] : page.slug;
+      const newPageId = await createWikiPage(user, {
+        slugInput: slugify(`rascunho:copia-${baseSlug}-${rand}`),
+        namespace: 'rascunho',
+        title: truncate(`${page.title} (Cópia)`, BLUEPRINT_LIMITS.titleMax),
+        subtitle: page.subtitle,
+        summary: truncate(`Clonado de ${page.slug}`, BLUEPRINT_LIMITS.summaryMax),
+        content: page.content,
+        infoboxTitle: page.infoboxTitle,
+        infoboxType: page.infoboxType,
+        infoboxStatus: page.infoboxStatus,
+        infoboxOrigin: page.infoboxOrigin,
+        infoboxEra: page.infoboxEra,
+        infoboxCode: '',
+        infoboxBanner: page.infoboxBanner,
+        tags: page.tags,
+        categories: page.categories,
+        status: 'draft',
+      });
+      showToast('Cópia criada em rascunho.');
+      onNavigatePage(newPageId);
+    } catch {
+      showToast('Não foi possível clonar a página agora.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   const formatTimestamp = (ts?: { toDate?: () => Date } | null) => {
@@ -746,7 +935,7 @@ export function WikiBrowserWindow({
       >
         {tab === 'read' && (
           <div className="mx-auto flex max-w-6xl flex-col gap-8 lg:flex-row lg:items-start">
-            <article className="min-w-0 flex-1">
+            <article data-ctx-page-id={page.id} className="min-w-0 flex-1">
               {/* Quiet Unboxed Metadata */}
               <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
                 <span>{NAMESPACE_LABELS[page.namespace] || page.namespace}</span>
@@ -857,7 +1046,9 @@ export function WikiBrowserWindow({
               <WikiRenderer
                 source={page.content}
                 allPages={allPages}
+                currentPage={page}
                 onNavigateSlug={onNavigateSlug}
+                onOpenTalk={page.status !== 'draft' ? () => setTab('talk') : undefined}
               />
 
               {/* Categories & Tags Footer (Zero-pill clean typography) */}
@@ -878,11 +1069,23 @@ export function WikiBrowserWindow({
                     {page.tags.map((t) => `#${t}`).join('  ')}
                   </p>
                 )}
-                <p>
-                  Última revisão em{' '}
-                  <span className="tabular-nums">{formatTimestamp(page.updatedAt)}</span> por{' '}
-                  {page.lastEditorName}
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <p>
+                    Última revisão em{' '}
+                    <span className="tabular-nums">{formatTimestamp(page.updatedAt)}</span> por{' '}
+                    {page.lastEditorName}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      articleScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+                    }
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-sky-700 hover:bg-sky-50 dark:text-sky-300 dark:hover:bg-sky-900/30"
+                  >
+                    <ArrowUp className="h-3 w-3" />
+                    Voltar ao topo
+                  </button>
+                </div>
               </footer>
             </article>
 
@@ -983,6 +1186,7 @@ export function WikiBrowserWindow({
                       <li key={b.id}>
                         <button
                           type="button"
+                          data-ctx-page-id={b.id}
                           onClick={() => onNavigatePage(b.id)}
                           className="text-left text-sky-700 hover:underline dark:text-sky-300"
                         >
@@ -992,6 +1196,115 @@ export function WikiBrowserWindow({
                     ))}
                   </ul>
                 )}
+              </div>
+
+              {/* Wikidot Page Tools */}
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-900/50">
+                <h3 className="mb-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  Ferramentas Wikidot
+                </h3>
+                <div className="grid grid-cols-1 gap-1 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyWikiLink()}
+                    className="inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition-colors hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    <Link2 className="h-3.5 w-3.5 text-sky-500" />
+                    Copiar [[wikilink]]
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRandomPage}
+                    className="inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition-colors hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    <Shuffle className="h-3.5 w-3.5 text-indigo-500" />
+                    Página aleatória
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadSource}
+                    className="inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition-colors hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    <Download className="h-3.5 w-3.5 text-emerald-500" />
+                    Exportar .wikitext
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition-colors hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    <Printer className="h-3.5 w-3.5 text-slate-500" />
+                    Imprimir página
+                  </button>
+                  {isLoggedInEditor && !isAccountRestricted && (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => void handleCloneToDraft()}
+                      className="inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition-colors hover:bg-slate-200/70 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-800"
+                    >
+                      <CopyPlus className="h-3.5 w-3.5 text-amber-500" />
+                      Clonar para rascunho
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* WikiWiki MenuBar: Recentes & Populares */}
+              <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-900/50">
+                <div className="grid grid-cols-2 border-b border-slate-200 bg-slate-100/80 text-[11px] font-semibold dark:border-slate-800 dark:bg-slate-900">
+                  <button
+                    type="button"
+                    onClick={() => setRailActivityTab('recent')}
+                    className={`inline-flex items-center justify-center gap-1 py-2 transition-colors ${
+                      railActivityTab === 'recent'
+                        ? 'border-b-2 border-sky-600 bg-white text-sky-700 dark:border-sky-400 dark:bg-slate-950/60 dark:text-sky-300'
+                        : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <Clock className="h-3 w-3" />
+                    Recentes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRailActivityTab('popular')}
+                    className={`inline-flex items-center justify-center gap-1 py-2 transition-colors ${
+                      railActivityTab === 'popular'
+                        ? 'border-b-2 border-amber-500 bg-white text-amber-700 dark:border-amber-400 dark:bg-slate-950/60 dark:text-amber-300'
+                        : 'text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <Flame className="h-3 w-3" />
+                    Populares
+                  </button>
+                </div>
+                <ul className="divide-y divide-slate-200/70 px-3 py-1.5 text-xs dark:divide-slate-800">
+                  {(railActivityTab === 'recent' ? recentPages : popularPages).map((item) => (
+                    <li
+                      key={`rail-${railActivityTab}-${item.id}`}
+                      className="flex items-center justify-between gap-2 py-1.5"
+                    >
+                      <button
+                        type="button"
+                        data-ctx-page-id={item.id}
+                        onClick={() => onNavigatePage(item.id)}
+                        className="min-w-0 truncate text-left text-sky-700 hover:underline dark:text-sky-300"
+                      >
+                        {item.title}
+                      </button>
+                      <span className="shrink-0 font-mono-wiki text-[10px] text-slate-400 tabular-nums">
+                        {railActivityTab === 'recent'
+                          ? item.updatedAt && typeof item.updatedAt.toDate === 'function'
+                            ? item.updatedAt.toDate().toLocaleDateString('pt-BR', {
+                                day: '2-digit',
+                                month: '2-digit',
+                              })
+                            : 'hoje'
+                          : `${item.viewsCount}v`}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               </div>
 
               {canDelete && (

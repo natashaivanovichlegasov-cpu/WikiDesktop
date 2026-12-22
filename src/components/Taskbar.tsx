@@ -7,6 +7,7 @@ import {
   Sun,
   Moon,
   Search,
+  Activity,
 } from 'lucide-react';
 import { ASSETS } from '../lib/assets';
 import type { DesktopWindowState, ThemeMode } from '../types/wiki';
@@ -22,7 +23,9 @@ interface TaskbarProps {
   ) => void;
   onTaskbarWindowClick: (id: string) => void;
   onShowAllWindows: () => void;
+  onOpenTaskManager: () => void;
   onToggleTheme: () => void;
+  dirtyWindowIds?: string[];
 }
 
 export function Taskbar({
@@ -34,7 +37,9 @@ export function Taskbar({
   onToggleMenu,
   onTaskbarWindowClick,
   onShowAllWindows,
+  onOpenTaskManager,
   onToggleTheme,
+  dirtyWindowIds = [],
 }: TaskbarProps) {
   const [now, setNow] = useState(() => new Date());
 
@@ -57,7 +62,10 @@ export function Taskbar({
     'inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-sky-400';
 
   return (
-    <footer className="taskbar fixed right-0 bottom-0 left-0 z-[900] flex h-12 items-center justify-between gap-2 border-t border-slate-300/70 bg-slate-100/90 px-2.5 text-slate-800 backdrop-blur-xl dark:border-slate-800/90 dark:bg-slate-950/90 dark:text-slate-100">
+    <footer
+      data-ctx-taskbar="true"
+      className="taskbar fixed right-0 bottom-0 left-0 z-[900] flex h-12 items-center justify-between gap-2 border-t border-slate-300/70 bg-slate-100/90 px-2.5 text-slate-800 backdrop-blur-xl dark:border-slate-800/90 dark:bg-slate-950/90 dark:text-slate-100"
+    >
       <div className="taskbar-left flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
         <button
           id="startBtn"
@@ -142,12 +150,14 @@ export function Taskbar({
         >
           {windows.map((w) => {
             const focused = !w.minimized && activeWindowId === w.id;
+            const isDirty = dirtyWindowIds.includes(w.id);
             return (
               <button
                 key={w.id}
                 type="button"
+                data-ctx-taskbar-win={w.id}
                 onClick={() => onTaskbarWindowClick(w.id)}
-                title={w.title}
+                title={isDirty ? `${w.title} (alterações não salvas)` : w.title}
                 className={`inline-flex h-8 max-w-[160px] shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium whitespace-nowrap transition-colors ${
                   focused
                     ? 'border-sky-500/40 bg-sky-500/15 text-sky-900 dark:border-sky-400/35 dark:bg-sky-500/20 dark:text-sky-100'
@@ -156,6 +166,12 @@ export function Taskbar({
                     : 'border-slate-300/70 bg-white/70 text-slate-700 hover:bg-white dark:border-slate-700/60 dark:bg-slate-900/70 dark:text-slate-200 dark:hover:bg-slate-800'
                 }`}
               >
+                {isDirty && (
+                  <span
+                    aria-label="Alterações não salvas"
+                    className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
+                  />
+                )}
                 <span className="truncate">{w.title}</span>
               </button>
             );
@@ -163,12 +179,23 @@ export function Taskbar({
         </div>
 
         <button
+          id="taskManagerBtn"
+          type="button"
+          title="Gerenciador de Tarefas (Ctrl+Shift+Esc)"
+          aria-label="Gerenciador de Tarefas"
+          onClick={onOpenTaskManager}
+          className="ml-auto inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-sky-600 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-sky-400"
+        >
+          <Activity className="h-4 w-4" />
+        </button>
+
+        <button
           id="showAllBtn"
           type="button"
           title="Mostrar todas as janelas"
           aria-label="Mostrar todas as janelas"
           onClick={onShowAllWindows}
-          className="show-all-windows ml-auto inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+          className="show-all-windows inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
         >
           <Layers className="h-4 w-4" />
         </button>

@@ -63,6 +63,8 @@ import {
   updateExtensionApp,
   type JsonDocItem,
 } from '../services/fileSystemService';
+import { UserAvatar } from './UserAvatar';
+import { UserAvatarEditor } from './UserAvatarEditor';
 import { fetchContributors, updatePublicBio } from '../services/wikiService';
 import { OsExplorerChrome, type BreadcrumbItem } from './OsExplorerChrome';
 
@@ -1618,8 +1620,9 @@ export function UnifiedFileExplorerWindow({
         )}
 
         {activePanelLeaf === 'user:perfil' && (
-          <div className="max-w-xl space-y-3 p-5 md:p-6">
+          <div className="max-w-xl space-y-4 p-5 md:p-6">
             <h3 className="text-sm font-semibold">Perfil público de editor</h3>
+            <UserAvatarEditor user={user} publicUser={publicUser} />
             <form onSubmit={(e) => void handleSaveProfile(e)} className="space-y-3">
               <input
                 type="text"
@@ -1806,18 +1809,13 @@ export function UnifiedFileExplorerWindow({
         {activePanelLeaf === 'user:conta' && (
           <div className="max-w-lg space-y-4 p-5 md:p-6">
             <div className="flex items-center gap-3">
-              {publicUser?.photoURL ? (
-                <img
-                  src={publicUser.photoURL}
-                  alt={publicUser.displayName}
-                  referrerPolicy="no-referrer"
-                  className="h-12 w-12 rounded-full object-cover"
-                />
-              ) : (
-                <div className="flex h-12 w-12 items-center justify-center rounded-full bg-sky-600 text-base font-semibold text-white">
-                  {(publicUser?.displayName || 'C').charAt(0).toUpperCase()}
-                </div>
-              )}
+              <UserAvatar
+                uid={user.uid}
+                fallbackUrl={publicUser?.photoURL}
+                displayName={publicUser?.displayName || 'Colaborador'}
+                className="h-12 w-12"
+                textClassName="text-base"
+              />
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold">
                   {publicUser?.displayName || 'Colaborador'}
@@ -1873,18 +1871,13 @@ export function UnifiedFileExplorerWindow({
                     key={u.uid}
                     className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-900/50"
                   >
-                    {u.photoURL ? (
-                      <img
-                        src={u.photoURL}
-                        alt={u.displayName}
-                        referrerPolicy="no-referrer"
-                        className="h-11 w-11 shrink-0 rounded-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-sky-600 text-sm font-semibold text-white">
-                        {u.displayName.charAt(0).toUpperCase()}
-                      </div>
-                    )}
+                    <UserAvatar
+                      uid={u.uid}
+                      fallbackUrl={u.photoURL}
+                      displayName={u.displayName}
+                      className="h-11 w-11"
+                      textClassName="text-sm"
+                    />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <p className="truncate text-sm font-semibold">{u.displayName}</p>

@@ -162,4 +162,12 @@ export const DEFAULT_DESKTOP_SHORTCUTS: DesktopShortcutDef[] = [
     defaultX: 240,
     defaultY: 444,
   },
+  {
+    id: 'task-manager',
+    label: 'Gerenc. Tarefas',
+    icon: 'activity',
+    actionKind: 'taskmanager',
+    defaultX: 346,
+    defaultY: 28,
+  },
 ];
