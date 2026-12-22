@@ -2,6 +2,7 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import { REPO_SOURCES, searchRepositories } from './server/repoExplorer';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -439,6 +440,50 @@ async function startServer() {
     }
 
     res.json({ ...payload, cached: false });
+  });
+
+  app.get('/api/repos/sources', (_req, res) => {
+    res.json({ sources: REPO_SOURCES });
+  });
+
+  app.get('/api/repos/search', async (req, res) => {
+    const rawQuery = typeof req.query.q === 'string' ? req.query.q : '';
+    const reposParam = typeof req.query.repo === 'string' ? req.query.repo : 'all';
+    const yearFromRaw = Number(req.query.yearFrom);
+    const yearToRaw = Number(req.query.yearTo);
+    const limitRaw = Number(req.query.limit);
+    const oaOnly = req.query.oaOnly === '1' || req.query.oaOnly === 'true';
+    const fresh = req.query.fresh === '1' || req.query.fresh === 'true';
+
+    const yearFrom =
+      Number.isFinite(yearFromRaw) && yearFromRaw >= 1500 && yearFromRaw <= 2100
+        ? Math.floor(yearFromRaw)
+        : null;
+    const yearTo =
+      Number.isFinite(yearToRaw) && yearToRaw >= 1500 && yearToRaw <= 2100
+        ? Math.floor(yearToRaw)
+        : null;
+    const limit =
+      Number.isFinite(limitRaw) && limitRaw >= 1 ? Math.min(80, Math.floor(limitRaw)) : 60;
+
+    try {
+      const payload = await searchRepositories({
+        query: rawQuery,
+        reposParam,
+        yearFrom,
+        yearTo,
+        oaOnly,
+        limit,
+        fresh,
+      });
+      res.json(payload);
+    } catch (err) {
+      if (err instanceof Error && err.message === 'INVALID_REPO') {
+        res.status(400).json({ error: 'Repositório científico inválido.' });
+        return;
+      }
+      res.status(502).json({ error: 'Não foi possível consultar os repositórios científicos.' });
+    }
   });
 
   if (!IS_PROD) {

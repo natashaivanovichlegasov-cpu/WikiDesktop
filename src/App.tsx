@@ -24,6 +24,7 @@ import {
   LogOut,
   Image as ImageIcon,
   Newspaper,
+  Library,
 } from 'lucide-react';
 import {
   auth,
@@ -95,6 +96,7 @@ import { PrivacyComplianceWindow } from './components/PrivacyComplianceWindow';
 import { UserManagementWindow } from './components/UserManagementWindow';
 import { PaintEditorWindow } from './components/PaintEditorWindow';
 import { NewsImporterWindow } from './components/NewsImporterWindow';
+import { RepoExplorerWindow } from './components/RepoExplorerWindow';
 import {
   COOKIE_LEGACY_KEY,
   getStoredPrivacyConsent,
@@ -120,6 +122,8 @@ function shortcutIcon(kind: DesktopShortcutDef['icon']) {
       return <ImageIcon className="h-6 w-6 text-cyan-300" />;
     case 'newspaper':
       return <Newspaper className="h-6 w-6 text-rose-300" />;
+    case 'library':
+      return <Library className="h-6 w-6 text-indigo-300" />;
     case 'users':
       return <Users className="h-6 w-6 text-slate-200" />;
     case 'settings':
@@ -149,6 +153,8 @@ function windowIcon(kind: WindowKind) {
       return <ImageIcon className="h-3.5 w-3.5" />;
     case 'news':
       return <Newspaper className="h-3.5 w-3.5" />;
+    case 'repos':
+      return <Library className="h-3.5 w-3.5" />;
     case 'settings':
       return <Settings className="h-3.5 w-3.5" />;
     case 'newpage':
@@ -555,6 +561,7 @@ function DesktopOSApp() {
           sandbox: { title: 'Laboratório Wikitext', w: Math.min(920, vw - 100), h: Math.min(560, vh - 72) },
           paint: { title: 'Editor de Imagens (JSON)', w: Math.min(1120, vw - 64), h: Math.min(700, vh - 48) },
           news: { title: 'Notícias Recentes — Importador', w: Math.min(1040, vw - 80), h: Math.min(680, vh - 52) },
+          repos: { title: 'Explorador Científico — Repositórios', w: Math.min(1120, vw - 64), h: Math.min(700, vh - 48) },
           settings: { title: 'Configurações do Desktop', w: Math.min(700, vw - 120), h: Math.min(560, vh - 72) },
           newpage: { title: 'Nova Página', w: Math.min(1040, vw - 80), h: Math.min(660, vh - 56) },
           dbbrowser: { title: 'Banco Firebase — Administração', w: Math.min(980, vw - 100), h: Math.min(620, vh - 60) },
@@ -1067,6 +1074,15 @@ function DesktopOSApp() {
 
             {win.kind === 'news' && (
               <NewsImporterWindow
+                user={user}
+                publicUser={publicUser}
+                existingPages={allAccessiblePages}
+                onOpenPage={(pageId) => openWindow('wiki', { pageId })}
+              />
+            )}
+
+            {win.kind === 'repos' && (
+              <RepoExplorerWindow
                 user={user}
                 publicUser={publicUser}
                 existingPages={allAccessiblePages}

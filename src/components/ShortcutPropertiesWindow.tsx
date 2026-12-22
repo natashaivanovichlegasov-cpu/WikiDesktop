@@ -16,6 +16,7 @@ import {
   ShieldAlert,
   Image as ImageIcon,
   Newspaper,
+  Library,
 } from 'lucide-react';
 import type { DesktopShortcutDef } from '../types/wiki';
 
@@ -53,6 +54,8 @@ const SHORTCUT_DESCRIPTIONS: Record<string, string> = {
     'Abre o Editor de Imagens para desenhar, redimensionar, importar/exportar arquivos JSON (wazzima-paint-json/v1) e anexá-los ao banco de dados para uso nos artigos.',
   'news-importer':
     'Consulta feeds públicos em tempo real (Google Notícias, G1, Agência Brasil, BBC Brasil, CNN Brasil e Tecnoblog) e importa notícias recentes e atuais diretamente como artigos da wiki.',
+  'repo-explorer':
+    'Explora e importa artigos científicos de 14 repositórios abertos (Crossref, arXiv, Europe PMC, DOAJ, Zenodo, PLOS, HAL, DataCite, PubMed, OpenAIRE, ERIC, INSPIRE-HEP, NASA NTRS e World Bank) com citações prontas em ABNT, APA, Vancouver, MLA, Chicago e BibTeX.',
 };
 
 const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
@@ -63,6 +66,7 @@ const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
   sandbox: 'Laboratório Wikitext',
   paint: 'Editor de Imagens (JSON)',
   news: 'Central de Notícias Recentes',
+  repos: 'Explorador de Repositórios Científicos',
   settings: 'Configurações da Wiki',
   newpage: 'Criador de Nova Página',
   dbbrowser: 'Navegador Firebase (.json)',
@@ -90,6 +94,8 @@ function renderLargeIcon(kind: DesktopShortcutDef['icon']) {
       return <ImageIcon className="h-6 w-6 text-cyan-500" />;
     case 'newspaper':
       return <Newspaper className="h-6 w-6 text-rose-500" />;
+    case 'library':
+      return <Library className="h-6 w-6 text-indigo-500" />;
     case 'users':
       return <Users className="h-6 w-6 text-slate-600 dark:text-slate-300" />;
     case 'settings':

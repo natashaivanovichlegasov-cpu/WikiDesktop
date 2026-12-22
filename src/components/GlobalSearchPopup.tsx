@@ -348,6 +348,16 @@ export function GlobalSearchPopup({
         onSelect: () => launch('news'),
       },
       {
+        id: 'sys-repos',
+        title: 'Explorador Científico (Repositórios)',
+        subtitle: 'Pesquisar artigos em 14 repositórios acadêmicos com citações ABNT/APA/BibTeX',
+        typeLabel: 'Ferramenta',
+        category: 'sistema',
+        keywords: 'repositorios cientificos academico artigos arxiv crossref pubmed doaj zenodo scielo doi bibtex abnt',
+        icon: 'tool',
+        onSelect: () => launch('repos'),
+      },
+      {
         id: 'sys-newpage',
         title: 'Criar Nova Página',
         subtitle: 'Publicar novo verbete ou rascunho no Wiki Desktop',

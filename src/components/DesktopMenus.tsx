@@ -18,6 +18,7 @@ import {
   FolderOpen,
   Image as ImageIcon,
   Newspaper,
+  Library,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -193,6 +194,14 @@ export function DesktopMenus({
             >
               <Newspaper className="h-4 w-4 text-rose-500" />
               <span>Importar Notícias Recentes</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('repos')}
+              className={itemClass}
+            >
+              <Library className="h-4 w-4 text-indigo-500" />
+              <span>Explorador Científico (Repositórios)</span>
             </button>
             <button
               type="button"
@@ -457,6 +466,14 @@ export function DesktopMenus({
             >
               <Newspaper className="h-4 w-4 text-rose-500" />
               <span>Importar Notícias Recentes</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('repos')}
+              className={itemClass}
+            >
+              <Library className="h-4 w-4 text-indigo-500" />
+              <span>Explorador Científico (Repositórios)</span>
             </button>
             <button
               type="button"

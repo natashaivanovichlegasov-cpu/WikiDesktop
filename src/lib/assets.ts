@@ -154,4 +154,12 @@ export const DEFAULT_DESKTOP_SHORTCUTS: DesktopShortcutDef[] = [
     defaultX: 240,
     defaultY: 340,
   },
+  {
+    id: 'repo-explorer',
+    label: 'Repositórios',
+    icon: 'library',
+    actionKind: 'repos',
+    defaultX: 240,
+    defaultY: 444,
+  },
 ];
