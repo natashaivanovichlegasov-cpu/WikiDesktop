@@ -34,6 +34,7 @@ import {
   reconnectFirestore,
 } from './lib/firebase';
 import { DEFAULT_DESKTOP_SHORTCUTS, WALLPAPERS } from './lib/assets';
+import { parseWikiDeepLink } from './lib/wikiDiff';
 import {
   seedInitialExtensionsIfMissing,
   subscribeExtensions,
@@ -64,6 +65,7 @@ import {
 } from './services/governanceService';
 import { subscribeWikiImages } from './services/wikiImagesService';
 import { WikiImagesProvider } from './contexts/WikiImagesContext';
+import { isAdminOnlyWikiCategory } from './lib/wikiCategories';
 import type {
   AppNotification,
   DesktopShortcutDef,
@@ -76,6 +78,7 @@ import type {
   WallpaperId,
   WikiBot,
   WikiImageAsset,
+  WikiNamespace,
   WikiPage,
   WikiTemplate,
   WindowKind,
@@ -247,6 +250,8 @@ function DesktopOSApp() {
   const [pendingCloseIds, setPendingCloseIds] = useState<string[] | null>(null);
   const [newPageHint, setNewPageHint] = useState<string>('');
   const [newPageTemplate, setNewPageTemplate] = useState<WikiTemplate | null>(null);
+  const [newPageCategory, setNewPageCategory] = useState<string>('');
+  const [newPageNamespace, setNewPageNamespace] = useState<WikiNamespace | undefined>(undefined);
 
   const zCounterRef = useRef(100);
   const initialWindowOpenedRef = useRef(false);
@@ -374,6 +379,8 @@ function DesktopOSApp() {
         setNotifications([]);
         setWindows([]);
         setNewPageTemplate(null);
+        setNewPageCategory('');
+        setNewPageNamespace(undefined);
         setExtBootStatus('idle');
         setExtBootReport(null);
         setExtBootProgress({ loaded: 0, total: 0, currentName: '' });
@@ -465,8 +472,23 @@ function DesktopOSApp() {
         setDataLoading(false);
         if (!initialWindowOpenedRef.current && list.length > 0) {
           initialWindowOpenedRef.current = true;
-          const home = list.find((p) => p.slug === 'inicio') ?? list[0];
-          openWindow('wiki', { pageId: home.id });
+          const deepLink = parseWikiDeepLink(
+            typeof window !== 'undefined' ? window.location.search : ''
+          );
+          const deepTarget = deepLink
+            ? list.find((p) => p.id === deepLink.pageId || p.slug === deepLink.pageId)
+            : undefined;
+          if (deepTarget && deepLink) {
+            openWindow('wiki', {
+              pageId: deepTarget.id,
+              initialTab: deepLink.tab ?? 'read',
+              initialDiffRev: deepLink.diffRev,
+              initialDiffBase: deepLink.baseRev,
+            });
+          } else {
+            const home = list.find((p) => p.slug === 'inicio') ?? list[0];
+            openWindow('wiki', { pageId: home.id });
+          }
         }
       },
       () => setDataLoading(false)
@@ -525,16 +547,27 @@ function DesktopOSApp() {
       opts?: {
         pageId?: string;
         initialTab?: 'read' | 'talk' | 'edit' | 'history' | 'source';
+        initialDiffRev?: number;
+        initialDiffBase?: number;
         explorerFilter?: 'all' | 'categories' | 'tags' | 'drafts' | 'watchlist';
         slugHint?: string;
         initialPath?: string;
         shortcutId?: string;
         template?: WikiTemplate | null;
+        initialCategory?: string;
+        initialNamespace?: WikiNamespace;
       }
     ) => {
       if (opts?.slugHint !== undefined) setNewPageHint(opts.slugHint);
       if (kind === 'newpage') {
         setNewPageTemplate(opts?.template ?? null);
+        const safeInitialCat =
+          opts?.initialCategory &&
+          (canManageUsers || !isAdminOnlyWikiCategory(opts.initialCategory))
+            ? opts.initialCategory
+            : '';
+        setNewPageCategory(safeInitialCat);
+        setNewPageNamespace(opts?.initialNamespace);
       }
       const nextZ = ++zCounterRef.current;
 
@@ -617,6 +650,9 @@ function DesktopOSApp() {
                     title,
                     pageId: targetPage?.id ?? opts?.pageId ?? w.pageId,
                     initialTab: opts?.initialTab ?? 'read',
+                    initialDiffRev: opts?.initialDiffRev,
+                    initialDiffBase: opts?.initialDiffBase,
+                    openedAt: Date.now(),
                     minimized: false,
                     zIndex: nextZ,
                   }
@@ -632,6 +668,9 @@ function DesktopOSApp() {
                     title,
                     pageId: targetPage?.id ?? opts?.pageId ?? w.pageId,
                     initialTab: opts?.initialTab ?? 'read',
+                    initialDiffRev: opts?.initialDiffRev,
+                    initialDiffBase: opts?.initialDiffBase,
+                    openedAt: Date.now(),
                     minimized: false,
                     zIndex: nextZ,
                   }
@@ -701,6 +740,8 @@ function DesktopOSApp() {
           maximized: vw < 768,
           pageId: pageObj?.id ?? opts?.pageId,
           initialTab: opts?.initialTab ?? 'read',
+          initialDiffRev: opts?.initialDiffRev,
+          initialDiffBase: opts?.initialDiffBase,
           explorerFilter: opts?.explorerFilter ?? 'all',
           initialPath: resolvedPath,
           shortcutId: effectiveKind === 'properties' ? opts?.shortcutId : undefined,
@@ -710,7 +751,7 @@ function DesktopOSApp() {
         return [...prev, newWin];
       });
     },
-    [allAccessiblePages, pages]
+    [allAccessiblePages, pages, canManageUsers]
   );
 
   // Global Ctrl+Shift+Esc shortcut to open/focus Task Manager (Windows hotkey)
@@ -1214,6 +1255,9 @@ function DesktopOSApp() {
                 templates={templates}
                 watchlistIds={privateUser?.watchlist ?? []}
                 initialTab={win.initialTab}
+                initialDiffRev={win.initialDiffRev}
+                initialDiffBase={win.initialDiffBase}
+                navSignal={win.openedAt}
                 onNavigatePage={(pageId) => {
                   const p = allAccessiblePages.find((x) => x.id === pageId);
                   setWindows((prev) =>
@@ -1243,6 +1287,9 @@ function DesktopOSApp() {
                     forceCloseWindowIds([win.id]);
                   }
                 }}
+                onOpenExplorerPath={(path) =>
+                  openWindow('filebrowser', { initialPath: path })
+                }
                 onDirtyChange={getDirtyCallback(win.id)}
               />
             )}
@@ -1287,13 +1334,18 @@ function DesktopOSApp() {
               <NewPageWindow
                 user={user}
                 publicUser={publicUser}
+                canManageUsers={canManageUsers}
                 allPages={allAccessiblePages}
                 templates={templates}
                 initialTemplate={newPageTemplate}
                 initialSlugHint={newPageHint}
+                initialCategory={newPageCategory}
+                initialNamespace={newPageNamespace}
                 onNavigateSlug={handleNavigateSlug}
                 onCreated={(pageId) => {
                   setNewPageTemplate(null);
+                  setNewPageCategory('');
+                  setNewPageNamespace(undefined);
                   forceCloseWindowIds([win.id]);
                   openWindow('wiki', { pageId });
                 }}
@@ -1303,6 +1355,8 @@ function DesktopOSApp() {
                     return;
                   }
                   setNewPageTemplate(null);
+                  setNewPageCategory('');
+                  setNewPageNamespace(undefined);
                   forceCloseWindowIds([win.id]);
                 }}
                 onDirtyChange={getDirtyCallback(win.id)}
@@ -1313,6 +1367,7 @@ function DesktopOSApp() {
               <UnifiedFileExplorerWindow
                 user={user}
                 isAdmin={isAdmin}
+                canManageUsers={canManageUsers}
                 publicUser={publicUser}
                 wallpaper={wallpaper}
                 theme={theme}
@@ -1329,8 +1384,15 @@ function DesktopOSApp() {
                     await runExtensionBoot();
                   })();
                 }}
-                onOpenWikiPage={(pageId) => openWindow('wiki', { pageId })}
-                onOpenNewPage={() => openWindow('newpage')}
+                onOpenWikiPage={(pageId, initialTab) =>
+                  openWindow('wiki', { pageId, initialTab })
+                }
+                onOpenNewPage={(opts) =>
+                  openWindow('newpage', {
+                    initialCategory: opts?.initialCategory,
+                    initialNamespace: opts?.initialNamespace,
+                  })
+                }
                 onOpenSandbox={() => openWindow('sandbox')}
                 onOpenSystemProperties={() => openWindow('properties')}
                 onChangeWallpaper={(wpId) => void handleChangeWallpaper(wpId)}
@@ -1530,7 +1592,11 @@ function DesktopOSApp() {
             const closingNewPage = pendingCloseIds.some(
               (id) => windows.find((w) => w.id === id)?.kind === 'newpage'
             );
-            if (closingNewPage) setNewPageTemplate(null);
+            if (closingNewPage) {
+              setNewPageTemplate(null);
+              setNewPageCategory('');
+              setNewPageNamespace(undefined);
+            }
             forceCloseWindowIds(pendingCloseIds);
           }
           setPendingCloseIds(null);

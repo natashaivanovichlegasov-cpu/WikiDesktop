@@ -32,6 +32,11 @@ import {
   slugify,
   truncate,
 } from '../lib/validation';
+import {
+  getNewlyMentionedUsers,
+  isValidMentionUid,
+  MENTION_NOTIFICATION_TITLE,
+} from '../lib/wikiMentions';
 import { INITIAL_SEED_PAGES } from '../lib/seedData';
 import type {
   AppNotification,
@@ -499,21 +504,59 @@ export function subscribeNotifications(
   );
 }
 
+let mentionableCache: { items: PublicUser[]; fetchedAt: number } | null = null;
+const publicProfileCache = new Map<string, { item: PublicUser | null; fetchedAt: number }>();
+const PUBLIC_USER_CACHE_TTL_MS = 60_000;
+
 export async function fetchContributors(): Promise<PublicUser[]> {
   const path = 'publicUsers';
   try {
     const q = query(
       collection(db, path),
       where('role', 'in', ['editor', 'bureaucrat', 'admin']),
-      limit(50)
+      limit(100)
     );
     const snap = await getDocs(q);
     const list: PublicUser[] = [];
     snap.forEach((d) => list.push(d.data() as PublicUser));
     list.sort((a, b) => (b.editsCount ?? 0) - (a.editsCount ?? 0));
+    mentionableCache = { items: list, fetchedAt: Date.now() };
+    for (const u of list) {
+      publicProfileCache.set(u.uid, { item: u, fetchedAt: Date.now() });
+    }
     return list;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+/** Cached list of registered contributors for @mention autocomplete and validation. */
+export async function fetchMentionableUsers(forceRefresh = false): Promise<PublicUser[]> {
+  if (
+    !forceRefresh &&
+    mentionableCache &&
+    Date.now() - mentionableCache.fetchedAt < PUBLIC_USER_CACHE_TTL_MS
+  ) {
+    return mentionableCache.items;
+  }
+  return fetchContributors();
+}
+
+/** Fetches a single public user profile with a short in-memory cache. */
+export async function fetchPublicUserProfile(uid: string): Promise<PublicUser | null> {
+  if (!isValidMentionUid(uid)) return null;
+  const cached = publicProfileCache.get(uid);
+  if (cached && Date.now() - cached.fetchedAt < PUBLIC_USER_CACHE_TTL_MS) {
+    return cached.item;
+  }
+  const path = `publicUsers/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'publicUsers', uid));
+    const item = snap.exists() ? (snap.data() as PublicUser) : null;
+    publicProfileCache.set(uid, { item, fetchedAt: Date.now() });
+    return item;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
   }
 }
 
@@ -612,6 +655,36 @@ export async function createWikiPage(
     editsCount: increment(1),
     updatedAt: serverTimestamp(),
   });
+
+  // Notify users referenced in the newly created published article
+  if (safeStatus !== 'draft') {
+    const candidates = getNewlyMentionedUsers(safeContent, '', user.uid);
+    if (candidates.length > 0) {
+      let validUids: Set<string> | null = null;
+      try {
+        const users = await fetchMentionableUsers();
+        validUids = new Set(users.map((u) => u.uid));
+      } catch {
+        validUids = null;
+      }
+      for (const target of candidates) {
+        if (validUids && !validUids.has(target.uid)) continue;
+        const notifId = makeSafeDocId('notif');
+        batch.set(doc(db, 'notifications', notifId), {
+          recipientId: target.uid,
+          actorName: editorName,
+          title: MENTION_NOTIFICATION_TITLE,
+          message: truncate(
+            `${editorName} fez referência a você no artigo "${safeTitle}".`,
+            BLUEPRINT_LIMITS.notificationMessageMax
+          ),
+          pageId,
+          read: false,
+          createdAt: serverTimestamp(),
+        });
+      }
+    }
+  }
 
   try {
     await batch.commit();
@@ -715,8 +788,45 @@ export async function updateWikiPage(
     updatedAt: serverTimestamp(),
   });
 
-  // Notify original author if another user edited their published page
-  if (existingPage.authorId !== user.uid && nextStatus !== 'draft') {
+  // Notify users newly referenced in this published article (or all mentions when publishing a draft)
+  const mentionedAuthor = new Set<string>();
+  if (nextStatus !== 'draft') {
+    const prevContentForDiff = existingPage.status === 'draft' ? '' : existingPage.content;
+    const candidates = getNewlyMentionedUsers(safeContent, prevContentForDiff, user.uid);
+    if (candidates.length > 0) {
+      let validUids: Set<string> | null = null;
+      try {
+        const users = await fetchMentionableUsers();
+        validUids = new Set(users.map((u) => u.uid));
+      } catch {
+        validUids = null;
+      }
+      for (const target of candidates) {
+        if (validUids && !validUids.has(target.uid)) continue;
+        mentionedAuthor.add(target.uid);
+        const notifId = makeSafeDocId('notif');
+        batch.set(doc(db, 'notifications', notifId), {
+          recipientId: target.uid,
+          actorName: editorName,
+          title: MENTION_NOTIFICATION_TITLE,
+          message: truncate(
+            `${editorName} fez referência a você no artigo "${safeTitle}".`,
+            BLUEPRINT_LIMITS.notificationMessageMax
+          ),
+          pageId,
+          read: false,
+          createdAt: serverTimestamp(),
+        });
+      }
+    }
+  }
+
+  // Notify original author if another user edited their published page (skip if already notified via mention)
+  if (
+    existingPage.authorId !== user.uid &&
+    nextStatus !== 'draft' &&
+    !mentionedAuthor.has(existingPage.authorId)
+  ) {
     const notifId = makeSafeDocId('notif');
     batch.set(doc(db, 'notifications', notifId), {
       recipientId: existingPage.authorId,

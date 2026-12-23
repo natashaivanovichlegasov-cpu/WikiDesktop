@@ -64,8 +64,23 @@ import {
   type PaintToolId,
   type WazzimaPaintProjectV1,
 } from '../lib/paintProject';
+import {
+  collectAvailableImageCategories,
+  DEFAULT_IMAGE_CATEGORY_ID,
+  formatDescriptionWithImageCategory,
+  getAssetCategory,
+  getAssetCleanDescription,
+  getImageCategoryBadgeClass,
+  getImageCategoryLabel,
+  normalizeImageCategoryId,
+  parseImageCategoryFromDescription,
+} from '../lib/imageCategories';
 import { isInternalSystemImageAsset } from '../lib/userAvatarJson';
-import { deleteWikiImageAsset, saveWikiImageAsset } from '../services/wikiImagesService';
+import {
+  deleteWikiImageAsset,
+  saveWikiImageAsset,
+  updateWikiImageCategory,
+} from '../services/wikiImagesService';
 import { useWikiImages } from '../contexts/WikiImagesContext';
 import type { PublicUser, WikiImageAsset } from '../types/wiki';
 
@@ -204,6 +219,8 @@ export function PaintEditorWindow({
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [showLibrary, setShowLibrary] = useState(false);
   const [libraryQuery, setLibraryQuery] = useState('');
+  const [libraryCategoryFilter, setLibraryCategoryFilter] = useState<string>('all');
+  const [updatingCategoryId, setUpdatingCategoryId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Resize modal state
@@ -218,6 +235,8 @@ export function PaintEditorWindow({
   const [showSaveModal, setShowSaveModal] = useState(false);
   const [saveTitle, setSaveTitle] = useState('Desenho_Wiki');
   const [saveDescription, setSaveDescription] = useState('');
+  const [saveCategory, setSaveCategory] = useState<string>(DEFAULT_IMAGE_CATEGORY_ID);
+  const [saveCustomCategory, setSaveCustomCategory] = useState('');
   const [savePublished, setSavePublished] = useState(true);
   const [saveAsNew, setSaveAsNew] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -776,6 +795,8 @@ export function PaintEditorWindow({
     setProjectTitle('Desenho_Wiki');
     setAttachedImageId(null);
     setSaveDescription('');
+    setSaveCategory(DEFAULT_IMAGE_CATEGORY_ID);
+    setSaveCustomCategory('');
     setSaveAsNew(false);
     setLastSavedSyntax(null);
     setUndoStack([]);
@@ -920,8 +941,11 @@ export function PaintEditorWindow({
       setProjectId(project.id);
       setProjectTitle(project.title);
       setAttachedImageId(linkedImageId);
+      const parsedDesc = parseImageCategoryFromDescription(description);
       setSaveTitle(project.title);
-      setSaveDescription(description);
+      setSaveDescription(parsedDesc.description);
+      setSaveCategory(parsedDesc.category);
+      setSaveCustomCategory('');
       setSaveAsNew(false);
       setCanvasWidth(canvas.width);
       setCanvasHeight(canvas.height);
@@ -1019,12 +1043,16 @@ export function PaintEditorWindow({
     try {
       const project = buildCurrentProject();
       const targetExistingId = attachedImageId && !saveAsNew ? attachedImageId : undefined;
+      const chosenCategory =
+        saveCategory === '__custom__'
+          ? normalizeImageCategoryId(saveCustomCategory)
+          : saveCategory;
       const result = await saveWikiImageAsset({
         actor: user,
         actorName: authorName,
         existingId: targetExistingId,
         title: saveTitle.trim(),
-        description: saveDescription.trim(),
+        description: formatDescriptionWithImageCategory(chosenCategory, saveDescription),
         published: savePublished,
         project,
         canvas: canvasRef.current,
@@ -1084,21 +1112,53 @@ export function PaintEditorWindow({
     }
   };
 
+  const handleQuickCategoryChange = async (asset: WikiImageAsset, nextCategory: string) => {
+    setUpdatingCategoryId(asset.imageId);
+    try {
+      await updateWikiImageCategory(
+        asset.imageId,
+        nextCategory,
+        getAssetCleanDescription(asset)
+      );
+      showToast(
+        'ok',
+        `Categoria de "${asset.title}" alterada para "${getImageCategoryLabel(nextCategory)}".`
+      );
+    } catch (err) {
+      showToast(
+        'err',
+        err instanceof Error ? err.message : 'Falha ao atualizar categoria da imagem.'
+      );
+    } finally {
+      setUpdatingCategoryId(null);
+    }
+  };
+
   const libraryWikiImages = useMemo(
     () => wikiImages.filter((img) => !isInternalSystemImageAsset(img)),
     [wikiImages]
   );
 
+  const libraryCategoryOptions = useMemo(
+    () => collectAvailableImageCategories(libraryWikiImages),
+    [libraryWikiImages]
+  );
+
   const filteredLibrary = useMemo(() => {
     const q = libraryQuery.trim().toLowerCase();
-    return libraryWikiImages.filter(
-      (img) =>
-        !q ||
+    return libraryWikiImages.filter((img) => {
+      const cat = getAssetCategory(img);
+      if (libraryCategoryFilter !== 'all' && cat !== libraryCategoryFilter) return false;
+      if (!q) return true;
+      const cleanDesc = getAssetCleanDescription(img).toLowerCase();
+      return (
         img.title.toLowerCase().includes(q) ||
-        img.description.toLowerCase().includes(q) ||
+        cleanDesc.includes(q) ||
+        getImageCategoryLabel(cat).toLowerCase().includes(q) ||
         img.imageId.toLowerCase().includes(q)
-    );
-  }, [libraryQuery, libraryWikiImages]);
+      );
+    });
+  }, [libraryQuery, libraryCategoryFilter, libraryWikiImages]);
 
   const zoomScale = zoomPercent / 100;
   const displayedW = Math.round(canvasWidth * zoomScale);
@@ -1625,7 +1685,7 @@ export function PaintEditorWindow({
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
-            <div className="border-b border-slate-200 p-2 dark:border-slate-800">
+            <div className="space-y-1.5 border-b border-slate-200 p-2 dark:border-slate-800">
               <input
                 type="search"
                 value={libraryQuery}
@@ -1633,16 +1693,46 @@ export function PaintEditorWindow({
                 placeholder="Buscar imagem anexada..."
                 className="w-full rounded-md border border-slate-300 bg-slate-50 px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
               />
+              <select
+                aria-label="Filtrar biblioteca por categoria"
+                value={libraryCategoryFilter}
+                onChange={(e) => setLibraryCategoryFilter(e.target.value)}
+                className="w-full rounded-md border border-slate-300 bg-slate-50 px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-950"
+              >
+                <option value="all">Todas as categorias ({libraryWikiImages.length})</option>
+                {libraryCategoryOptions.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.label} ({cat.count})
+                  </option>
+                ))}
+              </select>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto p-2">
               {filteredLibrary.length === 0 ? (
-                <p className="p-4 text-center text-xs text-slate-500 dark:text-slate-400">
-                  Nenhuma imagem JSON anexada ainda. Clique em “Anexar no Banco” para salvar este desenho.
-                </p>
+                <div className="space-y-2 p-4 text-center text-xs text-slate-500 dark:text-slate-400">
+                  <p>
+                    {libraryCategoryFilter !== 'all'
+                      ? `Nenhuma imagem na categoria "${getImageCategoryLabel(
+                          libraryCategoryFilter
+                        )}".`
+                      : 'Nenhuma imagem JSON anexada ainda. Clique em “Anexar no Banco” para salvar este desenho.'}
+                  </p>
+                  {libraryCategoryFilter !== 'all' && (
+                    <button
+                      type="button"
+                      onClick={() => setLibraryCategoryFilter('all')}
+                      className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      Mostrar todas
+                    </button>
+                  )}
+                </div>
               ) : (
                 <ul className="space-y-2">
                   {filteredLibrary.map((asset) => {
                     const canEdit = canManageAll || asset.authorId === user.uid;
+                    const catId = getAssetCategory(asset);
+                    const cleanDesc = getAssetCleanDescription(asset);
                     return (
                       <li
                         key={asset.imageId}
@@ -1658,7 +1748,39 @@ export function PaintEditorWindow({
                             <p className="truncate text-[10px] text-slate-500 dark:text-slate-400">
                               {asset.published ? 'Pública' : 'Privada'} · {asset.authorName}
                             </p>
+                            {cleanDesc && (
+                              <p className="mt-0.5 truncate text-[10px] text-slate-500/90 dark:text-slate-400">
+                                {cleanDesc}
+                              </p>
+                            )}
                           </div>
+                        </div>
+                        <div className="mt-1.5 flex items-center gap-1.5">
+                          {canEdit ? (
+                            <select
+                              aria-label={`Categoria de ${asset.title}`}
+                              disabled={updatingCategoryId === asset.imageId}
+                              value={catId}
+                              onChange={(e) =>
+                                void handleQuickCategoryChange(asset, e.target.value)
+                              }
+                              className="w-full rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                            >
+                              {libraryCategoryOptions.map((cat) => (
+                                <option key={cat.id} value={cat.id}>
+                                  {cat.label}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span
+                              className={`inline-block rounded border px-1.5 py-0.5 text-[10px] font-medium ${getImageCategoryBadgeClass(
+                                catId
+                              )}`}
+                            >
+                              {getImageCategoryLabel(catId)}
+                            </span>
+                          )}
                         </div>
                         <div className="mt-2 flex items-center gap-1">
                           <button
@@ -1978,11 +2100,39 @@ export function PaintEditorWindow({
               />
             </label>
 
+            <div className="space-y-1.5">
+              <label className="block space-y-1">
+                <span className="text-[11px] font-medium">Categoria da imagem</span>
+                <select
+                  value={saveCategory}
+                  onChange={(e) => setSaveCategory(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+                >
+                  {libraryCategoryOptions.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.label}
+                    </option>
+                  ))}
+                  <option value="__custom__">+ Nova categoria personalizada...</option>
+                </select>
+              </label>
+              {saveCategory === '__custom__' && (
+                <input
+                  type="text"
+                  maxLength={32}
+                  value={saveCustomCategory}
+                  onChange={(e) => setSaveCustomCategory(e.target.value)}
+                  placeholder="Ex.: Arquitetura, Esquemas, Mapas antigos"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-950"
+                />
+              )}
+            </div>
+
             <label className="block space-y-1">
               <span className="text-[11px] font-medium">Descrição / legenda (opcional)</span>
               <textarea
                 rows={2}
-                maxLength={300}
+                maxLength={260}
                 value={saveDescription}
                 onChange={(e) => setSaveDescription(e.target.value)}
                 placeholder="Contexto ou crédito para uso nos artigos..."

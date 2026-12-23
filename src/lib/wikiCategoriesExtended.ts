@@ -1,0 +1,378 @@
+import type { WikiCategoryPreset } from './wikiCategories';
+
+/** Additional major root categories (level 1 + level 2 subcategories). */
+export const EXTRA_ROOT_CATEGORY_PRESETS: WikiCategoryPreset[] = [
+  {
+    name: 'Justiça e Direito',
+    description: 'Ramos jurídicos, legislação, tribunais e direitos fundamentais.',
+    badgeClass:
+      'bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+    subcategories: [
+      { name: 'Constitucional', description: 'Constituições, garantias e organização do Estado.' },
+      { name: 'Civil e Família', description: 'Contratos, propriedade, sucessões e relações civis.' },
+      { name: 'Penal', description: 'Normas criminais, processos e sistema prisional.' },
+      { name: 'Trabalhista', description: 'Relações de trabalho, direitos e legislação laboral.' },
+      { name: 'Digital e Privacidade', description: 'Marco Civil, LGPD, RGPD e crimes cibernéticos.' },
+      { name: 'Ambiental', description: 'Proteção legal de ecossistemas e licenciamento.' },
+      { name: 'Internacional', description: 'Tratados, corte internacional e diplomacia jurídica.' },
+      { name: 'Tributário', description: 'Impostos, arrecadação e direito fiscal.' },
+      { name: 'Administrativo', description: 'Licitações, servidores e atos do poder público.' },
+    ],
+  },
+  {
+    name: 'Psicologia e Comportamento',
+    description: 'Mente humana, desenvolvimento, cognição e práticas clínicas.',
+    badgeClass:
+      'bg-purple-50 text-purple-800 border-purple-200 dark:bg-purple-500/15 dark:text-purple-300 dark:border-purple-500/30',
+    subcategories: [
+      { name: 'Psicologia Clínica', description: 'Avaliação, diagnóstico e cuidado terapêutico.' },
+      { name: 'Psicologia Social', description: 'Influência social, grupos, normas e preconceito.' },
+      { name: 'Desenvolvimento Humano', description: 'Infância, adolescência, vida adulta e envelhecimento.' },
+      { name: 'Cognição e Memória', description: 'Atenção, linguagem, percepção e tomada de decisão.' },
+      { name: 'Aprendizagem', description: 'Condicionamento, hábitos e psicologia educacional.' },
+      { name: 'Emoções e Motivação', description: 'Afeto, estresse, resiliência e bem-estar.' },
+      { name: 'Psicometria', description: 'Testes, escalas e métodos estatísticos em psicologia.' },
+      { name: 'Terapias e Abordagens', description: 'TCC, psicanálise, humanismo e terapias sistêmicas.' },
+    ],
+  },
+  {
+    name: 'Educação e Pedagogia',
+    description: 'Ensino, metodologias, níveis escolares e políticas educacionais.',
+    badgeClass:
+      'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30',
+    subcategories: [
+      { name: 'Ensino Fundamental', description: 'Base curricular, ciências e letramento inicial.' },
+      { name: 'Ensino Médio', description: 'Itinerários, vestibulares e formação cidadã.' },
+      { name: 'Ensino Superior', description: 'Graduações, pesquisa, extensão e pós-graduação.' },
+      { name: 'Educação a Distância', description: 'Plataformas virtuais, AVAs e aprendizagem híbrida.' },
+      { name: 'Didática e Metodologias', description: 'Metodologias ativas, projetos e ensino prático.' },
+      { name: 'Alfabetização', description: 'Leitura, escrita, fonética e letramento digital.' },
+      { name: 'Educação Inclusiva', description: 'Acessibilidade, adaptações e apoio especializado.' },
+      { name: 'Avaliação Escolar', description: 'Provas, rubricas, ENEM e indicadores de ensino.' },
+      { name: 'Políticas Educacionais', description: 'Financiamento, planos e diretrizes curriculares.' },
+    ],
+  },
+  {
+    name: 'Antropologia e Ciências Sociais',
+    description: 'Culturas humanas, etnografia, política e organização social.',
+    badgeClass:
+      'bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30',
+    subcategories: [
+      { name: 'Antropologia Cultural', description: 'Costumes, símbolos, parentesco e diversidade humana.' },
+      { name: 'Arqueologia Social', description: 'Organização antiga, economia e vida cotidiana.' },
+      { name: 'Etnografia', description: 'Pesquisa de campo, relatos e observação participante.' },
+      { name: 'Relações Internacionais', description: 'Diplomacia, organismos globais e geopolítica.' },
+      { name: 'Ciência Política', description: 'Sistemas políticos, eleições, poder e instituições.' },
+      { name: 'Demografia Social', description: 'Mobilidade, famílias e transformações populacionais.' },
+      { name: 'Movimentos Sociais', description: 'Ação coletiva, direitos civis e mobilização.' },
+      { name: 'Estudos Urbanos', description: 'Metrópoles, desigualdade e dinâmicas comunitárias.' },
+    ],
+  },
+  {
+    name: 'Clima e Meteorologia',
+    description: 'Atmosfera, previsão do tempo, eventos extremos e sistemas climáticos.',
+    badgeClass:
+      'bg-sky-50 text-sky-800 border-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:border-sky-500/30',
+    subcategories: [
+      { name: 'Previsão do Tempo', description: 'Modelos numéricos, radar, frentes e satélites.' },
+      { name: 'Fenômenos Atmosféricos', description: 'Tempestades, ciclones, nuvens e auroras.' },
+      { name: 'Mudanças Climáticas', description: 'Aquecimento global, emissões e adaptação.' },
+      { name: 'Oceanografia Física', description: 'El Niño, La Niña e interação oceano-atmosfera.' },
+      { name: 'Hidrologia', description: 'Chuvas, secas, cheias e ciclo hidrológico.' },
+      { name: 'Monitoramento Ambiental', description: 'Estações meteorológicas, índices e séries históricas.' },
+      { name: 'Eventos Extremos', description: 'Ondas de calor, furacões, geadas e enchentes.' },
+    ],
+  },
+  {
+    name: 'Animais e Veterinária',
+    description: 'Espécies domésticas e silvestres, cuidados clínicos e etologia.',
+    badgeClass:
+      'bg-teal-50 text-teal-800 border-teal-200 dark:bg-teal-500/15 dark:text-teal-300 dark:border-teal-500/30',
+    subcategories: [
+      { name: 'Animais Domésticos', description: 'Cães, gatos, raças, cuidados e alimentação.' },
+      { name: 'Animais Silvestres', description: 'Fauna nativa, habitats e reabilitação.' },
+      { name: 'Clínica Veterinária', description: 'Diagnóstico, vacinação e cirurgia animal.' },
+      { name: 'Bem-Estar Animal', description: 'Direitos, proteção e manejo responsável.' },
+      { name: 'Etologia', description: 'Comportamento instintivo, social e cognitivo.' },
+      { name: 'Zoonoses', description: 'Prevenção e controle entre fauna e humanos.' },
+      { name: 'Espécies Marinhas', description: 'Mamíferos, peixes, moluscos e corais.' },
+    ],
+  },
+  {
+    name: 'Oceanografia e Águas',
+    description: 'Mares, oceanos, rios, bacias hidrográficas e conservação aquática.',
+    badgeClass:
+      'bg-blue-50 text-blue-800 border-blue-200 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-500/30',
+    subcategories: [
+      { name: 'Correntes Marítimas', description: 'Circulação global, marés e temperatura oceânica.' },
+      { name: 'Vida Marinha', description: 'Plâncton, espécies abissais e cadeias tróficas.' },
+      { name: 'Recifes e Ecossistemas', description: 'Mangues, estuários e recifes de coral.' },
+      { name: 'Exploração Submarina', description: 'Submersíveis, sonar e mapeamento do fundo do mar.' },
+      { name: 'Recursos Hídricos', description: 'Aquíferos, dessalinização e saneamento.' },
+      { name: 'Rios e Bacias', description: 'Amazônica, São Francisco, Paraná e grandes bacias.' },
+      { name: 'Conservação Costeira', description: 'Praias, erosão, poluição plástica e reservas.' },
+    ],
+  },
+  {
+    name: 'Moda e Vestuário',
+    description: 'Indumentária, história têxtil, estilo e indústria da moda.',
+    badgeClass:
+      'bg-pink-50 text-pink-800 border-pink-200 dark:bg-pink-500/15 dark:text-pink-300 dark:border-pink-500/30',
+    subcategories: [
+      { name: 'História da Moda', description: 'Tendências por década, trajes e influências culturais.' },
+      { name: 'Tecidos e Materiais', description: 'Algodão, seda, lã, fibras sintéticas e ecológicas.' },
+      { name: 'Design de Vestuário', description: 'Modelagem, corte, costura e alta-costura.' },
+      { name: 'Calçados e Acessórios', description: 'Joias, bolsas, chapéus e design utilitário.' },
+      { name: 'Indústria Têxtil', description: 'Produção global, varejo e cadeias de suprimento.' },
+      { name: 'Moda Sustentável', description: 'Upcycling, brechós e produção ética.' },
+    ],
+  },
+  {
+    name: 'Arquitetura e Urbanismo',
+    description: 'Projetos edificados, estilos históricos, cidades e paisagismo.',
+    badgeClass:
+      'bg-stone-100 text-stone-700 border-stone-200 dark:bg-stone-800 dark:text-stone-300 dark:border-stone-700',
+    subcategories: [
+      { name: 'Estilos Arquitetônicos', description: 'Gótico, barroco, modernista, brutalista e contemporâneo.' },
+      { name: 'Estruturas Icônicas', description: 'Monumentos, pontes, arranha-céus e marcos históricos.' },
+      { name: 'Planejamento Urbano', description: 'Zoneamento, mobilidade e bairros planejados.' },
+      { name: 'Paisagismo', description: 'Parques, praças, jardins públicos e arborização.' },
+      { name: 'Sustentabilidade Predial', description: 'Eficiência energética, ventilação e certificação.' },
+      { name: 'Restauro e Patrimônio', description: 'Conservação de fachadas, sítios e memória urbana.' },
+      { name: 'Interiores', description: 'Ergonomia, iluminação, mobiliário e acústica.' },
+    ],
+  },
+  {
+    name: 'Telecomunicações e Redes',
+    description: 'Conectividade global, protocolos, fibra, rádio e redes móveis.',
+    badgeClass:
+      'bg-cyan-50 text-cyan-800 border-cyan-200 dark:bg-cyan-500/15 dark:text-cyan-300 dark:border-cyan-500/30',
+    subcategories: [
+      { name: 'Protocolos de Rede', description: 'TCP/IP, HTTP, DNS, BGP, QUIC e roteamento.' },
+      { name: 'Redes Móveis', description: '4G, 5G, 6G, antenas e cobertura celular.' },
+      { name: 'Fibra Óptica', description: 'Cabos submarinos, FTTH e transmissão óptica.' },
+      { name: 'Radiofrequência', description: 'Espectro, Wi-Fi, Bluetooth e radiodifusão.' },
+      { name: 'Satélites de Comunicação', description: 'Constelações LEO, geoestacionários e enlaces.' },
+      { name: 'Streaming e Codificação', description: 'Codecs de vídeo/áudio, CDNs e baixa latência.' },
+      { name: 'Infraestrutura Global', description: 'Data centers, pontos de troca e backbone.' },
+    ],
+  },
+  {
+    name: 'Biotecnologia e Bioética',
+    description: 'Avanços biológicos aplicados, genética, vacinas e dilemas éticos.',
+    badgeClass:
+      'bg-indigo-50 text-indigo-800 border-indigo-200 dark:bg-indigo-500/15 dark:text-indigo-300 dark:border-indigo-500/30',
+    subcategories: [
+      { name: 'Engenharia Genética', description: 'CRISPR, transgênicos e terapia gênica.' },
+      { name: 'Bioinformática', description: 'Sequenciamento, proteínas e computação biológica.' },
+      { name: 'Células-Tronco', description: 'Medicina regenerativa, cultivos e pesquisas clínicas.' },
+      { name: 'Vacinas e Imunologia', description: 'mRNA, soros, imunidade e prevenção coletiva.' },
+      { name: 'Biologia Sintética', description: 'Circuitos biológicos e microrganismos projetados.' },
+      { name: 'Bioética', description: 'Consentimento, regulação e impactos sociais.' },
+      { name: 'Biomateriais', description: 'Implantes, bioplásticos e tecidos artificiais.' },
+    ],
+  },
+  {
+    name: 'Ficção e Narrativas',
+    description: 'Gêneros literários, criação de mundos e análise de histórias.',
+    badgeClass:
+      'bg-violet-50 text-violet-800 border-violet-200 dark:bg-violet-500/15 dark:text-violet-300 dark:border-violet-500/30',
+    subcategories: [
+      { name: 'Ficção Científica', description: 'Hard sci-fi, cyberpunk, ópera espacial e distopias.' },
+      { name: 'Fantasia', description: 'Alta fantasia, folclore fantástico e sistemas mágicos.' },
+      { name: 'Mistério e Suspense', description: 'Policiais, thrillers psicológicos e enigmas.' },
+      { name: 'Terror e Gótico', description: 'Horror cósmico, sobrenatural e suspense sombrio.' },
+      { name: 'Romance e Drama', description: 'Narrativas humanas, históricas e contemporâneas.' },
+      { name: 'Poesia e Teatro', description: 'Versos, dramaturgia, monólogos e métricas.' },
+      { name: 'Crônica e Ensaio', description: 'Textos curtos, observação cotidiana e reflexão.' },
+      { name: 'Análise Literária', description: 'Temas, simbolismo, estilo e estrutura narrativa.' },
+      { name: 'Worldbuilding', description: 'Construção de mundos, mapas, línguas e lore.' },
+    ],
+  },
+];
+
+/**
+ * 3rd-level subcategories mapped by `"Root/Subcategory"` parent path.
+ * Every full path (`Root/Subcategory/Item`) stays strictly <= 60 characters for Firestore validation.
+ */
+export const LEVEL3_SUBCATEGORY_PRESETS: Record<
+  string,
+  Array<{ name: string; description: string }>
+> = {
+  'Ciência/Física': [
+    { name: 'Mecânica Clássica', description: 'Leis de Newton, dinâmica, energia e gravitação.' },
+    { name: 'Eletromagnetismo', description: 'Campos elétricos, magnéticos e equações de Maxwell.' },
+    { name: 'Termodinâmica', description: 'Calor, entropia, ciclos e física estatística.' },
+    { name: 'Mecânica Quântica', description: 'Dualidade, superposição e física atômica.' },
+    { name: 'Relatividade', description: 'Relatividade restrita, geral e espaço-tempo.' },
+    { name: 'Física Nuclear', description: 'Reações nucleares, radiação e partículas.' },
+  ],
+  'Ciência/Química': [
+    { name: 'Química Orgânica', description: 'Compostos de carbono, síntese e reações orgânicas.' },
+    { name: 'Química Inorgânica', description: 'Metais, sais, coordenação e minerais.' },
+    { name: 'Físico-Química', description: 'Cinética, equilíbrio, eletroquímica e termoquímica.' },
+    { name: 'Bioquímica', description: 'Proteínas, enzimas, lipídios e metabolismo.' },
+    { name: 'Química Analítica', description: 'Espectroscopia, cromatografia e quantificação.' },
+  ],
+  'Ciência/Biologia': [
+    { name: 'Botânica Geral', description: 'Morfologia, fotossíntese e classificação vegetal.' },
+    { name: 'Zoologia Geral', description: 'Invertebrados, vertebrados e anatomia comparada.' },
+    { name: 'Microbiologia', description: 'Bactérias, vírus, fungos e arqueias.' },
+    { name: 'Ecologia', description: 'Relações tróficas, populações e biomas.' },
+    { name: 'Evolução', description: 'Seleção natural, especiação e filogenia.' },
+    { name: 'Biologia Celular', description: 'Organelas, mitose, meiose e sinalização.' },
+  ],
+  'Ciência/Astronomia': [
+    { name: 'Sistema Solar', description: 'Sol, planetas, luas, cometas e asteroides.' },
+    { name: 'Estrelas e Nebulosas', description: 'Evolução estelar, supernovas e berçários.' },
+    { name: 'Galáxias', description: 'Via Láctea, aglomerados e núcleos ativos.' },
+    { name: 'Cosmologia', description: 'Big Bang, matéria escura e expansão cósmica.' },
+    { name: 'Exoplanetas', description: 'Detecção, trânsitos e zonas habitáveis.' },
+    { name: 'Telescópios', description: 'Observatórios terrestres, espaciais e interferometria.' },
+  ],
+  'Ciência/Matemática': [
+    { name: 'Álgebra', description: 'Estruturas algébricas, matrizes e polinômios.' },
+    { name: 'Cálculo', description: 'Limites, derivadas, integrais e equações diferenciais.' },
+    { name: 'Geometria', description: 'Euclidiana, analítica, espacial e diferencial.' },
+    { name: 'Teoria dos Números', description: 'Primos, congruências e aritmética modular.' },
+    { name: 'Análise Real', description: 'Sequências, séries, continuidade e medida.' },
+    { name: 'Topologia', description: 'Espaços topológicos, continuidade e invariantes.' },
+  ],
+  'Computação e Software/Desenvolvimento Web': [
+    { name: 'HTML e CSS', description: 'Semântica, layout responsivo e animações.' },
+    { name: 'JS e TypeScript', description: 'JavaScript, TypeScript, tipagem estática e runtimes.' },
+    { name: 'Frameworks Web', description: 'React, Vue, Svelte, Angular e roteamento.' },
+    { name: 'APIs e GraphQL', description: 'Contratos REST, GraphQL, autenticação e schemas.' },
+    { name: 'Acessibilidade Web', description: 'WCAG, leitores de tela, contraste e teclado.' },
+  ],
+  'Computação e Software/Bancos de Dados': [
+    { name: 'SQL e Relacionais', description: 'PostgreSQL, MySQL, joins e normalização.' },
+    { name: 'NoSQL e Documentos', description: 'Firestore, MongoDB e coleções escaláveis.' },
+    { name: 'Grafos e Séries', description: 'Neo4j, séries temporais e telemetria.' },
+    { name: 'Modelagem de Dados', description: 'Esquemas, integridade, chaves e índices.' },
+    { name: 'Indexação e Cache', description: 'Redis, consultas rápidas e replicação.' },
+  ],
+  'Computação e Software/Sistemas Operacionais': [
+    { name: 'Linux e Unix', description: 'Distribuições, shell, permissões e kernel.' },
+    { name: 'Windows', description: 'Arquitetura NT, PowerShell e gerenciamento.' },
+    { name: 'macOS', description: 'Darwin, interface desktop e ecossistema Apple.' },
+    { name: 'Android e iOS', description: 'Sistemas móveis, sandboxing e permissões.' },
+    { name: 'Embarcados', description: 'RTOS, firmware e microcontroladores.' },
+  ],
+  'Tecnologia/Inteligência Artificial': [
+    { name: 'Aprendizado de Máquina', description: 'Classificação, regressão e agrupamento.' },
+    { name: 'Redes Neurais', description: 'Deep learning, transformers e otimização.' },
+    { name: 'Processamento de Texto', description: 'NLP, embeddings, tradução e resumo.' },
+    { name: 'Visão Computacional', description: 'Detecção, segmentação e OCR.' },
+    { name: 'Ética em IA', description: 'Viés, transparência, privacidade e regulação.' },
+  ],
+  'Tecnologia/Programação': [
+    { name: 'Python', description: 'Automação, ciência de dados, web e scripts.' },
+    { name: 'JavaScript', description: 'Ecossistema Node.js, navegador e assincronia.' },
+    { name: 'TypeScript', description: 'Tipos, genéricos e aplicações escaláveis.' },
+    { name: 'C e C++', description: 'Memória, performance e sistemas de baixo nível.' },
+    { name: 'Rust', description: 'Segurança de memória, concorrência e WebAssembly.' },
+    { name: 'Java e Kotlin', description: 'JVM, backend corporativo e desenvolvimento Android.' },
+    { name: 'Algoritmos', description: 'Estruturas de dados, grafos e complexidade.' },
+  ],
+  'História/História do Brasil': [
+    { name: 'Brasil Colônia', description: 'Capitanias, engenhos, bandeiras e independência.' },
+    { name: 'Brasil Império', description: 'Primeiro e Segundo Reinados e abolição.' },
+    { name: 'Primeira República', description: 'República Velha, federalismo e movimentos sociais.' },
+    { name: 'Era Vargas', description: 'Industrialização, leis trabalhistas e Estado Novo.' },
+    { name: 'Regime Militar', description: 'Atos institucionais, censura e abertura política.' },
+    { name: 'Nova República', description: 'Constituição de 1988, Plano Real e século XXI.' },
+  ],
+  'História/História Antiga': [
+    { name: 'Mesopotâmia', description: 'Suméria, Babilônia, escrita cuneiforme e códigos.' },
+    { name: 'Egito Antigo', description: 'Faraós, pirâmides, Nilo e hieróglifos.' },
+    { name: 'Grécia Antiga', description: 'Pólis, democracia, filosofia e período helenístico.' },
+    { name: 'Roma Antiga', description: 'República, Império, direito romano e engenharia.' },
+    { name: 'América Pré-Colombiana', description: 'Maias, astecas, incas e povos originários.' },
+  ],
+  'História/História Contemporânea': [
+    { name: 'Primeira Guerra', description: 'Alianças, trincheiras e Tratado de Versalhes.' },
+    { name: 'Segunda Guerra', description: 'Frentes globais, tecnologia e reconstrução.' },
+    { name: 'Guerra Fria', description: 'Bipolaridade, corrida espacial e conflitos indiretos.' },
+    { name: 'Século XXI', description: 'Globalização, internet e mudanças geopolíticas.' },
+    { name: 'Descolonização', description: 'Independências na África e Ásia no pós-guerra.' },
+  ],
+  'Esportes/Futebol': [
+    { name: 'Brasileirão', description: 'Séries nacionais, clubes e campeões históricos.' },
+    { name: 'Copa do Mundo', description: 'Edições, seleções, artilheiros e finais.' },
+    { name: 'Libertadores', description: 'Clubes sul-americanos e torneios continentais.' },
+    { name: 'Futebol Europeu', description: 'Champions League e principais ligas europeias.' },
+    { name: 'Futebol Feminino', description: 'Competições, jogadoras e evolução da modalidade.' },
+    { name: 'Tática e Formações', description: 'Sistemas de jogo, transições e estratégia.' },
+  ],
+  'Cultura/Jogos': [
+    { name: 'RPG', description: 'RPGs de mesa, digitais, sistemas e campanhas.' },
+    { name: 'Aventura e Ação', description: 'Plataforma, exploração, narrativa e combate.' },
+    { name: 'Estratégia', description: 'RTS, turnos, 4X e gestão de recursos.' },
+    { name: 'Indie', description: 'Produções independentes, experimentos e pixel art.' },
+    { name: 'Retro', description: 'Consoles clássicos, arcades e preservação histórica.' },
+    { name: 'Tabuleiro e Cartas', description: 'Eurogames, xadrez, TCGs e jogos sociais.' },
+  ],
+  'Cultura/Literatura': [
+    { name: 'Literatura Brasileira', description: 'Autores, escolas literárias e obras clássicas.' },
+    { name: 'Clássicos Mundiais', description: 'Obras universais e cânone internacional.' },
+    { name: 'Literatura Contemporânea', description: 'Autores atuais, tendências e premiações.' },
+    { name: 'Não Ficção', description: 'Reportagem, biografias, memória e divulgação.' },
+  ],
+  'Geografia/Países e Territórios': [
+    { name: 'América do Sul', description: 'Brasil e países vizinhos, Andes e Amazônia.' },
+    { name: 'América do Norte', description: 'Canadá, Estados Unidos e México.' },
+    { name: 'Europa', description: 'União Europeia, regiões nórdicas e Mediterrâneo.' },
+    { name: 'Ásia', description: 'Leste, Sul, Sudeste Asiático e Oriente Médio.' },
+    { name: 'África', description: 'Regiões africanas, Saara, Nilo e diversidade.' },
+    { name: 'Oceania', description: 'Austrália, Nova Zelândia e ilhas do Pacífico.' },
+  ],
+  'Engenharia/Elétrica e Eletrônica': [
+    { name: 'Sistemas de Potência', description: 'Geração, transmissão e distribuição elétrica.' },
+    { name: 'Eletrônica Analógica', description: 'Amplificadores, filtros e sensores.' },
+    { name: 'Microeletrônica', description: 'Semicondutores, chips e fabricação VLSI.' },
+    { name: 'Energia Renovável', description: 'Inversores, baterias e microrredes.' },
+    { name: 'Controle Digital', description: 'PID, microcontroladores e malhas fechadas.' },
+  ],
+  'Saúde e Bem-Estar/Nutrição': [
+    { name: 'Macronutrientes', description: 'Proteínas, carboidratos, lipídios e fibras.' },
+    { name: 'Vitaminas e Minerais', description: 'Micronutrientes essenciais e deficiências.' },
+    { name: 'Dietas e Restrições', description: 'Alergias, intolerâncias e padrões alimentares.' },
+    { name: 'Nutrição Esportiva', description: 'Hidratação, recuperação e desempenho físico.' },
+  ],
+  'Economia/Finanças': [
+    { name: 'Renda Fixa', description: 'Títulos públicos, CDB, juros e vencimentos.' },
+    { name: 'Renda Variável', description: 'Ações, FIIs, ETFs e avaliação de risco.' },
+    { name: 'Política Fiscal', description: 'Orçamento público, dívida e investimentos.' },
+    { name: 'Moedas e Câmbio', description: 'Taxas de câmbio, reservas e liquidez global.' },
+    { name: 'Educação Financeira', description: 'Planejamento, reserva e juros compostos.' },
+  ],
+  'Guias/Sintaxe Wikitext': [
+    { name: 'Formatação Básica', description: 'Títulos, negrito, itálico, listas e links.' },
+    { name: 'Tabelas e Listas', description: 'Tabelas ordenáveis, alinhamento e definições.' },
+    { name: 'Módulos Wikidot', description: 'Tabview, ListPages, include e caixas.' },
+    { name: 'Plugins WikiWiki', description: 'Region, recent, popular, ruby e tooltips.' },
+    { name: 'Imagens e Anexos', description: 'Inserção via wiki-img:// e categorias de anexos.' },
+  ],
+  'Sistema/Governança': [
+    { name: 'Cargos e Permissões', description: 'Visitante, Editor, Burocrata e Administrador.' },
+    { name: 'Moderação', description: 'Revisão, bloqueio, proteção e disputas.' },
+    { name: 'Auditoria', description: 'Histórico de ações, logs e transparência.' },
+    { name: 'Conformidade LGPD', description: 'Consentimento, portabilidade e privacidade.' },
+  ],
+  'Culinária e Gastronomia/Culinária Brasileira': [
+    { name: 'Norte', description: 'Tacacá, açaí, peixes amazônicos e farinhas.' },
+    { name: 'Nordeste', description: 'Acarajé, baião de dois, carne de sol e tapioca.' },
+    { name: 'Centro-Oeste', description: 'Pequi, arroz carreteiro e sabores do cerrado.' },
+    { name: 'Sudeste', description: 'Feijoada, pão de queijo, moqueca capixaba.' },
+    { name: 'Sul', description: 'Churrasco, barreado, chimarrão e culinária colonial.' },
+  ],
+  'Música e Áudio/Gêneros Musicais': [
+    { name: 'MPB', description: 'Canção brasileira, bossa nova e movimentos modernos.' },
+    { name: 'Samba e Choro', description: 'Raízes rítmicas, rodas e grandes mestres.' },
+    { name: 'Rock e Metal', description: 'Subgêneros, guitarras e cena internacional.' },
+    { name: 'Jazz e Blues', description: 'Improvisação, harmonia e raízes afro-americanas.' },
+    { name: 'Eletrônica', description: 'Síntese, house, techno, ambient e experimental.' },
+    { name: 'Música Clássica', description: 'Barroco, clássico, romântico e contemporâneo.' },
+  ],
+};

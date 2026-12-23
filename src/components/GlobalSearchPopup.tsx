@@ -16,6 +16,7 @@ import {
   Users,
   X,
   CornerDownLeft,
+  ShieldAlert,
 } from 'lucide-react';
 import type {
   ExtensionApp,
@@ -28,6 +29,10 @@ import {
   ROOT_FIRESTORE_FOLDERS,
 } from '../services/fileSystemService';
 import { NAMESPACE_LABELS } from '../lib/wikitext';
+import {
+  ALL_WIKI_CATEGORY_PRESETS,
+  getWikiCategoryExplorerPath,
+} from '../lib/wikiCategories';
 
 type SearchCategory = 'todos' | 'paginas' | 'arquivos' | 'extensoes' | 'sistema';
 
@@ -38,7 +43,7 @@ interface SearchResultItem {
   subtitle: string;
   typeLabel: string;
   keywords: string;
-  icon: 'wiki' | 'folder' | 'ext' | 'json' | 'recent' | 'system' | 'tool';
+  icon: 'wiki' | 'folder' | 'folder-admin' | 'ext' | 'json' | 'recent' | 'system' | 'tool';
   onSelect: () => void;
 }
 
@@ -67,6 +72,8 @@ function renderResultIcon(kind: SearchResultItem['icon']) {
       return <BookOpen className="h-4 w-4 text-sky-500" />;
     case 'folder':
       return <FolderOpen className="h-4 w-4 text-amber-500" />;
+    case 'folder-admin':
+      return <ShieldAlert className="h-4 w-4 text-rose-500" />;
     case 'ext':
       return <AppWindow className="h-4 w-4 text-cyan-500" />;
     case 'json':
@@ -239,6 +246,48 @@ export function GlobalSearchPopup({
         type: 'Pasta de Navegação',
       },
       {
+        id: 'nav-todas',
+        title: 'Todas as Páginas (Wiki)',
+        path: 'indice/todas',
+        desc: 'Lista completa de artigos e páginas públicas em ordem alfabética',
+        type: 'Pasta da Wiki',
+      },
+      {
+        id: 'nav-categorias',
+        title: 'Categorias Wiki',
+        path: 'indice/categorias',
+        desc: 'Categorias padrão, personalizadas e subpastas hierárquicas (/)',
+        type: 'Pasta de Categorias',
+      },
+      {
+        id: 'nav-sem-categoria',
+        title: 'Sem categoria',
+        path: 'indice/sem-categoria',
+        desc: 'Artigos ainda sem nenhuma categoria atribuída',
+        type: 'Pasta Virtual',
+      },
+      {
+        id: 'nav-namespaces',
+        title: 'Namespaces Wiki',
+        path: 'indice/namespaces',
+        desc: 'artigo:, arquivo:, lore:, guia:, sistema:',
+        type: 'Pasta de Namespaces',
+      },
+      {
+        id: 'nav-populares',
+        title: 'Mais Vistas',
+        path: 'indice/populares',
+        desc: 'Artigos ordenados por número de visualizações',
+        type: 'Pasta Virtual',
+      },
+      {
+        id: 'nav-verificadas',
+        title: 'Verificadas',
+        path: 'indice/verificadas',
+        desc: 'Páginas revisadas e verificadas por administradores/burocratas',
+        type: 'Pasta de Curadoria',
+      },
+      {
         id: 'nav-recent',
         title: 'Artigos Recentes',
         path: 'artigos-recentes',
@@ -290,6 +339,28 @@ export function GlobalSearchPopup({
         keywords: `firebase ${col.id} ${col.label} ${col.description} colecao pasta json`.toLowerCase(),
         icon: 'folder',
         onSelect: () => launch('filebrowser', { initialPath: `firebase/${col.id}` }),
+      });
+    }
+
+    // 4b. Built-in Wiki categories & subcategories (admin-only hidden from non-admins)
+    for (const cat of ALL_WIKI_CATEGORY_PRESETS) {
+      if (cat.adminOnly && !canManageUsers) continue;
+      const catPath = getWikiCategoryExplorerPath(cat.name);
+      items.push({
+        id: `wikicat-${cat.name}`,
+        category: 'arquivos',
+        title: cat.name,
+        subtitle: cat.description,
+        typeLabel: cat.adminOnly
+          ? cat.parent
+            ? 'Subcategoria Exclusiva Admin'
+            : 'Categoria Exclusiva Admin'
+          : cat.parent
+            ? 'Subcategoria Wiki'
+            : 'Categoria Wiki',
+        keywords: `${cat.name} ${cat.segment} ${cat.parent ?? ''} ${cat.description} categoria subcategoria pasta wiki${cat.adminOnly ? ' admin administracao burocracia restrita exclusiva moderacao' : ''}`.toLowerCase(),
+        icon: cat.adminOnly ? 'folder-admin' : 'folder',
+        onSelect: () => launch('filebrowser', { initialPath: catPath }),
       });
     }
 

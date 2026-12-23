@@ -32,6 +32,12 @@ import {
   CopyPlus,
   Flame,
   ArrowUp,
+  FolderOpen,
+  Share2,
+  Columns2,
+  AlignJustify,
+  Filter,
+  ArrowLeftRight,
 } from 'lucide-react';
 import type {
   PageDiscussion,
@@ -70,6 +76,24 @@ import {
 } from '../services/verificationService';
 import { WikiRenderer } from './WikiRenderer';
 import { RichWikiEditor } from './RichWikiEditor';
+import { WikiCategoryPicker } from './WikiCategoryPicker';
+import {
+  getWikiCategoryBadgeClass,
+  getWikiCategoryExplorerPath,
+  isAdminOnlyWikiCategory,
+  sanitizeWikiCategories,
+} from '../lib/wikiCategories';
+
+import {
+  buildSideBySideRows,
+  buildWikiShareUrl,
+  computeDiffStats,
+  copyTextSafely,
+  filterDiffLinesWithContext,
+  formatDiffShareSummary,
+  formatUnifiedPatch,
+  type DiffViewMode,
+} from '../lib/wikiDiff';
 
 interface WikiBrowserWindowProps {
   user: User;
@@ -81,12 +105,16 @@ interface WikiBrowserWindowProps {
   templates?: WikiTemplate[];
   watchlistIds: string[];
   initialTab?: 'read' | 'talk' | 'edit' | 'history' | 'source';
+  initialDiffRev?: number;
+  initialDiffBase?: number;
+  navSignal?: number;
   onNavigatePage: (pageId: string) => void;
   onNavigateSlug: (slugOrTitle: string) => void;
   onToggleWatchlist: (pageId: string) => void;
   onCreateMissingPage: (slugOrTitle: string) => void;
   onPageDeleted: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  onOpenExplorerPath?: (path: string) => void;
 }
 
 type WikiTab = 'read' | 'talk' | 'edit' | 'history' | 'source';
@@ -101,12 +129,16 @@ export function WikiBrowserWindow({
   templates = [],
   watchlistIds,
   initialTab = 'read',
+  initialDiffRev,
+  initialDiffBase,
+  navSignal,
   onNavigatePage,
   onNavigateSlug,
   onToggleWatchlist,
   onCreateMissingPage,
   onPageDeleted,
   onDirtyChange,
+  onOpenExplorerPath,
 }: WikiBrowserWindowProps) {
   const [tab, setTab] = useState<WikiTab>(initialTab);
   const [searchQuery, setSearchQuery] = useState('');
@@ -127,9 +159,13 @@ export function WikiBrowserWindow({
   const [talkBody, setTalkBody] = useState('');
   const [talkBusy, setTalkBusy] = useState(false);
 
-  // History state
+  // History & diff state
   const [revisions, setRevisions] = useState<PageRevision[]>([]);
   const [selectedRevId, setSelectedRevId] = useState<string | null>(null);
+  const [compareBaseRevId, setCompareBaseRevId] = useState<string | null>(null);
+  const [diffViewMode, setDiffViewMode] = useState<DiffViewMode>('unified');
+  const [diffOnlyChanges, setDiffOnlyChanges] = useState(false);
+  const [diffCopiedKey, setDiffCopiedKey] = useState<string | null>(null);
   const [loadingRevs, setLoadingRevs] = useState(false);
 
   // Editor state
@@ -139,7 +175,7 @@ export function WikiBrowserWindow({
   const [editContent, setEditContent] = useState('');
   const [editSummary, setEditSummary] = useState('');
   const [editTags, setEditTags] = useState('');
-  const [editCategories, setEditCategories] = useState('');
+  const [editCategoriesList, setEditCategoriesList] = useState<string[]>([]);
   const [editStatus, setEditStatus] = useState<WikiPageStatus>('published');
   const [editInfoboxOpen, setEditInfoboxOpen] = useState(false);
   const [editInfoboxTitle, setEditInfoboxTitle] = useState('');
@@ -188,14 +224,15 @@ export function WikiBrowserWindow({
       return;
     }
     const tagsStr = page.tags.join(', ');
-    const catsStr = page.categories.join(', ');
+    const catsList = sanitizeWikiCategories(page.categories);
+    const catsStr = catsList.join(', ');
     setEditTitle(page.title);
     setEditSubtitle(page.subtitle);
     setEditNamespace(page.namespace);
     setEditContent(page.content);
     setEditSummary('');
     setEditTags(tagsStr);
-    setEditCategories(catsStr);
+    setEditCategoriesList(catsList);
     setEditStatus(page.status);
     setEditInfoboxTitle(page.infoboxTitle);
     setEditInfoboxType(page.infoboxType);
@@ -241,7 +278,7 @@ export function WikiBrowserWindow({
       namespace: editNamespace,
       content: editContent,
       tags: editTags,
-      categories: editCategories,
+      categories: editCategoriesList.join(', '),
       status: editStatus,
       infoboxTitle: editInfoboxTitle,
       infoboxType: editInfoboxType,
@@ -286,6 +323,13 @@ export function WikiBrowserWindow({
     return unsub;
   }, [pageId, tab, pageStatus]);
 
+  // Sync active tab when parent requests navigation (e.g. deep links or File Explorer shortcuts)
+  useEffect(() => {
+    if (initialTab) {
+      setTab(initialTab);
+    }
+  }, [initialTab, pageId, navSignal]);
+
   // Load revisions when viewing History tab
   useEffect(() => {
     if (!pageId || tab !== 'history') return;
@@ -295,7 +339,33 @@ export function WikiBrowserWindow({
       .then((list) => {
         if (!active) return;
         setRevisions(list);
-        setSelectedRevId(list[0]?.id ?? null);
+        const requestedTarget =
+          typeof initialDiffRev === 'number'
+            ? list.find((r) => r.revisionNumber === initialDiffRev)
+            : undefined;
+        const target = requestedTarget ?? list[0] ?? null;
+        setSelectedRevId(target?.id ?? null);
+
+        if (!target) {
+          setCompareBaseRevId(null);
+          return;
+        }
+        if (initialDiffBase === 0) {
+          setCompareBaseRevId('__empty__');
+        } else if (typeof initialDiffBase === 'number') {
+          const requestedBase = list.find((r) => r.revisionNumber === initialDiffBase);
+          if (requestedBase) {
+            setCompareBaseRevId(requestedBase.id);
+          } else {
+            const fallbackPrev = list.find(
+              (r) => r.revisionNumber === target.revisionNumber - 1
+            );
+            setCompareBaseRevId(fallbackPrev?.id ?? '__empty__');
+          }
+        } else {
+          const prev = list.find((r) => r.revisionNumber === target.revisionNumber - 1);
+          setCompareBaseRevId(prev?.id ?? '__empty__');
+        }
       })
       .finally(() => {
         if (active) setLoadingRevs(false);
@@ -303,7 +373,7 @@ export function WikiBrowserWindow({
     return () => {
       active = false;
     };
-  }, [pageId, tab, page?.revisionCount]);
+  }, [pageId, tab, page?.revisionCount, initialDiffRev, initialDiffBase, navSignal]);
 
   const showToast = (msg: string) => {
     setFeedback(msg);
@@ -418,6 +488,21 @@ export function WikiBrowserWindow({
 
   const handleSaveEdit = async () => {
     if (!canEdit || !editTitle.trim()) return;
+    const sanitizedNextCats = sanitizeWikiCategories(editCategoriesList);
+    if (!canVerify) {
+      const existingLower = new Set(
+        (page.categories ?? []).map((c) => c.toLowerCase())
+      );
+      const unauthorizedAdded = sanitizedNextCats.filter(
+        (c) => isAdminOnlyWikiCategory(c) && !existingLower.has(c.toLowerCase())
+      );
+      if (unauthorizedAdded.length > 0) {
+        showToast(
+          'Categorias exclusivas da administração só podem ser atribuídas por Administradores ou Burocratas.'
+        );
+        return;
+      }
+    }
     setSaving(true);
     try {
       await updateWikiPage(
@@ -437,7 +522,7 @@ export function WikiBrowserWindow({
           infoboxCode: editInfoboxCode.trim(),
           infoboxBanner: editInfoboxBanner.trim(),
           tags: parseCsvList(editTags, 10),
-          categories: parseCsvList(editCategories, 8),
+          categories: sanitizedNextCats,
           status:
             isAdmin || (page.status === 'draft' && editStatus === 'published')
               ? editStatus
@@ -451,7 +536,7 @@ export function WikiBrowserWindow({
         namespace: editNamespace,
         content: editContent,
         tags: editTags,
-        categories: editCategories,
+        categories: sanitizeWikiCategories(editCategoriesList).join(', '),
         status: editStatus,
         infoboxTitle: editInfoboxTitle,
         infoboxType: editInfoboxType,
@@ -598,12 +683,31 @@ export function WikiBrowserWindow({
   };
 
   const handleCopyWikiLink = async () => {
-    try {
-      await navigator.clipboard.writeText(`[[${page.slug}|${page.title}]]`);
-      showToast('Link interno [[slug|título]] copiado.');
-    } catch {
-      showToast('Não foi possível copiar automaticamente.');
-    }
+    const ok = await copyTextSafely(`[[${page.slug}|${page.title}]]`);
+    showToast(
+      ok
+        ? 'Link interno [[slug|título]] copiado.'
+        : 'Não foi possível copiar automaticamente.'
+    );
+  };
+
+  const handleCopyPageShareLink = async () => {
+    const url = buildWikiShareUrl(page.id, tab === 'read' ? undefined : { tab });
+    const ok = await copyTextSafely(url);
+    showToast(
+      ok
+        ? 'Link compartilhável da página copiado.'
+        : 'Não foi possível copiar automaticamente.'
+    );
+  };
+
+  const flashDiffCopied = (key: string, msg: string) => {
+    setDiffCopiedKey(key);
+    showToast(msg);
+    window.setTimeout(
+      () => setDiffCopiedKey((cur) => (cur === key ? null : cur)),
+      2000
+    );
   };
 
   const handleDownloadSource = () => {
@@ -666,9 +770,124 @@ export function WikiBrowserWindow({
   const prevRev = selectedRev
     ? revisions.find((r) => r.revisionNumber === selectedRev.revisionNumber - 1)
     : undefined;
-  const diffLines = selectedRev
-    ? computeLineDiff(prevRev?.content || '', selectedRev.content)
-    : [];
+  const baseRev =
+    compareBaseRevId === '__empty__'
+      ? undefined
+      : compareBaseRevId
+      ? revisions.find((r) => r.id === compareBaseRevId) ?? prevRev
+      : prevRev;
+  const baseRevLabel = baseRev ? `#${baseRev.revisionNumber}` : 'versão inicial';
+  const targetRevLabel = selectedRev ? `#${selectedRev.revisionNumber}` : '';
+  const diffLines =
+    tab === 'history' && selectedRev
+      ? computeLineDiff(baseRev?.content || '', selectedRev.content)
+      : [];
+  const diffStats = computeDiffStats(diffLines);
+  const filteredUnifiedItems =
+    tab === 'history' && selectedRev
+      ? diffOnlyChanges
+        ? filterDiffLinesWithContext(diffLines, 2)
+        : diffLines.map((line) => ({ kind: 'line' as const, line }))
+      : [];
+  const sideBySideRows =
+    tab === 'history' && selectedRev
+      ? buildSideBySideRows(diffLines, diffOnlyChanges, 2)
+      : [];
+  const isDiffTruncated =
+    tab === 'history' && selectedRev
+      ? (baseRev?.content || '').split('\n').length > 250 ||
+        selectedRev.content.split('\n').length > 250
+      : false;
+
+  const handleSelectRevision = (rev: PageRevision) => {
+    setSelectedRevId(rev.id);
+    const immediatePrev = revisions.find(
+      (r) => r.revisionNumber === rev.revisionNumber - 1
+    );
+    setCompareBaseRevId(immediatePrev?.id ?? '__empty__');
+  };
+
+  const handleSwapDiffRevisions = () => {
+    if (!selectedRev || !baseRev) return;
+    setSelectedRevId(baseRev.id);
+    setCompareBaseRevId(selectedRev.id);
+  };
+
+  const buildCurrentDiffShareUrl = (target?: PageRevision, base?: PageRevision) => {
+    if (!target) return buildWikiShareUrl(page.id, { tab: 'history' });
+    return buildWikiShareUrl(page.id, {
+      tab: 'history',
+      diffRev: target.revisionNumber,
+      baseRev: base ? base.revisionNumber : 0,
+    });
+  };
+
+  const handleCopyDiffLink = async (target?: PageRevision, base?: PageRevision, key = 'link') => {
+    const t = target ?? selectedRev;
+    const b = base !== undefined ? base : baseRev;
+    const url = buildCurrentDiffShareUrl(t, b);
+    const ok = await copyTextSafely(url);
+    if (ok) {
+      flashDiffCopied(
+        key,
+        t
+          ? `Link do diff #${t.revisionNumber} copiado.`
+          : 'Link do histórico copiado.'
+      );
+    } else {
+      showToast('Não foi possível copiar automaticamente.');
+    }
+  };
+
+  const handleCopyDiffSummary = async () => {
+    if (!selectedRev) return;
+    const shareUrl = buildCurrentDiffShareUrl(selectedRev, baseRev);
+    const text = formatDiffShareSummary({
+      title: page.title,
+      slug: page.slug,
+      baseLabel: baseRevLabel,
+      targetLabel: targetRevLabel,
+      authorName: selectedRev.editorName,
+      summary: selectedRev.summary,
+      added: diffStats.added,
+      removed: diffStats.removed,
+      shareUrl,
+    });
+    const ok = await copyTextSafely(text);
+    if (ok) {
+      flashDiffCopied('summary', 'Resumo compartilhável do diff copiado.');
+    } else {
+      showToast('Não foi possível copiar automaticamente.');
+    }
+  };
+
+  const handleCopyUnifiedPatch = async () => {
+    if (!selectedRev) return;
+    const patch = formatUnifiedPatch(page.slug, baseRevLabel, targetRevLabel, diffLines);
+    const ok = await copyTextSafely(patch);
+    if (ok) {
+      flashDiffCopied('patch', 'Patch .diff copiado para a área de transferência.');
+    } else {
+      showToast('Não foi possível copiar automaticamente.');
+    }
+  };
+
+  const handleDownloadPatch = () => {
+    if (!selectedRev) return;
+    const patch = formatUnifiedPatch(page.slug, baseRevLabel, targetRevLabel, diffLines);
+    const safeName = page.slug.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'pagina';
+    const baseTag = baseRev ? `r${baseRev.revisionNumber}` : 'r0';
+    const targetTag = `r${selectedRev.revisionNumber}`;
+    const filename = `${safeName}-${baseTag}-para-${targetTag}.diff`;
+    const blob = new Blob([patch], { type: 'text/x-diff;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`Exportado como ${filename}`);
+  };
 
   const hasInfobox = Boolean(
     page.infoboxTitle ||
@@ -938,7 +1157,23 @@ export function WikiBrowserWindow({
             <article data-ctx-page-id={page.id} className="min-w-0 flex-1">
               {/* Quiet Unboxed Metadata */}
               <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                <span>{NAMESPACE_LABELS[page.namespace] || page.namespace}</span>
+                {onOpenExplorerPath ? (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenExplorerPath(
+                        `indice/namespaces/${encodeURIComponent(page.namespace)}`
+                      )
+                    }
+                    title={`Abrir pasta ${page.namespace}: no Navegador de Arquivos`}
+                    className="inline-flex items-center gap-1 font-medium text-sky-700 hover:underline dark:text-sky-300"
+                  >
+                    <FolderOpen className="h-3 w-3 text-amber-500" />
+                    {NAMESPACE_LABELS[page.namespace] || page.namespace}
+                  </button>
+                ) : (
+                  <span>{NAMESPACE_LABELS[page.namespace] || page.namespace}</span>
+                )}
                 <span aria-hidden="true">·</span>
                 <span>{STATUS_LABELS[page.status] || page.status}</span>
                 <span aria-hidden="true">·</span>
@@ -1051,22 +1286,90 @@ export function WikiBrowserWindow({
                 onOpenTalk={page.status !== 'draft' ? () => setTab('talk') : undefined}
               />
 
-              {/* Categories & Tags Footer (Zero-pill clean typography) */}
-              <footer className="mt-10 space-y-2 border-t border-slate-200 pt-4 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                {page.categories.length > 0 && (
-                  <p>
-                    <strong className="font-semibold text-slate-700 dark:text-slate-300">
-                      Categorias:
-                    </strong>{' '}
-                    {page.categories.join(' · ')}
-                  </p>
-                )}
+              {/* Categories & Tags Footer (Clickable into OS File Browser) */}
+              <footer className="mt-10 space-y-2.5 border-t border-slate-200 pt-4 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <strong className="mr-1 font-semibold text-slate-700 dark:text-slate-300">
+                    Categorias:
+                  </strong>
+                  {page.categories.length > 0 ? (
+                    page.categories.map((cat) => {
+                      const adminOnlyCat = isAdminOnlyWikiCategory(cat);
+                      const canOpenCat =
+                        Boolean(onOpenExplorerPath) && (!adminOnlyCat || canVerify);
+                      const badgeIcon = adminOnlyCat ? (
+                        <ShieldAlert className="h-3 w-3 shrink-0" />
+                      ) : (
+                        <FolderOpen className="h-3 w-3 opacity-80" />
+                      );
+                      return canOpenCat ? (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() =>
+                            onOpenExplorerPath!(getWikiCategoryExplorerPath(cat))
+                          }
+                          title={
+                            adminOnlyCat
+                              ? `Categoria exclusiva da administração: "${cat}"`
+                              : `Abrir categoria "${cat}" no Navegador de Arquivos`
+                          }
+                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-opacity hover:opacity-85 ${getWikiCategoryBadgeClass(cat)}`}
+                        >
+                          {badgeIcon}
+                          {cat}
+                        </button>
+                      ) : (
+                        <span
+                          key={cat}
+                          title={
+                            adminOnlyCat
+                              ? 'Categoria exclusiva da administração'
+                              : undefined
+                          }
+                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium ${getWikiCategoryBadgeClass(cat)}`}
+                        >
+                          {adminOnlyCat ? (
+                            <ShieldAlert className="h-3 w-3 shrink-0" />
+                          ) : null}
+                          {cat}
+                        </span>
+                      );
+                    })
+                  ) : onOpenExplorerPath ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenExplorerPath('indice/sem-categoria')}
+                      className="text-sky-700 hover:underline dark:text-sky-300"
+                    >
+                      Sem categoria (abrir pasta)
+                    </button>
+                  ) : (
+                    <span>Sem categoria</span>
+                  )}
+                </div>
                 {page.tags.length > 0 && (
-                  <p>
+                  <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
                     <strong className="font-semibold text-slate-700 dark:text-slate-300">
                       Tags:
-                    </strong>{' '}
-                    {page.tags.map((t) => `#${t}`).join('  ')}
+                    </strong>
+                    {page.tags.map((t) =>
+                      onOpenExplorerPath ? (
+                        <button
+                          key={t}
+                          type="button"
+                          onClick={() =>
+                            onOpenExplorerPath(`indice/tags/${encodeURIComponent(t)}`)
+                          }
+                          title={`Abrir tag #${t} no Navegador de Arquivos`}
+                          className="text-sky-700 hover:underline dark:text-sky-300"
+                        >
+                          #{t}
+                        </button>
+                      ) : (
+                        <span key={t}>#{t}</span>
+                      )
+                    )}
                   </p>
                 )}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -1206,6 +1509,14 @@ export function WikiBrowserWindow({
                 <div className="grid grid-cols-1 gap-1 text-xs">
                   <button
                     type="button"
+                    onClick={() => void handleCopyPageShareLink()}
+                    className="inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition-colors hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    <Share2 className="h-3.5 w-3.5 text-indigo-500" />
+                    Compartilhar página
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => void handleCopyWikiLink()}
                     className="inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition-colors hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
                   >
@@ -1236,6 +1547,22 @@ export function WikiBrowserWindow({
                     <Printer className="h-3.5 w-3.5 text-slate-500" />
                     Imprimir página
                   </button>
+                  {onOpenExplorerPath && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenExplorerPath(
+                          page.categories[0]
+                            ? getWikiCategoryExplorerPath(page.categories[0])
+                            : 'indice/todas'
+                        )
+                      }
+                      className="inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-slate-700 transition-colors hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5 text-amber-500" />
+                      Ver no Navegador de Arquivos
+                    </button>
+                  )}
                   {isLoggedInEditor && !isAccountRestricted && (
                     <button
                       type="button"
@@ -1573,20 +1900,21 @@ export function WikiBrowserWindow({
               )}
             </div>
 
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <input
-                value={editTags}
-                onChange={(e) => setEditTags(e.target.value)}
-                placeholder="Tags separadas por vírgula (máx. 10)"
-                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
-              />
-              <input
-                value={editCategories}
-                onChange={(e) => setEditCategories(e.target.value)}
-                placeholder="Categorias separadas por vírgula (máx. 8)"
-                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
-              />
-            </div>
+            <WikiCategoryPicker
+              value={editCategoriesList}
+              onChange={setEditCategoriesList}
+              allPages={allPages}
+              label="Categorias Wiki (pastas no Navegador)"
+              compact
+              canManageAdmin={canVerify}
+            />
+
+            <input
+              value={editTags}
+              onChange={(e) => setEditTags(e.target.value)}
+              placeholder="Tags separadas por vírgula (máx. 10)"
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
+            />
 
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
               <input
@@ -1622,47 +1950,88 @@ export function WikiBrowserWindow({
         {tab === 'history' && (
           <div className="mx-auto grid max-w-6xl grid-cols-1 gap-6 lg:grid-cols-12">
             <div className="space-y-2 lg:col-span-4">
-              <h2 className="text-lg font-bold text-slate-950 dark:text-white">
-                Histórico de Revisões
-              </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Selecione uma revisão para comparar diferenças (diff) em relação à versão anterior.
-              </p>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-950 dark:text-white">
+                    Histórico de Revisões
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    Selecione uma revisão ou compare qualquer par de versões.
+                  </p>
+                </div>
+                <span className="shrink-0 rounded-md border border-slate-200 bg-slate-100 px-2 py-0.5 font-mono-wiki text-[11px] text-slate-600 tabular-nums dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                  {revisions.length} rev.
+                </span>
+              </div>
 
               {loadingRevs ? (
                 <p className="py-6 text-xs text-slate-500">Carregando revisões...</p>
               ) : revisions.length === 0 ? (
                 <p className="py-6 text-xs text-slate-500">Nenhuma revisão encontrada.</p>
               ) : (
-                <ul className="space-y-2 pt-2">
+                <ul className="max-h-[540px] space-y-2 overflow-y-auto pt-2 pr-1">
                   {revisions.map((rev) => {
-                    const selected = selectedRev?.id === rev.id;
+                    const isTarget = selectedRev?.id === rev.id;
+                    const isBase = baseRev?.id === rev.id;
+                    const revPrev = revisions.find(
+                      (r) => r.revisionNumber === rev.revisionNumber - 1
+                    );
+                    const rowKey = `rev-link-${rev.id}`;
                     return (
-                      <li key={rev.id}>
-                        <button
-                          type="button"
-                          onClick={() => setSelectedRevId(rev.id)}
-                          className={`w-full rounded-xl border p-3 text-left transition-colors ${
-                            selected
-                              ? 'border-sky-500/60 bg-sky-500/10'
-                              : 'border-slate-200 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-900/60'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2 text-xs font-semibold">
-                            <span className="font-mono-wiki tabular-nums">
-                              Revisão #{rev.revisionNumber}
-                            </span>
-                            <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
-                              {formatTimestamp(rev.createdAt)}
-                            </span>
-                          </div>
-                          <p className="mt-1 truncate text-xs text-slate-700 dark:text-slate-300">
-                            {rev.summary}
-                          </p>
-                          <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                            Por {rev.editorName}
-                          </p>
-                        </button>
+                      <li
+                        key={rev.id}
+                        className={`rounded-xl border transition-colors ${
+                          isTarget
+                            ? 'border-sky-500/70 bg-sky-500/10'
+                            : isBase
+                            ? 'border-amber-500/50 bg-amber-500/5'
+                            : 'border-slate-200 hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-900/60'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2 p-3">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectRevision(rev)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs font-semibold">
+                              <span className="inline-flex items-center gap-1.5 font-mono-wiki tabular-nums">
+                                Revisão #{rev.revisionNumber}
+                                {isTarget && (
+                                  <span className="rounded bg-sky-600 px-1 py-0.5 font-sans text-[10px] font-medium text-white">
+                                    Para
+                                  </span>
+                                )}
+                                {isBase && !isTarget && (
+                                  <span className="rounded bg-amber-500/20 px-1 py-0.5 font-sans text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                                    De
+                                  </span>
+                                )}
+                              </span>
+                              <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
+                                {formatTimestamp(rev.createdAt)}
+                              </span>
+                            </div>
+                            <p className="mt-1 truncate text-xs text-slate-700 dark:text-slate-300">
+                              {rev.summary}
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                              Por {rev.editorName}
+                            </p>
+                          </button>
+                          <button
+                            type="button"
+                            title={`Copiar link do diff da revisão #${rev.revisionNumber}`}
+                            onClick={() => void handleCopyDiffLink(rev, revPrev, rowKey)}
+                            className="shrink-0 rounded-lg border border-transparent p-1.5 text-slate-500 transition-colors hover:border-slate-300 hover:bg-white hover:text-sky-600 dark:text-slate-400 dark:hover:border-slate-700 dark:hover:bg-slate-900 dark:hover:text-sky-300"
+                          >
+                            {diffCopiedKey === rowKey ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-500" />
+                            ) : (
+                              <Share2 className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        </div>
                       </li>
                     );
                   })}
@@ -1673,61 +2042,304 @@ export function WikiBrowserWindow({
             <div className="space-y-3 lg:col-span-8">
               {selectedRev && (
                 <>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-semibold text-slate-950 dark:text-white">
-                        Comparando revisão #{selectedRev.revisionNumber}
-                        {prevRev ? ` com #${prevRev.revisionNumber}` : ' (versão inicial)'}
-                      </h3>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {selectedRev.summary}
-                      </p>
+                  {/* Comparison Header & Selectors */}
+                  <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/50">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-semibold text-slate-950 dark:text-white">
+                          Comparando{' '}
+                          <span className="font-mono-wiki">{baseRevLabel}</span> →{' '}
+                          <span className="font-mono-wiki">{targetRevLabel}</span>
+                        </h3>
+                        <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                          {selectedRev.summary} · por {selectedRev.editorName}
+                        </p>
+                      </div>
+                      {canEdit && selectedRev.revisionNumber !== page.revisionCount && (
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={() => void handleRestoreRevision(selectedRev)}
+                          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-60"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Restaurar #{selectedRev.revisionNumber}
+                        </button>
+                      )}
                     </div>
-                    {canEdit && selectedRev.revisionNumber !== page.revisionCount && (
-                      <button
-                        type="button"
-                        disabled={saving}
-                        onClick={() => void handleRestoreRevision(selectedRev)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-60"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        Restaurar esta revisão
-                      </button>
-                    )}
-                  </div>
 
-                  <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-950 font-mono-wiki text-xs dark:border-slate-800">
-                    <div className="max-h-[460px] overflow-auto">
-                      {diffLines.map((line, i) => (
-                        <div
-                          key={i}
-                          className={`flex gap-3 px-3 py-0.5 ${
-                            line.kind === 'added'
-                              ? 'bg-emerald-500/15 text-emerald-200'
-                              : line.kind === 'removed'
-                              ? 'bg-rose-500/15 text-rose-200'
-                              : 'text-slate-300'
+                    {/* Compare Base / Target Dropdowns + Stats */}
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <label className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                        <span className="font-medium">De:</span>
+                        <select
+                          aria-label="Revisão base"
+                          value={baseRev ? baseRev.id : '__empty__'}
+                          onChange={(e) => setCompareBaseRevId(e.target.value)}
+                          className="max-w-[180px] rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
+                        >
+                          <option value="__empty__">(versão inicial vazia)</option>
+                          {revisions.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              #{r.revisionNumber} — {r.editorName}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      {baseRev && (
+                        <button
+                          type="button"
+                          title="Inverter revisões comparadas"
+                          onClick={handleSwapDiffRevisions}
+                          className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white p-1.5 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800"
+                        >
+                          <ArrowLeftRight className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+
+                      <label className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300">
+                        <span className="font-medium">Para:</span>
+                        <select
+                          aria-label="Revisão alvo"
+                          value={selectedRev.id}
+                          onChange={(e) => setSelectedRevId(e.target.value)}
+                          className="max-w-[180px] rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-950"
+                        >
+                          {revisions.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              #{r.revisionNumber} — {r.editorName}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <div className="ml-auto flex flex-wrap items-center gap-1.5 font-mono-wiki text-[11px] tabular-nums">
+                        <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                          +{diffStats.added}
+                        </span>
+                        <span className="rounded-md bg-rose-500/15 px-2 py-0.5 font-semibold text-rose-700 dark:text-rose-300">
+                          -{diffStats.removed}
+                        </span>
+                        <span className="rounded-md bg-slate-200/80 px-2 py-0.5 text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                          {diffStats.equal} iguais
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* View Modes & Share Actions */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-2.5 dark:border-slate-800">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <div className="inline-flex overflow-hidden rounded-lg border border-slate-300 bg-white dark:border-slate-700 dark:bg-slate-950">
+                          <button
+                            type="button"
+                            onClick={() => setDiffViewMode('unified')}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                              diffViewMode === 'unified'
+                                ? 'bg-sky-600 text-white'
+                                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <AlignJustify className="h-3 w-3" />
+                            Unificado
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDiffViewMode('split')}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                              diffViewMode === 'split'
+                                ? 'bg-sky-600 text-white'
+                                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <Columns2 className="h-3 w-3" />
+                            Lado a lado
+                          </button>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => setDiffOnlyChanges((v) => !v)}
+                          className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                            diffOnlyChanges
+                              ? 'border-sky-500/60 bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                              : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300 dark:hover:bg-slate-800'
                           }`}
                         >
-                          <span className="w-7 shrink-0 select-none text-right text-slate-500 tabular-nums">
-                            {line.oldLine ?? ''}
-                          </span>
-                          <span className="w-7 shrink-0 select-none text-right text-slate-500 tabular-nums">
-                            {line.newLine ?? ''}
-                          </span>
-                          <span className="w-3 shrink-0 select-none">
-                            {line.kind === 'added'
-                              ? '+'
-                              : line.kind === 'removed'
-                              ? '-'
-                              : ' '}
-                          </span>
-                          <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">
-                            {line.text || ' '}
-                          </span>
-                        </div>
-                      ))}
+                          <Filter className="h-3 w-3" />
+                          Somente alterações
+                        </button>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyDiffLink(selectedRev, baseRev, 'link')}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          {diffCopiedKey === 'link' ? (
+                            <Check className="h-3 w-3 text-emerald-500" />
+                          ) : (
+                            <Link2 className="h-3 w-3 text-sky-500" />
+                          )}
+                          Copiar link do diff
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyDiffSummary()}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          {diffCopiedKey === 'summary' ? (
+                            <Check className="h-3 w-3 text-emerald-500" />
+                          ) : (
+                            <Share2 className="h-3 w-3 text-indigo-500" />
+                          )}
+                          Copiar resumo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyUnifiedPatch()}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          {diffCopiedKey === 'patch' ? (
+                            <Check className="h-3 w-3 text-emerald-500" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                          Copiar .diff
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleDownloadPatch}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          <Download className="h-3 w-3 text-emerald-500" />
+                          Baixar .diff
+                        </button>
+                      </div>
                     </div>
+                  </div>
+
+                  {isDiffTruncated && (
+                    <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-800 dark:text-amber-200">
+                      Aviso: uma das revisões possui mais de 250 linhas; a visualização exibe as primeiras 250 linhas de cada versão.
+                    </p>
+                  )}
+
+                  {/* Diff Content */}
+                  <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-950 font-mono-wiki text-xs dark:border-slate-800">
+                    {diffStats.added === 0 && diffStats.removed === 0 ? (
+                      <div className="px-4 py-8 text-center font-sans text-xs text-slate-400">
+                        Nenhuma diferença encontrada entre {baseRevLabel} e {targetRevLabel}.
+                      </div>
+                    ) : diffViewMode === 'unified' ? (
+                      <div className="max-h-[480px] overflow-auto">
+                        {filteredUnifiedItems.map((item, i) => {
+                          if (item.kind === 'ellipsis') {
+                            return (
+                              <div
+                                key={`ell-${i}`}
+                                className="border-y border-slate-800/80 bg-slate-900/90 px-3 py-1 text-center font-sans text-[11px] text-slate-500"
+                              >
+                                ··· {item.skippedCount} linha(s) inalterada(s) oculta(s) ···
+                              </div>
+                            );
+                          }
+                          const line = item.line!;
+                          return (
+                            <div
+                              key={i}
+                              className={`flex gap-3 px-3 py-0.5 ${
+                                line.kind === 'added'
+                                  ? 'bg-emerald-500/15 text-emerald-200'
+                                  : line.kind === 'removed'
+                                  ? 'bg-rose-500/15 text-rose-200'
+                                  : 'text-slate-300'
+                              }`}
+                            >
+                              <span className="w-7 shrink-0 select-none text-right text-slate-500 tabular-nums">
+                                {line.oldLine ?? ''}
+                              </span>
+                              <span className="w-7 shrink-0 select-none text-right text-slate-500 tabular-nums">
+                                {line.newLine ?? ''}
+                              </span>
+                              <span className="w-3 shrink-0 select-none">
+                                {line.kind === 'added'
+                                  ? '+'
+                                  : line.kind === 'removed'
+                                  ? '-'
+                                  : ' '}
+                              </span>
+                              <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">
+                                {line.text || ' '}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="max-h-[480px] overflow-auto">
+                        <div className="sticky top-0 z-10 grid grid-cols-2 border-b border-slate-800 bg-slate-900 text-[11px] font-sans font-semibold text-slate-400">
+                          <div className="border-r border-slate-800 px-3 py-1.5">
+                            Base ({baseRevLabel})
+                          </div>
+                          <div className="px-3 py-1.5">
+                            Alvo ({targetRevLabel})
+                          </div>
+                        </div>
+                        {sideBySideRows.map((row, idx) => {
+                          if (row.kind === 'ellipsis') {
+                            return (
+                              <div
+                                key={`sell-${idx}`}
+                                className="border-y border-slate-800/80 bg-slate-900/90 px-3 py-1 text-center font-sans text-[11px] text-slate-500"
+                              >
+                                ··· {row.skippedCount} linha(s) inalterada(s) oculta(s) ···
+                              </div>
+                            );
+                          }
+                          return (
+                            <div
+                              key={idx}
+                              className="grid grid-cols-2 border-b border-slate-900/80"
+                            >
+                              <div
+                                className={`flex min-w-0 gap-2 border-r border-slate-800/80 px-2.5 py-0.5 ${
+                                  row.left?.kind === 'removed'
+                                    ? 'bg-rose-500/15 text-rose-200'
+                                    : row.left
+                                    ? 'text-slate-300'
+                                    : 'bg-slate-900/40 text-slate-700'
+                                }`}
+                              >
+                                <span className="w-7 shrink-0 select-none text-right text-slate-500 tabular-nums">
+                                  {row.left?.lineNumber ?? ''}
+                                </span>
+                                <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">
+                                  {row.left ? row.left.text || ' ' : ' '}
+                                </span>
+                              </div>
+                              <div
+                                className={`flex min-w-0 gap-2 px-2.5 py-0.5 ${
+                                  row.right?.kind === 'added'
+                                    ? 'bg-emerald-500/15 text-emerald-200'
+                                    : row.right
+                                    ? 'text-slate-300'
+                                    : 'bg-slate-900/40 text-slate-700'
+                                }`}
+                              >
+                                <span className="w-7 shrink-0 select-none text-right text-slate-500 tabular-nums">
+                                  {row.right?.lineNumber ?? ''}
+                                </span>
+                                <span className="min-w-0 flex-1 whitespace-pre-wrap break-words">
+                                  {row.right ? row.right.text || ' ' : ' '}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
                 </>
               )}

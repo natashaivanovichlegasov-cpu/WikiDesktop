@@ -13,6 +13,7 @@ import {
   FolderOpen,
   Tag,
   Shield,
+  ShieldAlert,
   Check,
   Bell,
   Trash2,
@@ -53,6 +54,11 @@ import { RichWikiEditor } from './RichWikiEditor';
 import { OsExplorerChrome } from './OsExplorerChrome';
 import { UserAvatar } from './UserAvatar';
 import { UserAvatarEditor } from './UserAvatarEditor';
+import { WikiCategoryPicker } from './WikiCategoryPicker';
+import {
+  isAdminOnlyWikiCategory,
+  sanitizeWikiCategories,
+} from '../lib/wikiCategories';
 
 function useExplorerHistory(initialPath: string) {
   const [history, setHistory] = useState<string[]>([initialPath]);
@@ -1596,10 +1602,13 @@ const TEMPLATES: Record<
 interface NewPageWindowProps {
   user: User;
   publicUser?: PublicUser | null;
+  canManageUsers?: boolean;
   allPages?: WikiPage[];
   templates?: WikiTemplate[];
   initialTemplate?: WikiTemplate | null;
   initialSlugHint?: string;
+  initialCategory?: string;
+  initialNamespace?: WikiNamespace;
   onNavigateSlug?: (slugOrTitle: string) => void;
   onCreated: (pageId: string) => void;
   onCancel: () => void;
@@ -1609,10 +1618,13 @@ interface NewPageWindowProps {
 export function NewPageWindow({
   user,
   publicUser,
+  canManageUsers = false,
   allPages = [],
   templates = [],
   initialTemplate = null,
   initialSlugHint = '',
+  initialCategory = '',
+  initialNamespace,
   onNavigateSlug,
   onCreated,
   onCancel,
@@ -1632,12 +1644,20 @@ export function NewPageWindow({
     () => activeTemplates.filter((t) => isAdminTemplate(t)),
     [activeTemplates]
   );
+  const defaultNs: WikiNamespace =
+    initialTemplate?.defaultNamespace || initialNamespace || 'artigo';
+  const rawDefaultCats = initialTemplate
+    ? initialTemplate.defaultCategories
+    : initialCategory
+    ? [initialCategory]
+    : [];
+  const defaultCats = canManageUsers
+    ? rawDefaultCats
+    : rawDefaultCats.filter((c) => !isAdminOnlyWikiCategory(c));
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
     initialTemplate?.templateId || ''
   );
-  const [namespace, setNamespace] = useState<WikiNamespace>(
-    initialTemplate?.defaultNamespace || 'artigo'
-  );
+  const [namespace, setNamespace] = useState<WikiNamespace>(defaultNs);
   const [title, setTitle] = useState(
     initialSlugHint.includes(':')
       ? initialSlugHint.split(':')[1].replace(/-/g, ' ')
@@ -1645,16 +1665,16 @@ export function NewPageWindow({
   );
   const [subtitle, setSubtitle] = useState('');
   const [status, setStatus] = useState<WikiPageStatus>(
-    initialTemplate?.defaultNamespace === 'rascunho' ? 'draft' : 'published'
+    defaultNs === 'rascunho' ? 'draft' : 'published'
   );
   const [tags, setTags] = useState(
     initialTemplate ? initialTemplate.defaultTags.join(', ') : ''
   );
-  const [categories, setCategories] = useState(
-    initialTemplate ? initialTemplate.defaultCategories.join(', ') : ''
+  const [categoriesList, setCategoriesList] = useState<string[]>(
+    sanitizeWikiCategories(defaultCats)
   );
   const [content, setContent] = useState(
-    initialTemplate ? initialTemplate.content : TEMPLATES.artigo.body
+    initialTemplate ? initialTemplate.content : TEMPLATES[defaultNs].body
   );
   const [infoboxOpen, setInfoboxOpen] = useState(false);
   const [infoboxTitle, setInfoboxTitle] = useState('');
@@ -1665,6 +1685,7 @@ export function NewPageWindow({
   const [infoboxEra, setInfoboxEra] = useState('');
   const [infoboxBanner, setInfoboxBanner] = useState('');
   const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const previewSlug = `${namespace}:${slugify(
     title.trim() || 'nova-pagina'
@@ -1675,7 +1696,13 @@ export function NewPageWindow({
     setNamespace(tpl.defaultNamespace);
     if (tpl.defaultNamespace === 'rascunho') setStatus('draft');
     setTags(tpl.defaultTags.join(', '));
-    setCategories(tpl.defaultCategories.join(', '));
+    setCategoriesList(
+      sanitizeWikiCategories(
+        canManageUsers
+          ? tpl.defaultCategories
+          : tpl.defaultCategories.filter((c) => !isAdminOnlyWikiCategory(c))
+      )
+    );
     setContent(tpl.content);
   };
 
@@ -1685,10 +1712,10 @@ export function NewPageWindow({
         ? initialSlugHint.split(':')[1].replace(/-/g, ' ')
         : initialSlugHint,
       subtitle: '',
-      namespace: initialTemplate?.defaultNamespace || 'artigo',
-      content: initialTemplate ? initialTemplate.content : TEMPLATES.artigo.body,
+      namespace: defaultNs,
+      content: initialTemplate ? initialTemplate.content : TEMPLATES[defaultNs].body,
       tags: initialTemplate ? initialTemplate.defaultTags.join(', ') : '',
-      categories: initialTemplate ? initialTemplate.defaultCategories.join(', ') : '',
+      categories: sanitizeWikiCategories(defaultCats).join(', '),
       infoboxTitle: '',
       infoboxCode: '',
       infoboxType: '',
@@ -1707,7 +1734,7 @@ export function NewPageWindow({
       namespace,
       content,
       tags,
-      categories,
+      categories: categoriesList.join(', '),
       infoboxTitle,
       infoboxCode,
       infoboxType,
@@ -1736,7 +1763,7 @@ export function NewPageWindow({
         namespace: initialTemplate.defaultNamespace,
         content: initialTemplate.content,
         tags: initialTemplate.defaultTags.join(', '),
-        categories: initialTemplate.defaultCategories.join(', '),
+        categories: sanitizeWikiCategories(initialTemplate.defaultCategories).join(', '),
         infoboxTitle: '',
         infoboxCode: '',
         infoboxType: '',
@@ -1758,6 +1785,14 @@ export function NewPageWindow({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !canCreate) return;
+    setFormError(null);
+    const nextCats = sanitizeWikiCategories(categoriesList);
+    if (!canManageUsers && nextCats.some(isAdminOnlyWikiCategory)) {
+      setFormError(
+        'Categorias exclusivas da administração só podem ser usadas por Administradores ou Burocratas.'
+      );
+      return;
+    }
     setBusy(true);
     try {
       const id = await createWikiPage(user, {
@@ -1779,7 +1814,7 @@ export function NewPageWindow({
           )}`,
         infoboxBanner: infoboxBanner.trim(),
         tags: parseCsvList(tags, 10),
-        categories: parseCsvList(categories, 8),
+        categories: nextCats,
         status,
       });
       onDirtyChange?.(false);
@@ -1852,6 +1887,13 @@ export function NewPageWindow({
             </button>
           </div>
         </div>
+
+        {formError && (
+          <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-200">
+            <ShieldAlert className="h-4 w-4 shrink-0" />
+            <span>{formError}</span>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <select
@@ -2000,17 +2042,33 @@ export function NewPageWindow({
           )}
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <WikiCategoryPicker
+          value={categoriesList}
+          onChange={(next) => {
+            setFormError(null);
+            setCategoriesList(next);
+          }}
+          allPages={allPages}
+          label="Categorias Wiki (pastas no Navegador)"
+          compact
+          disabled={busy}
+          canManageAdmin={canManageUsers}
+        />
+
+        {canManageUsers && categoriesList.some(isAdminOnlyWikiCategory) && (
+          <div className="flex items-center gap-2 rounded-lg border border-rose-400/40 bg-rose-500/10 px-3 py-2 text-[11px] text-rose-800 dark:text-rose-200">
+            <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" />
+            <span>
+              Categoria exclusiva da administração selecionada. Para registros sensíveis (ex.: verificação de contas ou discursos de desbloqueio), recomenda-se salvar como <strong>rascunho privado</strong> ou proteger a página após criar.
+            </span>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <input
             value={tags}
             onChange={(e) => setTags(e.target.value)}
             placeholder="Tags separadas por vírgula (máx. 10)"
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
-          />
-          <input
-            value={categories}
-            onChange={(e) => setCategories(e.target.value)}
-            placeholder="Categorias separadas por vírgula (máx. 8)"
             className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950"
           />
           <select

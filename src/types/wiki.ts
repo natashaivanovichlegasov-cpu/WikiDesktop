@@ -299,6 +299,8 @@ export interface DesktopWindowState {
   maximized: boolean;
   pageId?: string;
   initialTab?: 'read' | 'talk' | 'edit' | 'history' | 'source';
+  initialDiffRev?: number;
+  initialDiffBase?: number;
   explorerFilter?: 'all' | 'categories' | 'tags' | 'drafts' | 'watchlist';
   initialPath?: string;
   shortcutId?: string;

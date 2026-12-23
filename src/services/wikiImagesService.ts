@@ -23,6 +23,7 @@ import {
   WAZZIMA_PAINT_JSON_SCHEMA,
   type WazzimaPaintProjectV1,
 } from '../lib/paintProject';
+import { formatDescriptionWithImageCategory } from '../lib/imageCategories';
 import { truncate } from '../lib/validation';
 import type { WikiImageAsset } from '../types/wiki';
 
@@ -209,6 +210,23 @@ export async function saveWikiImageAsset(params: {
     width: packed.finalWidth,
     height: packed.finalHeight,
   };
+}
+
+export async function updateWikiImageCategory(
+  imageId: string,
+  category: string,
+  currentDescription: string
+): Promise<void> {
+  const safeId = sanitizeImageDocId(imageId);
+  const path = `${COLLECTION_NAME}/${safeId}`;
+  try {
+    await updateDoc(doc(db, COLLECTION_NAME, safeId), {
+      description: formatDescriptionWithImageCategory(category, currentDescription),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
 }
 
 export async function deleteWikiImageAsset(imageId: string): Promise<void> {

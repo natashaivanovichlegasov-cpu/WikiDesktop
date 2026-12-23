@@ -7,6 +7,11 @@ import {
   parseWikiDocument,
   type WikiBlock,
 } from './wikitext';
+import {
+  formatWikiMentionToken,
+  parseWikiMentionToken,
+  sanitizeMentionDisplayName,
+} from './wikiMentions';
 
 // ---------------------------------------------------------------------------
 // Safe helpers
@@ -168,6 +173,23 @@ export function createInternalLinkNode(
   return a;
 }
 
+export function createMentionChipNode(
+  doc: Document,
+  uid: string,
+  displayName: string
+): HTMLElement {
+  const safeName = sanitizeMentionDisplayName(displayName);
+  const chip = doc.createElement('span');
+  chip.contentEditable = 'false';
+  chip.dataset.wikiMention = uid.trim();
+  chip.dataset.wikiMentionName = safeName;
+  chip.title = `Menção a @${safeName} (será notificado ao publicar)`;
+  chip.className =
+    'mx-0.5 inline-flex items-center gap-0.5 rounded-full border border-sky-300 bg-sky-50 px-2 py-0.5 text-[0.88em] font-semibold text-sky-800 align-baseline select-none dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-300';
+  chip.textContent = `@${safeName}`;
+  return chip;
+}
+
 export function createExternalLinkNode(
   doc: Document,
   url: string,
@@ -276,6 +298,13 @@ function appendInlineNodes(
           parent.appendChild(span);
           continue;
         }
+      }
+
+      // User mention [[@uid|Name]] or [[@uid]] (must precede generic internal link)
+      const mentionRef = parseWikiMentionToken(part);
+      if (mentionRef) {
+        parent.appendChild(createMentionChipNode(doc, mentionRef.uid, mentionRef.displayName));
+        continue;
       }
 
       // Internal link [[slug|label]] or [[slug]]
@@ -814,6 +843,12 @@ function serializeInlineNode(node: Node): string {
   }
 
   if (tag === 'br') return '\n';
+
+  if (el.dataset.wikiMention) {
+    const uid = el.dataset.wikiMention;
+    const label = el.dataset.wikiMentionName || el.textContent?.replace(/^@/, '').trim() || uid;
+    return formatWikiMentionToken(uid, label);
+  }
 
   if (el.dataset.wikiLink) {
     const slug = el.dataset.wikiLink;

@@ -230,7 +230,8 @@ export function extractWikiLinks(content: string): string[] {
       !target.startsWith('button') &&
       !target.startsWith('include ') &&
       !target.startsWith('module ') &&
-      !target.startsWith('footnote')
+      !target.startsWith('footnote') &&
+      !target.startsWith('@')
     ) {
       linkSet.add(target);
     }

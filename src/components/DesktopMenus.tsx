@@ -20,6 +20,7 @@ import {
   Newspaper,
   Library,
   Activity,
+  AtSign,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -30,6 +31,7 @@ import type {
 } from '../types/wiki';
 import { ASSETS } from '../lib/assets';
 import { NAMESPACE_LABELS } from '../lib/wikitext';
+import { isMentionNotification } from '../lib/wikiMentions';
 import { UserAvatar } from './UserAvatar';
 
 interface DesktopMenusProps {
@@ -648,33 +650,46 @@ export function DesktopMenus({
               </div>
             ) : (
               <ul className="divide-y divide-slate-200/80 dark:divide-slate-800">
-                {notifications.map((n) => (
-                  <li
-                    key={n.id}
-                    className={`p-3.5 transition-colors ${
-                      n.read ? 'opacity-70' : 'bg-sky-500/5'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (n.pageId) {
-                            onOpenWindow('wiki', { pageId: n.pageId });
-                          }
-                          if (!n.read) onMarkNotifRead(n.id);
-                          onClose();
-                        }}
-                        className="min-w-0 flex-1 text-left"
-                      >
-                        <p className="truncate text-xs font-semibold">{n.title}</p>
-                        <p className="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                          {n.message}
-                        </p>
-                        <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                          {n.actorName}
-                        </p>
-                      </button>
+                {notifications.map((n) => {
+                  const isMention = isMentionNotification(n.title);
+                  return (
+                    <li
+                      key={n.id}
+                      className={`p-3.5 transition-colors ${
+                        n.read
+                          ? 'opacity-70'
+                          : isMention
+                            ? 'bg-sky-500/10'
+                            : 'bg-sky-500/5'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (n.pageId) {
+                              onOpenWindow('wiki', { pageId: n.pageId });
+                            }
+                            if (!n.read) onMarkNotifRead(n.id);
+                            onClose();
+                          }}
+                          className="min-w-0 flex-1 text-left"
+                        >
+                          <p className="flex items-center gap-1.5 truncate text-xs font-semibold">
+                            {isMention && (
+                              <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-300">
+                                <AtSign className="h-2.5 w-2.5" />
+                              </span>
+                            )}
+                            <span className="truncate">{n.title}</span>
+                          </p>
+                          <p className="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                            {n.message}
+                          </p>
+                          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                            {n.actorName}
+                          </p>
+                        </button>
                       <div className="flex shrink-0 items-center gap-1">
                         {!n.read && (
                           <button
@@ -695,9 +710,10 @@ export function DesktopMenus({
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
-                    </div>
-                  </li>
-                ))}
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

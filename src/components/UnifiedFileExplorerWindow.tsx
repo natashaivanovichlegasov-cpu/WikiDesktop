@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   ChevronRight,
   ChevronDown,
   Folder,
   FolderOpen,
+  FolderPlus,
   FileText,
   AppWindow,
   Database,
@@ -30,6 +31,8 @@ import {
   FilePenLine,
   Bell,
   Shield,
+  ShieldAlert,
+  ShieldCheck,
   Palette,
   Image as ImageIcon,
   RotateCcw,
@@ -38,6 +41,17 @@ import {
   BookOpen,
   FilePlus,
   Info,
+  ArrowUp,
+  ArrowDown,
+  Archive,
+  Lock,
+  Flame,
+  Eye,
+  ThumbsUp,
+  Pencil,
+  Link2,
+  FolderX,
+  AtSign,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -65,7 +79,29 @@ import {
 } from '../services/fileSystemService';
 import { UserAvatar } from './UserAvatar';
 import { UserAvatarEditor } from './UserAvatarEditor';
-import { fetchContributors, updatePublicBio } from '../services/wikiService';
+import { WikiCategoryPicker } from './WikiCategoryPicker';
+import {
+  ADMIN_ROOT_WIKI_CATEGORY_COUNT,
+  ADMIN_SUB_WIKI_CATEGORY_COUNT,
+  buildWikiCategoryTree,
+  collectWikiCategories,
+  getCategoryFolderListing,
+  getUncategorizedPages,
+  getWikiCategoryBadgeClass,
+  getWikiCategoryExplorerPath,
+  isAdminOnlyWikiCategory,
+  normalizeWikiCategoryName,
+  sanitizeWikiCategories,
+  type WikiCategoryTreeNode,
+} from '../lib/wikiCategories';
+import { isMentionNotification } from '../lib/wikiMentions';
+import { getPageVerificationState } from '../services/verificationService';
+import {
+  fetchContributors,
+  isVerifiedLoggedInUser,
+  updatePublicBio,
+  updateWikiPage,
+} from '../services/wikiService';
 import { OsExplorerChrome, type BreadcrumbItem } from './OsExplorerChrome';
 
 const ROOT_PATH = 'raiz';
@@ -129,8 +165,13 @@ const SEGMENT_LABELS: Record<string, string> = {
   indice: 'Categorias & Índice',
   todas: 'Todas as Páginas',
   categorias: 'Categorias',
+  'sem-categoria': 'Sem categoria',
   tags: 'Tags',
   namespaces: 'Namespaces',
+  populares: 'Mais Vistas',
+  verificadas: 'Verificadas',
+  protegidas: 'Protegidas',
+  arquivadas: 'Arquivadas',
   vigias: 'Vigias',
   rascunhos: 'Rascunhos',
   'artigos-recentes': 'Artigos Recentes',
@@ -151,6 +192,7 @@ const SEGMENT_LABELS: Record<string, string> = {
 };
 
 type EntryKind = 'folder' | 'text-json' | 'app-editable' | 'wiki-article' | 'shortcut';
+type SortField = 'name' | 'type' | 'modified' | 'size';
 
 interface ExplorerEntry {
   key: string;
@@ -162,6 +204,11 @@ interface ExplorerEntry {
   description?: string;
   targetPath?: string;
   pageId?: string;
+  page?: WikiPage;
+  categoryName?: string;
+  namespaceKey?: WikiNamespace;
+  sortModified?: number;
+  sortMetric?: number;
   externalAction?: 'wiki-home' | 'sandbox' | 'newpage';
   jsonDoc?: JsonDocItem;
   virtualJsonText?: string;
@@ -172,6 +219,7 @@ interface ExplorerEntry {
 export interface UnifiedFileExplorerWindowProps {
   user: User;
   isAdmin: boolean;
+  canManageUsers?: boolean;
   publicUser: PublicUser | null;
   wallpaper: WallpaperId;
   theme: ThemeMode;
@@ -183,8 +231,14 @@ export interface UnifiedFileExplorerWindowProps {
   watchlistIds: string[];
   notifications: AppNotification[];
   onRefreshExtensions: () => void;
-  onOpenWikiPage: (pageId: string) => void;
-  onOpenNewPage: () => void;
+  onOpenWikiPage: (
+    pageId: string,
+    initialTab?: 'read' | 'talk' | 'edit' | 'history' | 'source'
+  ) => void;
+  onOpenNewPage: (opts?: {
+    initialCategory?: string;
+    initialNamespace?: WikiNamespace;
+  }) => void;
   onOpenSandbox: () => void;
   onOpenSystemProperties?: () => void;
   onChangeWallpaper: (wp: WallpaperId) => void;
@@ -200,6 +254,7 @@ export interface UnifiedFileExplorerWindowProps {
 export function UnifiedFileExplorerWindow({
   user,
   isAdmin,
+  canManageUsers = false,
   publicUser,
   wallpaper,
   theme,
@@ -224,6 +279,7 @@ export function UnifiedFileExplorerWindow({
   onDeleteNotif,
   onLogout,
 }: UnifiedFileExplorerWindowProps) {
+  const canAccessAdminCategories = Boolean(isAdmin || canManageUsers);
   const startPath = initialPath && initialPath.trim() ? initialPath : ROOT_PATH;
   const [history, setHistory] = useState<string[]>([startPath]);
   const [historyIdx, setHistoryIdx] = useState(0);
@@ -231,21 +287,36 @@ export function UnifiedFileExplorerWindow({
 
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('list');
   const [search, setSearch] = useState('');
+  const [globalWikiSearch, setGlobalWikiSearch] = useState(true);
+  const [sortBy, setSortBy] = useState<SortField>('name');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [inspectorOpen, setInspectorOpen] = useState(true);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{
     x: number;
     y: number;
     entry: ExplorerEntry;
   } | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [expandedNodes, setExpandedNodes] = useState<Record<string, boolean>>({
-    sistema: true,
+    sistema: false,
     'sistema/extensões': true,
     firebase: false,
-    indice: false,
+    indice: true,
+    'indice/categorias': true,
+    'indice/namespaces': false,
     configuracoes: false,
     usuario: false,
   });
+
+  // Category manager modal state
+  const [editingCategoriesPage, setEditingCategoriesPage] = useState<WikiPage | null>(
+    null
+  );
+  const [draftCategories, setDraftCategories] = useState<string[]>([]);
+  const [savingCategories, setSavingCategories] = useState(false);
+  const [categoryError, setCategoryError] = useState<string | null>(null);
 
   // Live Firestore collection docs
   const [dbDocs, setDbDocs] = useState<JsonDocItem[]>([]);
@@ -413,17 +484,45 @@ export function UnifiedFileExplorerWindow({
     };
   }, [currentPath]);
 
-  const categoriesMap = useMemo(() => {
-    const map = new Map<string, WikiPage[]>();
-    for (const p of pages) {
-      for (const c of p.categories) {
-        const list = map.get(c) ?? [];
-        list.push(p);
-        map.set(c, list);
-      }
-    }
-    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0], 'pt-BR'));
-  }, [pages]);
+  const categoryOptions = useMemo(
+    () => collectWikiCategories(pages, true, canAccessAdminCategories),
+    [pages, canAccessAdminCategories]
+  );
+
+  const categoryTree = useMemo(
+    () => buildWikiCategoryTree(pages, true, canAccessAdminCategories),
+    [pages, canAccessAdminCategories]
+  );
+
+  const categoriesMap = useMemo(
+    () => categoryOptions.map((c) => [c.name, c.pages] as const),
+    [categoryOptions]
+  );
+
+  const uncategorizedPages = useMemo(
+    () => getUncategorizedPages(pages),
+    [pages]
+  );
+
+  const verifiedPages = useMemo(
+    () => pages.filter((p) => getPageVerificationState(p) === 'verified'),
+    [pages]
+  );
+
+  const protectedPages = useMemo(
+    () => pages.filter((p) => p.status === 'protected'),
+    [pages]
+  );
+
+  const archivedPages = useMemo(
+    () => pages.filter((p) => p.status === 'archived'),
+    [pages]
+  );
+
+  const popularPages = useMemo(
+    () => [...pages].sort((a, b) => b.viewsCount - a.viewsCount),
+    [pages]
+  );
 
   const tagsMap = useMemo(() => {
     const map = new Map<string, WikiPage[]>();
@@ -452,7 +551,96 @@ export function UnifiedFileExplorerWindow({
     [pages, watchlistIds]
   );
 
+  const allAccessibleWikiPages = useMemo(
+    () => [...pages, ...drafts],
+    [pages, drafts]
+  );
+
   const unreadNotifs = notifications.filter((n) => !n.read).length;
+
+  const canEditPageCategories = useCallback(
+    (p: WikiPage) => {
+      if (!isVerifiedLoggedInUser(user)) return false;
+      if (publicUser?.status && publicUser.status !== 'active') return false;
+      return isAdmin || p.status === 'published' || (p.status === 'draft' && p.authorId === user.uid);
+    },
+    [user, publicUser?.status, isAdmin]
+  );
+
+  const currentCategoryPrefix = useMemo(() => {
+    if (!currentPath.startsWith(`${INDICE_ROOT}/categorias/`)) return null;
+    const raw = currentPath.slice(`${INDICE_ROOT}/categorias/`.length);
+    const decoded = raw
+      .split('/')
+      .filter(Boolean)
+      .map((s) => decodeURIComponent(s))
+      .join('/');
+    return normalizeWikiCategoryName(decoded) || null;
+  }, [currentPath]);
+
+  const isRestrictedAdminCategoryView = Boolean(
+    currentCategoryPrefix &&
+      isAdminOnlyWikiCategory(currentCategoryPrefix) &&
+      !canAccessAdminCategories
+  );
+
+  const currentNamespaceKey = useMemo<WikiNamespace | null>(() => {
+    if (!currentPath.startsWith(`${INDICE_ROOT}/namespaces/`)) return null;
+    const raw = currentPath.slice(`${INDICE_ROOT}/namespaces/`.length).split('/')[0];
+    if (!raw) return null;
+    const decoded = decodeURIComponent(raw) as WikiNamespace;
+    return decoded in NAMESPACE_LABELS ? decoded : null;
+  }, [currentPath]);
+
+  const getPageUpdatedMs = (p: WikiPage) => {
+    if (!p.updatedAt) return 0;
+    if (typeof p.updatedAt.toMillis === 'function') return p.updatedAt.toMillis();
+    if (typeof p.updatedAt.toDate === 'function') return p.updatedAt.toDate().getTime();
+    return 0;
+  };
+
+  const formatShortDate = (p: WikiPage) => {
+    const ms = getPageUpdatedMs(p);
+    if (!ms) return '—';
+    return new Date(ms).toLocaleDateString('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+    });
+  };
+
+  const pageToEntry = useCallback(
+    (p: WikiPage, keyPrefix = 'pg'): ExplorerEntry => {
+      const vState = getPageVerificationState(p);
+      const catsLabel = p.categories.length > 0 ? p.categories.slice(0, 2).join(', ') : 'Sem categoria';
+      return {
+        key: `${keyPrefix}-${p.id}`,
+        name: p.title,
+        kind: 'wiki-article',
+        typeLabel: `${NAMESPACE_LABELS[p.namespace] || p.namespace} · ${catsLabel}`,
+        sizeLabel: `${p.viewsCount}v · ${p.rating > 0 ? `+${p.rating}` : p.rating} · r${p.revisionCount}`,
+        modifiedLabel: formatShortDate(p),
+        sortModified: getPageUpdatedMs(p),
+        sortMetric: p.viewsCount,
+        description: p.subtitle || p.slug,
+        pageId: p.id,
+        page: p,
+        icon:
+          vState === 'verified' ? (
+            <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-500" />
+          ) : p.status === 'protected' ? (
+            <Lock className="h-4 w-4 shrink-0 text-sky-500" />
+          ) : p.status === 'archived' ? (
+            <Archive className="h-4 w-4 shrink-0 text-amber-500" />
+          ) : p.status === 'draft' ? (
+            <FilePenLine className="h-4 w-4 shrink-0 text-emerald-500" />
+          ) : (
+            <FileText className="h-4 w-4 shrink-0 text-sky-500" />
+          ),
+      };
+    },
+    []
+  );
 
   // Determine whether the current path renders an interactive settings/user/contributors panel instead of a folder listing
   const activePanelLeaf = useMemo(() => {
@@ -484,7 +672,7 @@ export function UnifiedFileExplorerWindow({
           name: 'Categorias & Índice',
           kind: 'folder',
           typeLabel: 'Pasta de Navegação',
-          sizeLabel: `${categoriesMap.length} categorias`,
+          sizeLabel: `${categoryTree.length} grupos (${categoriesMap.length} total)`,
           modifiedLabel: 'Wiki',
           description: 'Todas as páginas, categorias, tags, namespaces, vigias e rascunhos',
           targetPath: INDICE_ROOT,
@@ -720,28 +908,101 @@ export function UnifiedFileExplorerWindow({
       return out;
     }
 
-    // 4. INDICE / CATEGORIAS
+    // 4. INDICE / CATEGORIAS (Full OS-like Wiki Hierarchy)
     if (currentPath === INDICE_ROOT) {
       return [
-        { key: 'ind-todas', name: 'Todas as Páginas', kind: 'folder', typeLabel: 'Pasta', sizeLabel: `${pages.length} itens`, modifiedLabel: 'Wiki', targetPath: `${INDICE_ROOT}/todas` },
-        { key: 'ind-cats', name: 'Categorias', kind: 'folder', typeLabel: 'Pasta de Categorias', sizeLabel: `${categoriesMap.length} pastas`, modifiedLabel: 'Wiki', targetPath: `${INDICE_ROOT}/categorias` },
-        { key: 'ind-tags', name: 'Tags', kind: 'folder', typeLabel: 'Pasta de Tags', sizeLabel: `${tagsMap.length} pastas`, modifiedLabel: 'Wiki', targetPath: `${INDICE_ROOT}/tags`, icon: <Tag className="h-4 w-4 text-emerald-500" /> },
-        { key: 'ind-ns', name: 'Namespaces', kind: 'folder', typeLabel: 'Pasta de Namespaces', sizeLabel: `${namespaceEntries.length} pastas`, modifiedLabel: 'Sistema', targetPath: `${INDICE_ROOT}/namespaces` },
-        { key: 'ind-vigias', name: 'Vigias', kind: 'folder', typeLabel: 'Pasta Pessoal', sizeLabel: `${watchlistPages.length} itens`, modifiedLabel: 'Usuário', targetPath: `${INDICE_ROOT}/vigias`, icon: <Bookmark className="h-4 w-4 text-amber-500" /> },
-        { key: 'ind-rasc', name: 'Rascunhos', kind: 'folder', typeLabel: 'Pasta Privada', sizeLabel: `${drafts.length} itens`, modifiedLabel: 'Usuário', targetPath: `${INDICE_ROOT}/rascunhos`, icon: <FilePenLine className="h-4 w-4 text-emerald-500" /> },
+        { key: 'ind-todas', name: 'Todas as Páginas', kind: 'folder', typeLabel: 'Pasta da Wiki', sizeLabel: `${pages.length} artigos`, sortMetric: pages.length, modifiedLabel: 'Acervo', description: 'Todos os artigos e páginas públicas da Wiki em ordem alfabética', targetPath: `${INDICE_ROOT}/todas`, icon: <BookOpen className="h-4 w-4 text-sky-500" /> },
+        { key: 'ind-cats', name: 'Categorias', kind: 'folder', typeLabel: 'Pasta de Categorias', sizeLabel: `${categoryTree.length} categorias · ${Math.max(0, categoryOptions.length - categoryTree.length)} sub`, sortMetric: categoryOptions.length, modifiedLabel: 'Taxonomia', description: 'Navegue por categorias padrão, subcategorias e pastas personalizadas (/)', targetPath: `${INDICE_ROOT}/categorias`, icon: <Folder className="h-4 w-4 text-amber-500" /> },
+        { key: 'ind-semcat', name: 'Sem categoria', kind: 'folder', typeLabel: 'Pasta Virtual', sizeLabel: `${uncategorizedPages.length} artigos`, sortMetric: uncategorizedPages.length, modifiedLabel: 'Curadoria', description: 'Artigos que ainda não possuem nenhuma categoria atribuída', targetPath: `${INDICE_ROOT}/sem-categoria`, icon: <FolderX className="h-4 w-4 text-slate-500" /> },
+        { key: 'ind-ns', name: 'Namespaces', kind: 'folder', typeLabel: 'Pasta de Namespaces', sizeLabel: `${namespaceEntries.length} pastas`, sortMetric: namespaceEntries.length, modifiedLabel: 'Sistema', description: 'Organização por prefixo: artigo:, arquivo:, lore:, guia:, sistema:', targetPath: `${INDICE_ROOT}/namespaces`, icon: <HardDrive className="h-4 w-4 text-sky-500" /> },
+        { key: 'ind-tags', name: 'Tags', kind: 'folder', typeLabel: 'Pasta de Tags', sizeLabel: `${tagsMap.length} pastas`, sortMetric: tagsMap.length, modifiedLabel: 'Wikidot', description: 'Etiquetas temáticas transversais entre artigos', targetPath: `${INDICE_ROOT}/tags`, icon: <Tag className="h-4 w-4 text-emerald-500" /> },
+        { key: 'ind-pop', name: 'Mais Vistas', kind: 'folder', typeLabel: 'Pasta Virtual', sizeLabel: `${popularPages.length} artigos`, sortMetric: popularPages.length, modifiedLabel: 'Leitura', description: 'Artigos ordenados por número de visualizações', targetPath: `${INDICE_ROOT}/populares`, icon: <Flame className="h-4 w-4 text-orange-500" /> },
+        { key: 'ind-ver', name: 'Verificadas', kind: 'folder', typeLabel: 'Pasta de Curadoria', sizeLabel: `${verifiedPages.length} artigos`, sortMetric: verifiedPages.length, modifiedLabel: 'Curadoria', description: 'Páginas revisadas e verificadas por administradores/burocratas', targetPath: `${INDICE_ROOT}/verificadas`, icon: <ShieldCheck className="h-4 w-4 text-emerald-500" /> },
+        { key: 'ind-prot', name: 'Protegidas', kind: 'folder', typeLabel: 'Pasta de Estado', sizeLabel: `${protectedPages.length} artigos`, sortMetric: protectedPages.length, modifiedLabel: 'Sistema', description: 'Páginas protegidas contra edições comuns', targetPath: `${INDICE_ROOT}/protegidas`, icon: <Lock className="h-4 w-4 text-sky-500" /> },
+        { key: 'ind-arq', name: 'Arquivadas', kind: 'folder', typeLabel: 'Pasta de Estado', sizeLabel: `${archivedPages.length} artigos`, sortMetric: archivedPages.length, modifiedLabel: 'Acervo', description: 'Registros históricos congelados para consulta', targetPath: `${INDICE_ROOT}/arquivadas`, icon: <Archive className="h-4 w-4 text-amber-500" /> },
+        { key: 'ind-vigias', name: 'Vigias', kind: 'folder', typeLabel: 'Pasta Pessoal', sizeLabel: `${watchlistPages.length} itens`, sortMetric: watchlistPages.length, modifiedLabel: 'Usuário', targetPath: `${INDICE_ROOT}/vigias`, icon: <Bookmark className="h-4 w-4 text-amber-500" /> },
+        { key: 'ind-rasc', name: 'Rascunhos', kind: 'folder', typeLabel: 'Pasta Privada', sizeLabel: `${drafts.length} itens`, sortMetric: drafts.length, modifiedLabel: 'Usuário', targetPath: `${INDICE_ROOT}/rascunhos`, icon: <FilePenLine className="h-4 w-4 text-emerald-500" /> },
       ];
     }
 
-    if (currentPath === `${INDICE_ROOT}/categorias`) {
-      return categoriesMap.map(([cat, list]) => ({
-        key: `cat-${cat}`,
-        name: cat,
-        kind: 'folder',
-        typeLabel: 'Pasta de Categoria',
-        sizeLabel: `${list.length} ${list.length === 1 ? 'artigo' : 'artigos'}`,
-        modifiedLabel: 'Categoria',
-        targetPath: `${INDICE_ROOT}/categorias/${encodeURIComponent(cat)}`,
-      }));
+    if (
+      currentPath === `${INDICE_ROOT}/categorias` ||
+      currentPath.startsWith(`${INDICE_ROOT}/categorias/`)
+    ) {
+      if (isRestrictedAdminCategoryView) {
+        return [];
+      }
+      const listing = getCategoryFolderListing(
+        pages,
+        currentCategoryPrefix,
+        true,
+        canAccessAdminCategories
+      );
+      const out: ExplorerEntry[] = [];
+
+      for (const sf of listing.subfolders) {
+        const hasSubs = sf.subfolderCount > 0;
+        const baseType = hasSubs
+          ? `Categoria (${sf.subfolderCount} ${sf.subfolderCount === 1 ? 'subcategoria' : 'subcategorias'})`
+          : sf.totalCount === 0 && sf.isPreset
+            ? currentCategoryPrefix
+              ? 'Subcategoria Padrão'
+              : 'Categoria Padrão'
+            : currentCategoryPrefix
+              ? 'Subcategoria'
+              : 'Pasta de Categoria';
+        const typeLabel = sf.adminOnly ? `${baseType} · Exclusiva Admin` : baseType;
+        out.push({
+          key: `catdir-${sf.fullPrefix}`,
+          name: sf.segment,
+          kind: 'folder',
+          typeLabel,
+          sizeLabel: `${sf.totalCount} ${sf.totalCount === 1 ? 'artigo' : 'artigos'}`,
+          sortMetric: sf.totalCount,
+          modifiedLabel: sf.adminOnly
+            ? 'Restrita (Admin)'
+            : hasSubs
+              ? `${sf.subfolderCount} sub`
+              : 'Categoria',
+          description: sf.description,
+          categoryName: sf.fullPrefix,
+          targetPath: getWikiCategoryExplorerPath(sf.fullPrefix),
+          icon: sf.adminOnly ? (
+            <ShieldAlert
+              className={`h-4 w-4 ${
+                sf.totalCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-rose-500/80'
+              }`}
+            />
+          ) : (
+            <Folder
+              className={`h-4 w-4 ${
+                sf.totalCount > 0 ? 'text-amber-500' : 'text-amber-400/75'
+              }`}
+            />
+          ),
+        });
+      }
+
+      // At categories root, also show virtual "Sem categoria" folder when there are uncategorized pages
+      if (!currentCategoryPrefix && uncategorizedPages.length > 0) {
+        out.push({
+          key: 'catdir-sem-categoria',
+          name: 'Sem categoria',
+          kind: 'folder',
+          typeLabel: 'Pasta Virtual',
+          sizeLabel: `${uncategorizedPages.length} ${uncategorizedPages.length === 1 ? 'artigo' : 'artigos'}`,
+          sortMetric: uncategorizedPages.length,
+          modifiedLabel: 'Curadoria',
+          description: 'Artigos ainda sem nenhuma categoria vinculada',
+          targetPath: `${INDICE_ROOT}/sem-categoria`,
+          icon: <FolderX className="h-4 w-4 text-slate-500" />,
+        });
+      }
+
+      for (const p of listing.pages) {
+        out.push(pageToEntry(p, 'catpg'));
+      }
+      return out;
     }
 
     if (currentPath === `${INDICE_ROOT}/tags`) {
@@ -751,6 +1012,7 @@ export function UnifiedFileExplorerWindow({
         kind: 'folder',
         typeLabel: 'Pasta de Tag',
         sizeLabel: `${list.length} ${list.length === 1 ? 'artigo' : 'artigos'}`,
+        sortMetric: list.length,
         modifiedLabel: 'Tag',
         targetPath: `${INDICE_ROOT}/tags/${encodeURIComponent(t)}`,
         icon: <Tag className="h-4 w-4 text-emerald-500" />,
@@ -763,9 +1025,12 @@ export function UnifiedFileExplorerWindow({
         name: `${n.ns}:`,
         kind: 'folder',
         typeLabel: 'Pasta de Namespace',
-        sizeLabel: `${n.pages.length} itens`,
+        sizeLabel: `${n.pages.length} ${n.pages.length === 1 ? 'item' : 'itens'}`,
+        sortMetric: n.pages.length,
         modifiedLabel: n.label,
+        namespaceKey: n.ns,
         targetPath: `${INDICE_ROOT}/namespaces/${encodeURIComponent(n.ns)}`,
+        icon: <HardDrive className="h-4 w-4 text-sky-500" />,
       }));
     }
 
@@ -776,23 +1041,17 @@ export function UnifiedFileExplorerWindow({
       let list: WikiPage[] = pages;
       if (sec === 'rascunhos') list = drafts;
       else if (sec === 'vigias') list = watchlistPages;
-      else if (sec === 'categorias' && grp) list = pages.filter((p) => p.categories.includes(grp));
+      else if (sec === 'sem-categoria') list = uncategorizedPages;
+      else if (sec === 'populares') list = popularPages;
+      else if (sec === 'verificadas') list = verifiedPages;
+      else if (sec === 'protegidas') list = protectedPages;
+      else if (sec === 'arquivadas') list = archivedPages;
       else if (sec === 'tags' && grp) list = pages.filter((p) => p.tags.includes(grp));
       else if (sec === 'namespaces' && grp) {
         list = grp === 'rascunho' ? drafts : pages.filter((p) => p.namespace === grp);
       }
 
-      return list.map((p) => ({
-        key: `pg-${p.id}`,
-        name: p.title,
-        kind: 'wiki-article',
-        typeLabel: `Artigo (${NAMESPACE_LABELS[p.namespace] || p.namespace})`,
-        sizeLabel: `rev.${p.revisionCount} · ${p.rating > 0 ? `+${p.rating}` : p.rating}`,
-        modifiedLabel: STATUS_LABELS[p.status] || p.status,
-        description: p.slug,
-        pageId: p.id,
-        icon: <FileText className="h-4 w-4 text-sky-500" />,
-      }));
+      return list.map((p) => pageToEntry(p));
     }
 
     // 5. ARTIGOS RECENTES
@@ -867,20 +1126,238 @@ export function UnifiedFileExplorerWindow({
     publicUser?.displayName,
     unreadNotifs,
     user.email,
+    categoryOptions,
+    uncategorizedPages,
+    verifiedPages,
+    protectedPages,
+    archivedPages,
+    popularPages,
+    currentCategoryPrefix,
+    canAccessAdminCategories,
+    isRestrictedAdminCategoryView,
+    pageToEntry,
   ]);
+
+  const isGlobalSearchScope =
+    Boolean(search.trim()) &&
+    globalWikiSearch &&
+    (currentPath === ROOT_PATH || currentPath.startsWith(INDICE_ROOT));
 
   const filteredEntries = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return entries;
-    return entries.filter(
-      (e) =>
-        e.name.toLowerCase().includes(q) ||
-        e.typeLabel.toLowerCase().includes(q) ||
-        (e.description || '').toLowerCase().includes(q)
-    );
-  }, [entries, search]);
+    let list: ExplorerEntry[];
 
-  const selectedEntry = entries.find((e) => e.key === selectedKey) ?? null;
+    if (!q) {
+      list = entries;
+    } else if (isGlobalSearchScope) {
+      const localMatches = entries.filter(
+        (e) =>
+          e.name.toLowerCase().includes(q) ||
+          e.typeLabel.toLowerCase().includes(q) ||
+          (e.description || '').toLowerCase().includes(q)
+      );
+      const seenPageIds = new Set(
+        localMatches.filter((e) => e.pageId).map((e) => e.pageId!)
+      );
+      const seenCatKeys = new Set(
+        localMatches.filter((e) => e.categoryName).map((e) => e.categoryName!.toLowerCase())
+      );
+
+      const extraCats: ExplorerEntry[] = [];
+      for (const opt of categoryOptions) {
+        if (
+          opt.name.toLowerCase().includes(q) &&
+          !seenCatKeys.has(opt.name.toLowerCase())
+        ) {
+          seenCatKeys.add(opt.name.toLowerCase());
+          extraCats.push({
+            key: `gcat-${opt.name}`,
+            name: opt.name,
+            kind: 'folder',
+            typeLabel: opt.adminOnly
+              ? 'Exclusiva Admin (busca global)'
+              : 'Categoria Wiki (busca global)',
+            sizeLabel: `${opt.count} ${opt.count === 1 ? 'artigo' : 'artigos'}`,
+            sortMetric: opt.count,
+            modifiedLabel: opt.adminOnly ? 'Restrita (Admin)' : 'Categoria',
+            description: opt.description,
+            categoryName: opt.name,
+            targetPath: getWikiCategoryExplorerPath(opt.name),
+            icon: opt.adminOnly ? (
+              <ShieldAlert className="h-4 w-4 text-rose-500" />
+            ) : (
+              <Folder className="h-4 w-4 text-amber-500" />
+            ),
+          });
+        }
+      }
+
+      const extraPages: ExplorerEntry[] = [];
+      for (const p of allAccessibleWikiPages) {
+        if (seenPageIds.has(p.id)) continue;
+        const hit =
+          p.title.toLowerCase().includes(q) ||
+          p.slug.toLowerCase().includes(q) ||
+          p.subtitle.toLowerCase().includes(q) ||
+          p.tags.some((t) => t.toLowerCase().includes(q)) ||
+          p.categories.some((c) => c.toLowerCase().includes(q));
+        if (hit) {
+          seenPageIds.add(p.id);
+          extraPages.push(pageToEntry(p, 'gpg'));
+        }
+      }
+
+      list = [...localMatches, ...extraCats, ...extraPages];
+    } else {
+      list = entries.filter(
+        (e) =>
+          e.name.toLowerCase().includes(q) ||
+          e.typeLabel.toLowerCase().includes(q) ||
+          (e.description || '').toLowerCase().includes(q)
+      );
+    }
+
+    // Keep folders grouped first (OS file manager behavior) and sort within each group
+    const sorted = [...list].sort((a, b) => {
+      if (a.kind === 'folder' && b.kind !== 'folder') return -1;
+      if (a.kind !== 'folder' && b.kind === 'folder') return 1;
+      const factor = sortDir === 'asc' ? 1 : -1;
+      if (sortBy === 'name') return a.name.localeCompare(b.name, 'pt-BR') * factor;
+      if (sortBy === 'type') return a.typeLabel.localeCompare(b.typeLabel, 'pt-BR') * factor;
+      if (sortBy === 'modified') {
+        const diff = (a.sortModified ?? 0) - (b.sortModified ?? 0);
+        return (diff !== 0 ? diff : a.name.localeCompare(b.name, 'pt-BR')) * factor;
+      }
+      const diff = (a.sortMetric ?? 0) - (b.sortMetric ?? 0);
+      return (diff !== 0 ? diff : a.name.localeCompare(b.name, 'pt-BR')) * factor;
+    });
+    return sorted;
+  }, [
+    entries,
+    search,
+    isGlobalSearchScope,
+    categoryOptions,
+    allAccessibleWikiPages,
+    pageToEntry,
+    sortBy,
+    sortDir,
+  ]);
+
+  const selectedEntry = filteredEntries.find((e) => e.key === selectedKey) ?? null;
+
+  const toggleSort = (field: SortField) => {
+    if (sortBy === field) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(field);
+      setSortDir(field === 'modified' || field === 'size' ? 'desc' : 'asc');
+    }
+  };
+
+  const handleAddressSubmit = (rawPath: string) => {
+    const cleaned = rawPath.trim().replace(/^\/+|\/+$/g, '');
+    if (!cleaned || cleaned === 'raiz') {
+      navigateTo(ROOT_PATH);
+      return;
+    }
+    const lower = cleaned.toLowerCase();
+    if (lower === 'todas' || lower === 'artigos') {
+      navigateTo(`${INDICE_ROOT}/todas`);
+      return;
+    }
+    if (lower === 'categorias') {
+      navigateTo(`${INDICE_ROOT}/categorias`);
+      return;
+    }
+    if (lower === 'sem-categoria') {
+      navigateTo(`${INDICE_ROOT}/sem-categoria`);
+      return;
+    }
+    if (lower === 'tags') {
+      navigateTo(`${INDICE_ROOT}/tags`);
+      return;
+    }
+    if (lower === 'namespaces') {
+      navigateTo(`${INDICE_ROOT}/namespaces`);
+      return;
+    }
+    if (lower === 'populares') {
+      navigateTo(`${INDICE_ROOT}/populares`);
+      return;
+    }
+    if (lower === 'verificadas') {
+      navigateTo(`${INDICE_ROOT}/verificadas`);
+      return;
+    }
+    navigateTo(cleaned);
+  };
+
+  const openCategoryManager = (p: WikiPage) => {
+    setCategoryError(null);
+    setDraftCategories(sanitizeWikiCategories(p.categories));
+    setEditingCategoriesPage(p);
+  };
+
+  const handleSaveCategoriesModal = async () => {
+    if (!editingCategoriesPage) return;
+    if (!canEditPageCategories(editingCategoriesPage)) {
+      setCategoryError('Você não tem permissão para alterar categorias deste artigo.');
+      return;
+    }
+    setSavingCategories(true);
+    setCategoryError(null);
+    try {
+      const nextCats = sanitizeWikiCategories(draftCategories);
+      if (!canAccessAdminCategories) {
+        const existingLower = new Set(
+          (editingCategoriesPage.categories ?? []).map((c) => c.toLowerCase())
+        );
+        const unauthorizedAdded = nextCats.filter(
+          (c) => isAdminOnlyWikiCategory(c) && !existingLower.has(c.toLowerCase())
+        );
+        if (unauthorizedAdded.length > 0) {
+          setCategoryError(
+            'Categorias exclusivas da administração só podem ser atribuídas por Administradores ou Burocratas.'
+          );
+          setSavingCategories(false);
+          return;
+        }
+      }
+      await updateWikiPage(
+        user,
+        editingCategoriesPage,
+        {
+          namespace: editingCategoriesPage.namespace,
+          title: editingCategoriesPage.title,
+          subtitle: editingCategoriesPage.subtitle,
+          summary:
+            nextCats.length > 0
+              ? `Categorias atualizadas: ${nextCats.join(', ')}`
+              : 'Categorias removidas',
+          content: editingCategoriesPage.content,
+          infoboxTitle: editingCategoriesPage.infoboxTitle,
+          infoboxType: editingCategoriesPage.infoboxType,
+          infoboxStatus: editingCategoriesPage.infoboxStatus,
+          infoboxOrigin: editingCategoriesPage.infoboxOrigin,
+          infoboxEra: editingCategoriesPage.infoboxEra,
+          infoboxCode: editingCategoriesPage.infoboxCode,
+          infoboxBanner: editingCategoriesPage.infoboxBanner,
+          tags: editingCategoriesPage.tags,
+          categories: nextCats,
+          status: editingCategoriesPage.status,
+        },
+        'edit'
+      );
+      showToast(`Categorias de "${editingCategoriesPage.title}" atualizadas.`);
+      setEditingCategoriesPage(null);
+    } catch (err) {
+      setCategoryError(
+        err instanceof Error ? err.message : 'Erro ao atualizar categorias no Firestore.'
+      );
+    } finally {
+      setSavingCategories(false);
+    }
+  };
 
   const openEntry = (entry: ExplorerEntry) => {
     setContextMenu(null);
@@ -1249,7 +1726,7 @@ export function UnifiedFileExplorerWindow({
         <span>Raiz (/)</span>
       </button>
 
-      {/* Categorias & Índice */}
+      {/* Categorias & Índice (Expanded live OS tree) */}
       <div className="flex items-center">
         <button
           type="button"
@@ -1265,11 +1742,146 @@ export function UnifiedFileExplorerWindow({
         {navBtn('Categorias & Índice', INDICE_ROOT, <Compass className="h-3.5 w-3.5 shrink-0 text-indigo-500" />)}
       </div>
       {expandedNodes['indice'] && (
-        <div className="ml-5 space-y-0.5">
-          {navBtn('Todas as Páginas', `${INDICE_ROOT}/todas`, <FileText className="h-3.5 w-3.5 shrink-0 text-sky-500" />)}
-          {navBtn('Categorias', `${INDICE_ROOT}/categorias`, <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />)}
-          {navBtn('Tags', `${INDICE_ROOT}/tags`, <Tag className="h-3.5 w-3.5 shrink-0 text-emerald-500" />)}
-          {navBtn('Namespaces', `${INDICE_ROOT}/namespaces`, <Folder className="h-3.5 w-3.5 shrink-0 text-sky-500" />)}
+        <div className="ml-4 space-y-0.5">
+          <div className="flex items-center pl-4">
+            {navBtn(`Todas (${pages.length})`, `${INDICE_ROOT}/todas`, <BookOpen className="h-3.5 w-3.5 shrink-0 text-sky-500" />)}
+          </div>
+
+          {/* Expandable Categorias subtree */}
+          <div className="flex items-center">
+            <button
+              type="button"
+              onClick={() => toggleTree('indice/categorias')}
+              className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+            >
+              {expandedNodes['indice/categorias'] ? (
+                <ChevronDown className="h-3 w-3" />
+              ) : (
+                <ChevronRight className="h-3 w-3" />
+              )}
+            </button>
+            {navBtn(`Categorias (${categoryTree.length})`, `${INDICE_ROOT}/categorias`, <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />)}
+          </div>
+          {expandedNodes['indice/categorias'] && (
+            <div className="ml-5 space-y-0.5 border-l border-slate-200/80 pl-1.5 dark:border-slate-800">
+              {(() => {
+                const renderCatNode = (node: WikiCategoryTreeNode, depth = 0) => {
+                  const hasChildren = node.children.length > 0;
+                  const treeKey = `cat:${node.name.toLowerCase()}`;
+                  const isExpanded = Boolean(expandedNodes[treeKey]);
+                  return (
+                    <div key={node.name}>
+                      <div className="flex items-center">
+                        {hasChildren ? (
+                          <button
+                            type="button"
+                            onClick={() => toggleTree(treeKey)}
+                            aria-label={`${isExpanded ? 'Recolher' : 'Expandir'} subcategorias de ${node.segment}`}
+                            className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                          >
+                            {isExpanded ? (
+                              <ChevronDown className="h-3 w-3" />
+                            ) : (
+                              <ChevronRight className="h-3 w-3" />
+                            )}
+                          </button>
+                        ) : (
+                          <span className="inline-block w-4 shrink-0" />
+                        )}
+                        {navBtn(
+                          node.adminOnly && depth === 0
+                            ? `${node.segment} (${node.totalCount}) · Admin`
+                            : `${node.segment} (${node.totalCount})`,
+                          getWikiCategoryExplorerPath(node.name),
+                          node.adminOnly ? (
+                            <ShieldAlert
+                              className={`h-3 w-3 shrink-0 ${
+                                node.totalCount > 0
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-rose-500/75'
+                              }`}
+                            />
+                          ) : (
+                            <Folder
+                              className={`h-3 w-3 shrink-0 ${
+                                node.totalCount > 0 ? 'text-amber-500' : 'text-amber-400/50'
+                              }`}
+                            />
+                          )
+                        )}
+                      </div>
+                      {hasChildren && isExpanded && depth < 3 && (
+                        <div className="ml-3.5 space-y-0.5 border-l border-slate-200/70 pl-1 dark:border-slate-800/80">
+                          {node.children.map((child) => renderCatNode(child, depth + 1))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                };
+                return categoryTree.map((root) => renderCatNode(root, 0));
+              })()}
+              {uncategorizedPages.length > 0 && (
+                <div className="flex items-center pl-4">
+                  {navBtn(
+                    `Sem categoria (${uncategorizedPages.length})`,
+                    `${INDICE_ROOT}/sem-categoria`,
+                    <FolderX className="h-3 w-3 shrink-0 text-slate-400" />
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Expandable Namespaces subtree */}
+          <div className="flex items-center">
+            <button
+              type="button"
+              onClick={() => toggleTree('indice/namespaces')}
+              className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+            >
+              {expandedNodes['indice/namespaces'] ? (
+                <ChevronDown className="h-3 w-3" />
+              ) : (
+                <ChevronRight className="h-3 w-3" />
+              )}
+            </button>
+            {navBtn('Namespaces', `${INDICE_ROOT}/namespaces`, <HardDrive className="h-3.5 w-3.5 shrink-0 text-sky-500" />)}
+          </div>
+          {expandedNodes['indice/namespaces'] && (
+            <div className="ml-5 space-y-0.5 border-l border-slate-200/80 pl-1.5 dark:border-slate-800">
+              {namespaceEntries.map((ns) => (
+                <div key={ns.ns} className="flex items-center">
+                  {navBtn(
+                    `${ns.ns}: (${ns.pages.length})`,
+                    `${INDICE_ROOT}/namespaces/${encodeURIComponent(ns.ns)}`,
+                    <Folder className="h-3 w-3 shrink-0 text-sky-500" />
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-center pl-4">
+            {navBtn(`Tags (${tagsMap.length})`, `${INDICE_ROOT}/tags`, <Tag className="h-3.5 w-3.5 shrink-0 text-emerald-500" />)}
+          </div>
+          <div className="flex items-center pl-4">
+            {navBtn('Mais Vistas', `${INDICE_ROOT}/populares`, <Flame className="h-3.5 w-3.5 shrink-0 text-orange-500" />)}
+          </div>
+          <div className="flex items-center pl-4">
+            {navBtn(`Verificadas (${verifiedPages.length})`, `${INDICE_ROOT}/verificadas`, <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" />)}
+          </div>
+          <div className="flex items-center pl-4">
+            {navBtn(`Protegidas (${protectedPages.length})`, `${INDICE_ROOT}/protegidas`, <Lock className="h-3.5 w-3.5 shrink-0 text-sky-500" />)}
+          </div>
+          <div className="flex items-center pl-4">
+            {navBtn(`Arquivadas (${archivedPages.length})`, `${INDICE_ROOT}/arquivadas`, <Archive className="h-3.5 w-3.5 shrink-0 text-amber-500" />)}
+          </div>
+          <div className="flex items-center pl-4">
+            {navBtn(`Vigias (${watchlistPages.length})`, `${INDICE_ROOT}/vigias`, <Bookmark className="h-3.5 w-3.5 shrink-0 text-amber-500" />)}
+          </div>
+          <div className="flex items-center pl-4">
+            {navBtn(`Rascunhos (${drafts.length})`, `${INDICE_ROOT}/rascunhos`, <FilePenLine className="h-3.5 w-3.5 shrink-0 text-emerald-500" />)}
+          </div>
         </div>
       )}
 
@@ -1430,26 +2042,408 @@ export function UnifiedFileExplorerWindow({
           Novo JSON
         </button>
       )}
-      {currentPath.startsWith(INDICE_ROOT) && (
+      {currentPath.startsWith(INDICE_ROOT) && !isRestrictedAdminCategoryView && (
         <button
           type="button"
-          onClick={onOpenNewPage}
+          onClick={() =>
+            onOpenNewPage({
+              initialCategory: currentCategoryPrefix ?? undefined,
+              initialNamespace: currentNamespaceKey ?? undefined,
+            })
+          }
           className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-sky-500"
         >
           <FilePlus className="h-3.5 w-3.5" />
-          Nova Página
+          {currentCategoryPrefix
+            ? `Novo em "${currentCategoryPrefix}"`
+            : currentNamespaceKey
+            ? `Novo ${currentNamespaceKey}:`
+            : 'Nova Página'}
         </button>
       )}
     </>
   );
 
+  const handleExplorerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement;
+    const isTyping =
+      target.tagName === 'INPUT' ||
+      target.tagName === 'TEXTAREA' ||
+      target.tagName === 'SELECT' ||
+      target.isContentEditable;
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+      return;
+    }
+    if (e.altKey && e.key === 'ArrowLeft') {
+      e.preventDefault();
+      goBack();
+      return;
+    }
+    if (e.altKey && e.key === 'ArrowRight') {
+      e.preventDefault();
+      goForward();
+      return;
+    }
+    if (isTyping || editingJson || editingExt || editingCategoriesPage) return;
+
+    if (e.key === 'Backspace') {
+      e.preventDefault();
+      goUp();
+      return;
+    }
+    if (filteredEntries.length === 0 || activePanelLeaf) return;
+
+    const idx = filteredEntries.findIndex((item) => item.key === selectedKey);
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next = filteredEntries[Math.min(filteredEntries.length - 1, idx + 1)];
+      if (next) setSelectedKey(next.key);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const prev = filteredEntries[Math.max(0, idx <= 0 ? 0 : idx - 1)];
+      if (prev) setSelectedKey(prev.key);
+    } else if (e.key === 'Enter' && selectedEntry) {
+      e.preventDefault();
+      openEntry(selectedEntry);
+    }
+  };
+
+  const inspectorPane = selectedEntry ? (
+    selectedEntry.page ? (
+      (() => {
+        const p = selectedEntry.page!;
+        const vState = getPageVerificationState(p);
+        const watched = watchlistIds.includes(p.id);
+        const canEditCats = canEditPageCategories(p);
+        return (
+          <div className="space-y-3">
+            {p.infoboxBanner && (
+              <div className="h-28 overflow-hidden rounded-lg border border-slate-200 bg-slate-900 dark:border-slate-700">
+                <img
+                  src={p.infoboxBanner}
+                  alt={p.title}
+                  referrerPolicy="no-referrer"
+                  className="h-full w-full object-cover"
+                />
+              </div>
+            )}
+            <div>
+              <div className="flex items-start gap-2">
+                {entryIcon(selectedEntry)}
+                <div className="min-w-0">
+                  <p className="font-semibold leading-snug text-slate-950 dark:text-white">
+                    {p.title}
+                  </p>
+                  <p className="truncate font-mono-wiki text-[10px] text-slate-500">
+                    {p.slug}
+                  </p>
+                </div>
+              </div>
+              {p.subtitle && (
+                <p className="mt-2 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                  {p.subtitle}
+                </p>
+              )}
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5 rounded-lg border border-slate-200 bg-white p-2 text-center dark:border-slate-800 dark:bg-slate-950/60">
+              <div>
+                <p className="font-mono-wiki text-xs font-semibold tabular-nums">
+                  {p.viewsCount}
+                </p>
+                <p className="flex items-center justify-center gap-0.5 text-[10px] text-slate-500">
+                  <Eye className="h-2.5 w-2.5" /> vistas
+                </p>
+              </div>
+              <div>
+                <p className="font-mono-wiki text-xs font-semibold tabular-nums">
+                  {p.rating > 0 ? `+${p.rating}` : p.rating}
+                </p>
+                <p className="flex items-center justify-center gap-0.5 text-[10px] text-slate-500">
+                  <ThumbsUp className="h-2.5 w-2.5" /> nota
+                </p>
+              </div>
+              <div>
+                <p className="font-mono-wiki text-xs font-semibold tabular-nums">
+                  r{p.revisionCount}
+                </p>
+                <p className="text-[10px] text-slate-500">revisões</p>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  Categorias
+                </p>
+                {canEditCats && (
+                  <button
+                    type="button"
+                    onClick={() => openCategoryManager(p)}
+                    className="text-[10px] font-medium text-sky-600 hover:underline dark:text-sky-400"
+                  >
+                    Gerenciar
+                  </button>
+                )}
+              </div>
+              {p.categories.length > 0 ? (
+                <div className="flex flex-wrap gap-1">
+                  {p.categories.map((cat) => {
+                    const adminOnlyCat = isAdminOnlyWikiCategory(cat);
+                    const canOpenCat = !adminOnlyCat || canAccessAdminCategories;
+                    return canOpenCat ? (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => navigateTo(getWikiCategoryExplorerPath(cat))}
+                        title={
+                          adminOnlyCat
+                            ? `Categoria exclusiva da administração: ${cat}`
+                            : undefined
+                        }
+                        className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium hover:opacity-85 ${getWikiCategoryBadgeClass(cat)}`}
+                      >
+                        {adminOnlyCat ? (
+                          <ShieldAlert className="h-2.5 w-2.5 shrink-0" />
+                        ) : (
+                          <Folder className="h-2.5 w-2.5" />
+                        )}
+                        {cat}
+                      </button>
+                    ) : (
+                      <span
+                        key={cat}
+                        title="Categoria exclusiva da administração"
+                        className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium ${getWikiCategoryBadgeClass(cat)}`}
+                      >
+                        <ShieldAlert className="h-2.5 w-2.5 shrink-0" />
+                        {cat}
+                      </span>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-400">Sem categoria atribuída.</p>
+              )}
+            </div>
+
+            {p.tags.length > 0 && (
+              <div>
+                <p className="mb-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  Tags
+                </p>
+                <div className="flex flex-wrap gap-1">
+                  {p.tags.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => navigateTo(`${INDICE_ROOT}/tags/${encodeURIComponent(t)}`)}
+                      className="rounded bg-slate-200/70 px-1.5 py-0.5 text-[10px] text-slate-700 hover:bg-sky-500/20 dark:bg-slate-800 dark:text-slate-300"
+                    >
+                      #{t}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <dl className="space-y-1 border-t border-slate-200 pt-2 text-[11px] dark:border-slate-800">
+              <div className="flex justify-between gap-2">
+                <dt className="text-slate-500">Namespace</dt>
+                <dd className="font-mono-wiki">{p.namespace}:</dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-slate-500">Estado</dt>
+                <dd>
+                  {STATUS_LABELS[p.status] || p.status}
+                  {vState === 'verified' ? ' · Verificada' : ''}
+                </dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-slate-500">Editor</dt>
+                <dd className="truncate">{p.lastEditorName}</dd>
+              </div>
+              <div className="flex justify-between gap-2">
+                <dt className="text-slate-500">Atualizado</dt>
+                <dd className="tabular-nums">{formatShortDate(p)}</dd>
+              </div>
+            </dl>
+
+            <div className="grid grid-cols-2 gap-1.5 pt-1">
+              <button
+                type="button"
+                onClick={() => onOpenWikiPage(p.id, 'read')}
+                className="inline-flex items-center justify-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-sky-500"
+              >
+                <BookOpen className="h-3 w-3" />
+                Abrir
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenWikiPage(p.id, 'edit')}
+                className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:hover:bg-slate-800"
+              >
+                <Pencil className="h-3 w-3" />
+                Editar
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenWikiPage(p.id, 'history')}
+                className="inline-flex items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-[11px] font-medium hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:hover:bg-slate-800"
+              >
+                <History className="h-3 w-3" />
+                Histórico
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleWatchlist(p.id)}
+                className={`inline-flex items-center justify-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
+                  watched
+                    ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                    : 'border-slate-300 bg-white hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Bookmark className="h-3 w-3" />
+                {watched ? 'Vigiando' : 'Vigiar'}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => void copyText(`[[${p.slug}|${p.title}]]`)}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] text-slate-600 hover:bg-slate-200/70 dark:border-slate-800 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <Link2 className="h-3 w-3" />
+              Copiar [[wikilink]]
+            </button>
+          </div>
+        );
+      })()
+    ) : (
+      <div className="space-y-3">
+        <div className="flex flex-col items-center gap-2 rounded-xl border border-slate-200 bg-white p-4 text-center dark:border-slate-800 dark:bg-slate-950/60">
+          {entryIcon(selectedEntry, true)}
+          <p className="font-semibold break-words text-slate-950 dark:text-white">
+            {selectedEntry.name}
+          </p>
+          <p className="text-[11px] text-slate-500">{selectedEntry.typeLabel}</p>
+        </div>
+        {selectedEntry.description && (
+          <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+            {selectedEntry.description}
+          </p>
+        )}
+        <dl className="space-y-1 border-t border-slate-200 pt-2 text-[11px] dark:border-slate-800">
+          <div className="flex justify-between gap-2">
+            <dt className="text-slate-500">Resumo</dt>
+            <dd className="font-mono-wiki tabular-nums">{selectedEntry.sizeLabel}</dd>
+          </div>
+          <div className="flex justify-between gap-2">
+            <dt className="text-slate-500">Origem</dt>
+            <dd>{selectedEntry.modifiedLabel}</dd>
+          </div>
+        </dl>
+        <div className="space-y-1.5 pt-1">
+          <button
+            type="button"
+            onClick={() => openEntry(selectedEntry)}
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-sky-500"
+          >
+            <FolderOpen className="h-3.5 w-3.5" />
+            {selectedEntry.kind === 'folder' ? 'Abrir pasta' : 'Abrir item'}
+          </button>
+          {selectedEntry.pageId && (
+            <button
+              type="button"
+              onClick={() => onOpenWikiPage(selectedEntry.pageId!, 'history')}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-medium hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:hover:bg-slate-800"
+            >
+              <History className="h-3.5 w-3.5 text-sky-500" />
+              Ver diff / histórico
+            </button>
+          )}
+          {(selectedEntry.categoryName || selectedEntry.namespaceKey) &&
+            (!selectedEntry.categoryName ||
+              canAccessAdminCategories ||
+              !isAdminOnlyWikiCategory(selectedEntry.categoryName)) && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenNewPage({
+                    initialCategory: selectedEntry.categoryName,
+                    initialNamespace: selectedEntry.namespaceKey,
+                  })
+                }
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-medium hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:hover:bg-slate-800"
+              >
+                <FolderPlus className="h-3.5 w-3.5 text-emerald-500" />
+                Criar artigo aqui
+              </button>
+            )}
+        </div>
+      </div>
+    )
+  ) : (
+    <div className="flex h-full flex-col items-center justify-center gap-2 p-4 text-center text-[11px] text-slate-500 dark:text-slate-400">
+      <Compass className="h-7 w-7 opacity-40" />
+      <p className="font-medium text-slate-700 dark:text-slate-300">
+        Painel de Detalhes
+      </p>
+      <p>
+        Selecione qualquer pasta, categoria ou artigo para inspecionar metadados e ações rápidas.
+      </p>
+      <div className="mt-2 w-full space-y-1 rounded-lg border border-slate-200 bg-white p-2.5 text-left dark:border-slate-800 dark:bg-slate-950/60">
+        <p className="flex justify-between">
+          <span>Páginas</span>
+          <span className="font-mono-wiki tabular-nums">{pages.length}</span>
+        </p>
+        <p className="flex justify-between">
+          <span>Categorias</span>
+          <span className="font-mono-wiki tabular-nums">{categoryTree.length}</span>
+        </p>
+        <p className="flex justify-between">
+          <span>Subcategorias</span>
+          <span className="font-mono-wiki tabular-nums">
+            {Math.max(0, categoryOptions.length - categoryTree.length)}
+          </span>
+        </p>
+        {canAccessAdminCategories && (
+          <p className="flex justify-between text-rose-600 dark:text-rose-400">
+            <span className="inline-flex items-center gap-1">
+              <ShieldAlert className="h-3 w-3" />
+              Exclusivas Admin
+            </span>
+            <span className="font-mono-wiki tabular-nums">
+              {ADMIN_ROOT_WIKI_CATEGORY_COUNT} / {ADMIN_SUB_WIKI_CATEGORY_COUNT} sub
+            </span>
+          </p>
+        )}
+        <p className="flex justify-between">
+          <span>Sem categoria</span>
+          <span className="font-mono-wiki tabular-nums">{uncategorizedPages.length}</span>
+        </p>
+        <p className="flex justify-between">
+          <span>Rascunhos</span>
+          <span className="font-mono-wiki tabular-nums">{drafts.length}</span>
+        </p>
+      </div>
+    </div>
+  );
+
   return (
     <div
-      className="relative h-full w-full"
+      className="relative h-full w-full outline-none"
+      tabIndex={-1}
+      onKeyDown={handleExplorerKeyDown}
       onClick={() => setContextMenu(null)}
     >
       <OsExplorerChrome
         breadcrumbs={breadcrumbs}
+        addressPath={currentPath === ROOT_PATH ? '/' : `/${currentPath}`}
+        onAddressSubmit={handleAddressSubmit}
         canGoBack={historyIdx > 0}
         canGoForward={historyIdx < history.length - 1}
         canGoUp={currentPath !== ROOT_PATH}
@@ -1462,9 +2456,15 @@ export function UnifiedFileExplorerWindow({
         }}
         search={activePanelLeaf ? undefined : search}
         onSearchChange={activePanelLeaf ? undefined : setSearch}
-        searchPlaceholder="Filtrar pasta..."
+        searchPlaceholder="Buscar na pasta ou Wiki..."
+        searchInputRef={searchInputRef}
         viewMode={activePanelLeaf ? undefined : viewMode}
         onViewModeChange={activePanelLeaf ? undefined : setViewMode}
+        inspectorOpen={inspectorOpen && !activePanelLeaf}
+        inspectorPane={inspectorPane}
+        onToggleInspector={
+          activePanelLeaf ? undefined : () => setInspectorOpen((o) => !o)
+        }
         toolbarActions={toolbarActions}
         sidebar={sidebar}
         statusLeft={
@@ -1472,7 +2472,7 @@ export function UnifiedFileExplorerWindow({
             ? `Visualizando: ${breadcrumbs[breadcrumbs.length - 1]?.label || ''}`
             : `${filteredEntries.length} ${
                 filteredEntries.length === 1 ? 'item' : 'itens'
-              }${
+              }${isGlobalSearchScope ? ' (busca global Wiki)' : ''}${
                 selectedEntry
                   ? ` · ${selectedEntry.name} (${selectedEntry.typeLabel})`
                   : ''
@@ -1483,6 +2483,25 @@ export function UnifiedFileExplorerWindow({
         {toast && (
           <div className="border-b border-emerald-500/30 bg-emerald-500/10 px-4 py-1.5 text-xs font-medium text-emerald-800 dark:text-emerald-200">
             {toast}
+          </div>
+        )}
+
+        {search.trim() && (currentPath === ROOT_PATH || currentPath.startsWith(INDICE_ROOT)) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-sky-50/70 px-3.5 py-1.5 text-[11px] text-slate-700 dark:border-slate-800 dark:bg-sky-950/30 dark:text-slate-300">
+            <span>
+              {globalWikiSearch
+                ? `Pesquisando "${search.trim()}" em toda a Wiki (artigos e categorias)`
+                : `Filtrando apenas a pasta atual por "${search.trim()}"`}
+            </span>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium">
+              <input
+                type="checkbox"
+                checked={globalWikiSearch}
+                onChange={(e) => setGlobalWikiSearch(e.target.checked)}
+                className="accent-sky-600"
+              />
+              Buscar em toda a Wiki
+            </label>
           </div>
         )}
 
@@ -1758,49 +2777,68 @@ export function UnifiedFileExplorerWindow({
               </div>
             ) : (
               <ul className="divide-y divide-slate-200/80 dark:divide-slate-800">
-                {notifications.map((n) => (
-                  <li
-                    key={n.id}
-                    className={`flex items-start justify-between gap-3 px-4 py-3 ${
-                      n.read ? 'opacity-65' : 'bg-sky-500/5'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (n.pageId) onOpenWikiPage(n.pageId);
-                        if (!n.read) onMarkNotifRead(n.id);
-                      }}
-                      className="min-w-0 flex-1 text-left"
+                {notifications.map((n) => {
+                  const isMention = isMentionNotification(n.title);
+                  return (
+                    <li
+                      key={n.id}
+                      className={`flex items-start justify-between gap-3 px-4 py-3 ${
+                        n.read
+                          ? 'opacity-65'
+                          : isMention
+                            ? 'bg-sky-500/10'
+                            : 'bg-sky-500/5'
+                      }`}
                     >
-                      <p className="text-xs font-semibold">{n.title}</p>
-                      <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
-                        {n.message}
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-slate-500">{n.actorName}</p>
-                    </button>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {!n.read && (
-                        <button
-                          type="button"
-                          title="Marcar como lida"
-                          onClick={() => onMarkNotifRead(n.id)}
-                          className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-emerald-600 dark:hover:bg-slate-800"
-                        >
-                          <Check className="h-3.5 w-3.5" />
-                        </button>
-                      )}
                       <button
                         type="button"
-                        title="Excluir"
-                        onClick={() => onDeleteNotif(n.id)}
-                        className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-rose-600 dark:hover:bg-slate-800"
+                        onClick={() => {
+                          if (n.pageId) onOpenWikiPage(n.pageId);
+                          if (!n.read) onMarkNotifRead(n.id);
+                        }}
+                        className="min-w-0 flex-1 text-left"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <p className="flex items-center gap-1.5 text-xs font-semibold">
+                          {isMention && (
+                            <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-sky-500/15 text-sky-600 dark:text-sky-300">
+                              <AtSign className="h-2.5 w-2.5" />
+                            </span>
+                          )}
+                          <span>{n.title}</span>
+                          {isMention && (
+                            <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-700 dark:text-sky-300">
+                              Menção em artigo
+                            </span>
+                          )}
+                        </p>
+                        <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+                          {n.message}
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-slate-500">{n.actorName}</p>
                       </button>
-                    </div>
-                  </li>
-                ))}
+                      <div className="flex shrink-0 items-center gap-1">
+                        {!n.read && (
+                          <button
+                            type="button"
+                            title="Marcar como lida"
+                            onClick={() => onMarkNotifRead(n.id)}
+                            className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-emerald-600 dark:hover:bg-slate-800"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          title="Excluir"
+                          onClick={() => onDeleteNotif(n.id)}
+                          className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-rose-600 dark:hover:bg-slate-800"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
@@ -1906,7 +2944,29 @@ export function UnifiedFileExplorerWindow({
 
         {/* Directory Listing (Folders, JSON text files, Editable Extension Apps, Articles, Root Shortcuts) */}
         {!activePanelLeaf &&
-          (loadingDb ? (
+          (isRestrictedAdminCategoryView ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-rose-300 bg-rose-50 text-rose-600 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-400">
+                <ShieldAlert className="h-6 w-6" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Área Exclusiva da Administração
+                </p>
+                <p className="max-w-md text-xs text-slate-500 dark:text-slate-400">
+                  A categoria <span className="font-mono-wiki font-medium">{currentCategoryPrefix}</span> é restrita a Administradores e Burocratas da wiki (verificação de contas, discursos de desbloqueio, moderação e governança).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigateTo(`${INDICE_ROOT}/categorias`)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <Folder className="h-3.5 w-3.5 text-amber-500" />
+                Voltar para Categorias Públicas
+              </button>
+            </div>
+          ) : loadingDb ? (
             <div className="flex h-40 items-center justify-center gap-2 text-xs text-slate-500">
               <RefreshCw className="h-4 w-4 animate-spin text-sky-500" />
               Carregando conteúdo da pasta...
@@ -1920,18 +2980,35 @@ export function UnifiedFileExplorerWindow({
             <table className="w-full border-collapse text-left text-xs">
               <thead className="sticky top-0 bg-slate-100/95 text-slate-600 backdrop-blur-sm dark:bg-slate-900/95 dark:text-slate-400">
                 <tr>
-                  <th className="border-b border-slate-200 px-3.5 py-2 font-semibold dark:border-slate-800">
-                    Nome
-                  </th>
-                  <th className="border-b border-slate-200 px-3.5 py-2 font-semibold dark:border-slate-800">
-                    Tipo
-                  </th>
-                  <th className="hidden border-b border-slate-200 px-3.5 py-2 font-semibold sm:table-cell dark:border-slate-800">
-                    Modificado / Origem
-                  </th>
-                  <th className="border-b border-slate-200 px-3.5 py-2 text-right font-semibold dark:border-slate-800">
-                    Tamanho / Info
-                  </th>
+                  {(
+                    [
+                      { key: 'name', label: 'Nome', cls: '' },
+                      { key: 'type', label: 'Tipo / Categoria', cls: '' },
+                      { key: 'modified', label: 'Modificado / Origem', cls: 'hidden sm:table-cell' },
+                      { key: 'size', label: 'Tamanho / Métricas', cls: 'text-right' },
+                    ] as const
+                  ).map((col) => (
+                    <th
+                      key={col.key}
+                      className={`border-b border-slate-200 px-3.5 py-2 font-semibold dark:border-slate-800 ${col.cls}`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleSort(col.key)}
+                        className={`inline-flex items-center gap-1 hover:text-slate-950 dark:hover:text-white ${
+                          col.key === 'size' ? 'flex-row-reverse' : ''
+                        }`}
+                      >
+                        <span>{col.label}</span>
+                        {sortBy === col.key &&
+                          (sortDir === 'asc' ? (
+                            <ArrowUp className="h-3 w-3 text-sky-500" />
+                          ) : (
+                            <ArrowDown className="h-3 w-3 text-sky-500" />
+                          ))}
+                      </button>
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
@@ -2042,6 +3119,117 @@ export function UnifiedFileExplorerWindow({
           >
             {contextMenu.entry.kind === 'folder' ? 'Abrir pasta' : 'Abrir / Editar'}
           </button>
+          {contextMenu.entry.page && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenWikiPage(contextMenu.entry.page!.id, 'edit');
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Pencil className="h-3.5 w-3.5 text-sky-500" />
+                Editar artigo
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenWikiPage(contextMenu.entry.page!.id, 'history');
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <History className="h-3.5 w-3.5 text-slate-500" />
+                Ver histórico
+              </button>
+              {canEditPageCategories(contextMenu.entry.page) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    openCategoryManager(contextMenu.entry.page!);
+                    setContextMenu(null);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <Folder className="h-3.5 w-3.5 text-amber-500" />
+                  Gerenciar categorias
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleWatchlist(contextMenu.entry.page!.id);
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Bookmark className="h-3.5 w-3.5 text-amber-500" />
+                {watchlistIds.includes(contextMenu.entry.page.id)
+                  ? 'Remover dos vigias'
+                  : 'Vigiar artigo'}
+              </button>
+              {contextMenu.entry.page.categories[0] && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigateTo(
+                      getWikiCategoryExplorerPath(contextMenu.entry.page!.categories[0])
+                    );
+                    setContextMenu(null);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <FolderOpen className="h-3.5 w-3.5 text-amber-500" />
+                  Abrir pasta da categoria
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const p = contextMenu.entry.page!;
+                  void copyText(`[[${p.slug}|${p.title}]]`);
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <Link2 className="h-3.5 w-3.5 text-sky-500" />
+                Copiar [[wikilink]]
+              </button>
+            </>
+          )}
+          {!contextMenu.entry.page && contextMenu.entry.pageId && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenWikiPage(contextMenu.entry.pageId!, 'history');
+                setContextMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <History className="h-3.5 w-3.5 text-sky-500" />
+              Ver diff / histórico
+            </button>
+          )}
+          {(contextMenu.entry.categoryName || contextMenu.entry.namespaceKey) &&
+            (!contextMenu.entry.categoryName ||
+              canAccessAdminCategories ||
+              !isAdminOnlyWikiCategory(contextMenu.entry.categoryName)) && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenNewPage({
+                    initialCategory: contextMenu.entry.categoryName,
+                    initialNamespace: contextMenu.entry.namespaceKey,
+                  });
+                  setContextMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <FolderPlus className="h-3.5 w-3.5 text-emerald-500" />
+                Nova página aqui
+              </button>
+            )}
           {contextMenu.entry.extension && isAdmin && (
             <button
               type="button"
@@ -2107,6 +3295,75 @@ export function UnifiedFileExplorerWindow({
                 </button>
               </>
             )}
+        </div>
+      )}
+
+      {/* Modal: Quick Wiki Category Manager */}
+      {editingCategoriesPage && (
+        <div
+          onClick={() => !savingCategories && setEditingCategoriesPage(null)}
+          className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg overflow-hidden rounded-xl border border-slate-300 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-slate-950 dark:text-white">
+                  Gerenciar categorias do artigo
+                </p>
+                <p className="truncate text-[11px] text-slate-500">
+                  {editingCategoriesPage.title} ({editingCategoriesPage.slug})
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingCategories}
+                onClick={() => setEditingCategoriesPage(null)}
+                className="rounded p-1 hover:bg-slate-200 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 p-4">
+              {categoryError && (
+                <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-200">
+                  {categoryError}
+                </div>
+              )}
+              <WikiCategoryPicker
+                value={draftCategories}
+                onChange={setDraftCategories}
+                allPages={allAccessibleWikiPages}
+                label="Categorias atribuídas"
+                disabled={savingCategories}
+                canManageAdmin={canAccessAdminCategories}
+              />
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Use barra <span className="font-mono-wiki">/</span> para criar subpastas (ex.: <span className="font-mono-wiki">Ciência/Física</span>). A alteração registra uma nova revisão no histórico do artigo.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-slate-200 bg-slate-50 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900">
+              <button
+                type="button"
+                disabled={savingCategories}
+                onClick={() => setEditingCategoriesPage(null)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium dark:border-slate-700"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={savingCategories}
+                onClick={() => void handleSaveCategoriesModal()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-sky-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-sky-500 disabled:opacity-60"
+              >
+                <Save className="h-3.5 w-3.5" />
+                {savingCategories ? 'Salvando...' : 'Salvar categorias'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

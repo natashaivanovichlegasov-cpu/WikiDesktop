@@ -22,6 +22,9 @@ Plataforma colaborativa de wiki em formato de sistema operacional desktop (**Med
   - **Listas de definição e tabelas interativas**: `:Termo|Descrição`, cabeçalhos de célula com `~`, alinhamento `LEFT:`/`CENTER:`/`RIGHT:`, ordenação por coluna e filtro de linhas.
   - **Sintaxe inline**: furigana/leitura `&ruby(leitura){texto};`, cores `&color(cor,fundo){texto};`, tamanho `&size(px){texto};`, glossário `&tooltip(dica){texto};`, selo `&new;`, `&counter;`, `&page;`, `&lastmod;`, tachado `%%texto%%` e notas `((nota))`.
   - **MenuBar WikiWiki e navegação**: painel lateral com abas **Recentes** e **Populares** e botão **Voltar ao topo** no rodapé dos artigos.
+- **Categorias Wiki e Navegador de Arquivos (estilo SO)**: **80 categorias principais públicas** e **922 subcategorias públicas integradas** (**563 de 2º nível** `Categoria/Subcategoria` + **359 de 3º nível** `Categoria/Subcategoria/Sub-subcategoria`, totalizando **1.002 pastas públicas**), além de criação livre com `/`. Para **Administradores e Burocratas**, há ainda **18 categorias exclusivas da administração** e **360 subcategorias** (**73 de 2º nível** + **287 de 3º nível**, totalizando **378 pastas restritas**, **1.380 pastas no total** sem duplicatas e dentro do limite de 60 caracteres do Firestore): *Administração* (incluindo *Verificação de Contas*, *Discurso de Desbloqueio*, *Bloqueios e Banimentos*, *Revisão de Conteúdo*, *Cargos e Permissões*, *Auditoria e Logs*, *Segurança e Incidentes* e *Privacidade e Conformidade*), *Moderação*, *Burocracia*, *Verificação e Confiança*, *Operações do Sistema*, *Tribunal e Recursos*, *Antifraude e Contas*, *Jurídico e Compliance*, *Qualidade Editorial*, *Governança e Votações*, *Segurança Cibernética*, *Arquivo Administrativo*, *Saúde da Comunidade*, *Gestão de Mídias*, *Infraestrutura e Banco*, *Ferramentas e Automação*, *Relações e Comunicação* e *Qualidade da Staff*. Usuários comuns não visualizam, não pesquisam (`Ctrl+K`) nem podem atribuir essas categorias restritas no *Seletor*, em *Nova Página*, na aba *Editar* ou no *Navegador de Arquivos*. O seletor visual permite expandir até o 3º nível, filtrar por escopo (*Todas*, *Públicas*, *Exclusivas Admin* para admins/burocratas) e buscar em tempo real. O **Navegador de Arquivos** exibe toda a Wiki com árvore lateral expansível de múltiplos níveis (com contagens acumuladas ao vivo), busca global (`Ctrl+K`), pastas virtuais (*Todas as Páginas*, *Categorias*, *Sem categoria*, *Namespaces*, *Tags*, *Mais Vistas*, *Verificadas*, *Protegidas*, *Arquivadas*, *Vigias* e *Rascunhos*), colunas ordenáveis, barra de endereço editável, navegação por teclado (`↑`/`↓`, `Enter`, `Backspace`, `Alt+←/→`, `Ctrl+F`), painel lateral de prévia/inspetor, menu de botão direito, ação *"Criar artigo aqui"* já preenchendo categoria/subcategoria/namespace e links clicáveis direto dos artigos.
+- **Menções e referências a usuários (`@` / `[[@uid|Nome]]`)**: no editor de artigos (modos *Formatado*, *Dividido* e *Código*), o botão **Usuário (`@`)** abre um seletor pesquisável de colaboradores registrados — e no modo *Código* também é possível digitar `@` para autocompletar diretamente no texto. Ao renderizar o artigo, cada referência aparece como um selo clicável que abre o cartão de perfil público do usuário (avatar, cargo, biografia e total de edições). Ao criar ou atualizar um artigo **publicado** (ou ao publicar um rascunho), cada usuário recém-referenciado recebe automaticamente um aviso destacado com ícone `@` em sua página de **Notificações** (e no sino da barra de tarefas), com link direto para abrir o artigo e proteção contra notificações duplicadas em edições seguintes.
+- **Visualização e compartilhamento de diffs (`?page=&tab=history&diff=&base=`)**: na aba **Histórico**, é possível comparar qualquer par de revisões (seletores *De* e *Para*, inversão rápida e contagem `+N / -N / iguais`), alternar entre visualização **Unificada** e **Lado a lado**, ativar o filtro **Somente alterações**, copiar ou baixar o patch unificado (`.diff`) e compartilhar links diretos para uma página, aba ou diff específico (além de botão rápido de compartilhamento em cada revisão, em *Ferramentas Wikidot* e atalho *Ver diff / histórico* em *Artigos Recentes* no Navegador de Arquivos). Links diretos abrem automaticamente a janela da Wiki na revisão e comparação indicadas.
 - Sistema completo de revisões, comentários, favoritos, lixeira e restauração.
 - **Resiliência de conexão com Firestore**: long polling forçado com cache persistente multi-abas (fallback automático para memória), retentativas automáticas em erros transitórios de rede e botão de reconexão na inicialização.
 
@@ -66,6 +69,7 @@ Agregador ao vivo com cache de 3 minutos, deduplicação por link/título e impo
 ### 4. Editor de Imagens (`wazzima-paint-json/v1`), Ícones e Foto de Perfil
 - Editor vetorial/bitmap integrado para criação, edição, **redimensionamento de imagem** e exportação/importação em JSON (`wazzima-paint-json/v1`) e GIF/PNG/JPG.
 - **Upload direto de imagens em artigos**: no botão *Inserir imagem* do editor (*Formatado*, *Dividido* ou *Código*), a aba **Enviar JSON** permite enviar ou arrastar imagens (PNG, JPG, WebP, GIF ou SVG) compactadas preservando proporção em JSON (`wazzima-paint-json/v1`, sempre **abaixo de 1 MB**, teto seguro de 700 KB), gravadas no Firestore (`wikiImages`), recompiladas sob demanda via `wiki-img://` e disponíveis para download em `.json`.
+- **Categorias de imagens anexadas**: 10 categorias integradas (*Geral*, *Fotografias*, *Ilustrações*, *Diagramas & Fluxos*, *Gráficos & Dados*, *Capturas de Tela*, *Mapas & Plantas*, *Ícones & Emblemas*, *Documentos & Fontes* e *Científico*) + criação de categorias personalizadas. Inclui filtro com contagem, selos visuais no seletor do editor e na biblioteca do Editor de Imagens, além de recategorização rápida pelo proprietário ou administrador.
 - **Customização de ícones de atalho**: em *Propriedades do Atalho*, é possível enviar uma imagem (PNG, JPG, WebP, GIF ou SVG) que é compactada em JSON (`wazzima-paint-json/v1`, sempre **abaixo de 1 MB**, teto seguro de 700 KB), salva de forma privada no Firestore por usuário, recompilada automaticamente ao exibir o atalho e disponível para download do `.json` ou restauração do ícone padrão.
 - **Customização da foto do usuário**: na aba *Perfil Público* (em `usuario/perfil` no Navegador e em **Configurações**), o usuário pode enviar uma foto recortada em formato quadrado, compactada em JSON (`wazzima-paint-json/v1`, sempre **abaixo de 1 MB**, teto seguro de 700 KB), salva no Firestore vinculada à conta e recompilada em menus, contas, diretório de contribuidores e gestão de usuários — com download do `.json` e restauração da foto padrão.
 - **Separação automática**: ícones de atalho e fotos de perfil personalizados não poluem o seletor de imagens dos artigos nem a biblioteca do Editor de Imagens.
@@ -85,6 +89,9 @@ Agregador ao vivo com cache de 3 minutos, deduplicação por link/título e impo
 | `Ctrl+Shift+Esc` | Abrir Gerenciador de Tarefas |
 | `Botão direito` | Abrir menu de contexto inteligente |
 | `Shift + botão direito` | Abrir menu nativo do navegador |
+| `Alt + ← / →` | Voltar / avançar no Navegador de Arquivos |
+| `Backspace` | Subir um nível de pasta no Navegador de Arquivos |
+| `Ctrl + F` | Focar busca dentro do Navegador de Arquivos |
 
 ---
 
@@ -113,7 +120,9 @@ Agregador ao vivo com cache de 3 minutos, deduplicação por link/título e impo
 │   │   ├── ShortcutIconGraphic.tsx    # Recompilação sob demanda do ícone do atalho
 │   │   ├── UserAvatarEditor.tsx       # Upload/download/restauração da foto de perfil JSON (< 1 MB)
 │   │   ├── UserAvatar.tsx             # Exibição de avatar recompilado com fallback
-│   │   ├── UnifiedFileExplorerWindow.tsx # Navegador de arquivos, perfil e banco Firestore
+│   │   ├── UnifiedFileExplorerWindow.tsx # Navegador de arquivos (toda a Wiki), perfil e banco Firestore
+│   │   ├── OsExplorerChrome.tsx       # Barra de endereço editável, árvore lateral e inspetor do explorador
+│   │   ├── WikiCategoryPicker.tsx     # Seletor visual de categorias Wiki (padrão, customizadas e /)
 │   │   ├── SpecialToolsWindows.tsx    # Nova página, Laboratório Wikitext e utilitários
 │   │   ├── DesktopMenus.tsx           # Menu iniciar, ferramentas, notificações e usuário
 │   │   ├── GlobalSearchPopup.tsx      # Busca global do sistema desktop
@@ -124,9 +133,18 @@ Agregador ao vivo com cache de 3 minutos, deduplicação por link/título e impo
 │   │   ├── firebase.ts                # Inicialização resiliente do Firestore (long polling + cache)
 │   │   ├── paintProject.ts            # Formato wazzima-paint-json/v1 e compressão automática
 │   │   ├── articleImageJson.ts        # Upload e compressão de imagens de artigos em JSON (< 1 MB)
+│   │   ├── imageCategories.ts         # Categorias integradas/personalizadas e filtros de anexos
+│   │   ├── wikiCategories.ts          # Categorias Wiki padrão, hierárquicas (/) e helpers de pastas
+│   │   ├── wikiCategoriesExtended.ts  # Categorias extras e subcategorias de 3º nível (parte 1)
+│   │   ├── wikiCategoriesExtended2.ts # Categorias extras e subcategorias de 3º nível (parte 2)
+│   │   ├── wikiCategoriesExtended3.ts # Categorias extras e subcategorias de 3º nível (parte 3)
+│   │   ├── wikiCategoriesAdmin.ts     # Categorias e subcategorias exclusivas da administração (RBAC)
+│   │   ├── wikiCategoriesAdminExtended.ts # Extensão de categorias exclusivas da administração (RBAC)
 │   │   ├── shortcutIconJson.ts        # Conversão de ícones de atalho para JSON (< 1 MB)
 │   │   ├── userAvatarJson.ts          # Conversão de foto do usuário para JSON (< 1 MB)
 │   │   ├── wikiVisualCodec.ts         # Conversão bidirecional Wikitext <-> HTML seguro
+│   │   ├── wikiMentions.ts            # Sintaxe, extração e detecção de menções [[@uid|Nome]]
+│   │   ├── wikiDiff.ts                # Comparação lado a lado, patch .diff e links diretos de revisão
 │   │   ├── buildContextMenu.tsx       # Construtor das ações de botão direito
 │   │   ├── wikitext.ts                # Utilitários e parser de sintaxe wiki
 │   │   ├── gifEncoder.ts              # Exportação GIF no Editor de Imagens

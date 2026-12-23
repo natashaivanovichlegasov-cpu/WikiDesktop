@@ -13,6 +13,7 @@ import {
   createExternalLinkNode,
   createImageFigureNode,
   createInternalLinkNode,
+  createMentionChipNode,
   populateVisualElement,
   serializeVisualElementToWikitext,
 } from '../lib/wikiVisualCodec';
@@ -29,6 +30,7 @@ export interface VisualWikiEditorHandle {
   insertCodeBlock: (language?: string) => void;
   insertHorizontalRule: () => void;
   insertInternalLink: (slug: string, label: string) => void;
+  insertMention: (uid: string, displayName: string) => void;
   insertExternalLink: (url: string, label: string) => void;
   insertImage: (url: string, alt: string, width?: string) => void;
   insertTable: (rows: number, cols: number) => void;
@@ -383,6 +385,12 @@ export const VisualWikiEditor = forwardRef<VisualWikiEditorHandle, VisualWikiEdi
             label.trim() || slug.trim()
           );
           insertNodeAtCursor(link);
+        },
+        insertMention: (uid: string, displayName: string) => {
+          const el = editorRef.current;
+          if (!el || !uid.trim()) return;
+          const chip = createMentionChipNode(el.ownerDocument, uid.trim(), displayName.trim());
+          insertNodeAtCursor(chip);
         },
         insertExternalLink: (url: string, label: string) => {
           const el = editorRef.current;

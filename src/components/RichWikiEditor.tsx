@@ -59,6 +59,7 @@ import {
   AlertCircle,
   CheckCircle2,
   FileJson,
+  AtSign,
 } from 'lucide-react';
 import { extractWikiLinks, extractWikiReferences, isSafeImageSrc, isSafeUrl } from '../lib/wikitext';
 import { isAdminTemplate } from '../services/governanceService';
@@ -72,10 +73,27 @@ import {
   type EncodedArticleImageResult,
 } from '../lib/articleImageJson';
 import { saveWikiImageAsset } from '../services/wikiImagesService';
+import {
+  collectAvailableImageCategories,
+  DEFAULT_IMAGE_CATEGORY_ID,
+  formatDescriptionWithImageCategory,
+  getAssetCategory,
+  getAssetCleanDescription,
+  getImageCategoryBadgeClass,
+  getImageCategoryLabel,
+  normalizeImageCategoryId,
+} from '../lib/imageCategories';
 import { isInternalSystemImageAsset } from '../lib/userAvatarJson';
 import { WikiRenderer } from './WikiRenderer';
 import { VisualWikiEditor, type VisualWikiEditorHandle } from './VisualWikiEditor';
-import type { WikiImageAsset, WikiPage, WikiTemplate } from '../types/wiki';
+import { UserAvatar } from './UserAvatar';
+import { fetchMentionableUsers } from '../services/wikiService';
+import {
+  extractWikiMentions,
+  formatWikiMentionToken,
+  MENTION_ROLE_LABELS,
+} from '../lib/wikiMentions';
+import type { PublicUser, WikiImageAsset, WikiPage, WikiTemplate } from '../types/wiki';
 
 function PickerThumbnail({ asset }: { asset: WikiImageAsset }) {
   const { getDataUrl, ensureRendered } = useWikiImages();
@@ -105,6 +123,7 @@ type EditorViewMode = 'visual' | 'split' | 'write' | 'preview';
 type ActivePopover =
   | 'color'
   | 'link'
+  | 'mention'
   | 'extlink'
   | 'image'
   | 'table'
@@ -191,6 +210,16 @@ export function RichWikiEditor({
   // Popover form state
   const [linkQuery, setLinkQuery] = useState('');
   const [linkLabel, setLinkLabel] = useState('');
+  const [mentionQuery, setMentionQuery] = useState('');
+  const [mentionUsers, setMentionUsers] = useState<PublicUser[]>([]);
+  const [mentionLoading, setMentionLoading] = useState(false);
+  const [mentionError, setMentionError] = useState<string | null>(null);
+  const [inlineMention, setInlineMention] = useState<{
+    start: number;
+    end: number;
+    query: string;
+    activeIdx: number;
+  } | null>(null);
   const [extUrl, setExtUrl] = useState('https://');
   const [extLabel, setExtLabel] = useState('');
   const {
@@ -206,7 +235,10 @@ export function RichWikiEditor({
   const [imgAlt, setImgAlt] = useState('');
   const [imgWidth, setImgWidth] = useState('480px');
   const [imgSearch, setImgSearch] = useState('');
+  const [imgCategoryFilter, setImgCategoryFilter] = useState<string>('all');
   const [uploadTitle, setUploadTitle] = useState('');
+  const [uploadCategory, setUploadCategory] = useState<string>(DEFAULT_IMAGE_CATEGORY_ID);
+  const [uploadCustomCategory, setUploadCustomCategory] = useState('');
   const [uploadEncoded, setUploadEncoded] = useState<EncodedArticleImageResult | null>(null);
   const [uploadCompressing, setUploadCompressing] = useState(false);
   const [uploadSaving, setUploadSaving] = useState(false);
@@ -366,7 +398,133 @@ export function RichWikiEditor({
     });
   };
 
+  const loadMentionUsers = async () => {
+    setMentionLoading(true);
+    setMentionError(null);
+    try {
+      const list = await fetchMentionableUsers();
+      setMentionUsers(list);
+    } catch {
+      setMentionError('Não foi possível carregar os usuários registrados.');
+    } finally {
+      setMentionLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (popover === 'mention' || inlineMention) {
+      if (mentionUsers.length === 0 && !mentionLoading) {
+        void loadMentionUsers();
+      }
+    }
+  }, [popover, inlineMention]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const matchingMentionUsers = useMemo(() => {
+    const q = mentionQuery.trim().toLowerCase();
+    return mentionUsers
+      .filter(
+        (u) =>
+          !q ||
+          (u.displayName || '').toLowerCase().includes(q) ||
+          (u.bio || '').toLowerCase().includes(q) ||
+          u.role.toLowerCase().includes(q)
+      )
+      .slice(0, 12);
+  }, [mentionUsers, mentionQuery]);
+
+  const inlineMentionMatches = useMemo(() => {
+    if (!inlineMention) return [];
+    const q = inlineMention.query.trim().toLowerCase();
+    return mentionUsers
+      .filter((u) => !q || (u.displayName || '').toLowerCase().includes(q))
+      .slice(0, 6);
+  }, [mentionUsers, inlineMention]);
+
+  const insertUserMention = (u: PublicUser) => {
+    const name = u.displayName || 'Colaborador';
+    if (isVisual) {
+      visualRef.current?.insertMention(u.uid, name);
+    } else {
+      const token = `${formatWikiMentionToken(u.uid, name)} `;
+      const el = textareaRef.current;
+      if (inlineMention && el) {
+        const next =
+          value.slice(0, inlineMention.start) + token + value.slice(inlineMention.end);
+        commitChange(next);
+        const pos = inlineMention.start + token.length;
+        requestAnimationFrame(() => {
+          el.focus();
+          el.setSelectionRange(pos, pos);
+        });
+      } else {
+        wrapSelection(token, '', '');
+      }
+    }
+    setInlineMention(null);
+    setMentionQuery('');
+    setPopover(null);
+  };
+
+  const detectInlineMentionAtCaret = (nextVal: string, caret: number) => {
+    const before = nextVal.slice(0, caret);
+    const match = /(?:^|[\s(\[{—–,;])@([a-zA-ZÀ-ÿ0-9._ -]{0,24})$/.exec(before);
+    if (!match) {
+      setInlineMention(null);
+      return;
+    }
+    const rawQuery = match[1];
+    // Avoid keeping autocomplete open across multiple spaces or line breaks
+    if (rawQuery.includes('  ') || rawQuery.includes('\n')) {
+      setInlineMention(null);
+      return;
+    }
+    const start = caret - rawQuery.length - 1;
+    setInlineMention((prev) => ({
+      start,
+      end: caret,
+      query: rawQuery,
+      activeIdx: prev && prev.start === start ? prev.activeIdx : 0,
+    }));
+  };
+
   const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (inlineMention && inlineMentionMatches.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setInlineMention((prev) =>
+          prev
+            ? { ...prev, activeIdx: (prev.activeIdx + 1) % inlineMentionMatches.length }
+            : null
+        );
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setInlineMention((prev) =>
+          prev
+            ? {
+                ...prev,
+                activeIdx:
+                  (prev.activeIdx - 1 + inlineMentionMatches.length) %
+                  inlineMentionMatches.length,
+              }
+            : null
+        );
+        return;
+      }
+      if (e.key === 'Enter' || e.key === 'Tab') {
+        e.preventDefault();
+        const chosen =
+          inlineMentionMatches[inlineMention.activeIdx] ?? inlineMentionMatches[0];
+        if (chosen) insertUserMention(chosen);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setInlineMention(null);
+        return;
+      }
+    }
     const mod = e.ctrlKey || e.metaKey;
     if (mod) {
       const k = e.key.toLowerCase();
@@ -464,16 +622,26 @@ export function RichWikiEditor({
     [wikiImages]
   );
 
+  const imageCategoryOptions = useMemo(
+    () => collectAvailableImageCategories(articleWikiImages),
+    [articleWikiImages]
+  );
+
   const filteredWikiImages = useMemo(() => {
     const q = imgSearch.trim().toLowerCase();
-    return articleWikiImages.filter(
-      (img) =>
-        !q ||
+    return articleWikiImages.filter((img) => {
+      const cat = getAssetCategory(img);
+      if (imgCategoryFilter !== 'all' && cat !== imgCategoryFilter) return false;
+      if (!q) return true;
+      const cleanDesc = getAssetCleanDescription(img).toLowerCase();
+      return (
         img.title.toLowerCase().includes(q) ||
-        img.description.toLowerCase().includes(q) ||
+        cleanDesc.includes(q) ||
+        getImageCategoryLabel(cat).toLowerCase().includes(q) ||
         img.imageId.toLowerCase().includes(q)
-    );
-  }, [imgSearch, articleWikiImages]);
+      );
+    });
+  }, [imgSearch, imgCategoryFilter, articleWikiImages]);
 
   const formatAltWithWidth = (caption: string, rawWidth: string) => {
     const cleanAlt = caption.trim();
@@ -487,6 +655,7 @@ export function RichWikiEditor({
   const resetUploadDraft = () => {
     setUploadEncoded(null);
     setUploadTitle('');
+    setUploadCustomCategory('');
     setUploadStatus(null);
     setUploadDragOver(false);
   };
@@ -548,12 +717,17 @@ export function RichWikiEditor({
         uploadEncoded.suggestedTitle
       ).slice(0, 120);
       const displayAuthor = uploadActorName || uploadUser.displayName || 'Colaborador';
+      const chosenCategory =
+        uploadCategory === '__custom__'
+          ? normalizeImageCategoryId(uploadCustomCategory)
+          : uploadCategory;
+      const baseDesc = `Imagem de artigo (${uploadEncoded.width}×${uploadEncoded.height} px, ${uploadEncoded.mimeUsed.replace('image/', '').toUpperCase()})`;
       const saved = await saveWikiImageAsset({
         actor: uploadUser,
         actorName: displayAuthor,
         createId: uploadEncoded.project.id,
         title: finalTitle,
-        description: `Imagem de artigo (${uploadEncoded.width}×${uploadEncoded.height} px, ${uploadEncoded.mimeUsed.replace('image/', '').toUpperCase()})`,
+        description: formatDescriptionWithImageCategory(chosenCategory, baseDesc),
         published: true,
         project: {
           ...uploadEncoded.project,
@@ -605,7 +779,8 @@ export function RichWikiEditor({
     const readMin = Math.max(1, Math.ceil(words / 200));
     const linksCount = extractWikiLinks(value).length;
     const refsCount = extractWikiReferences(value).length;
-    return { words, chars, readMin, linksCount, refsCount };
+    const mentionsCount = extractWikiMentions(value).length;
+    return { words, chars, readMin, linksCount, refsCount, mentionsCount };
   }, [value]);
 
   const handleInsertTable = () => {
@@ -1027,6 +1202,16 @@ export function RichWikiEditor({
         </button>
         <button
           type="button"
+          title="Mencionar usuário (envia notificação ao publicar)"
+          aria-label="Mencionar usuário"
+          onClick={() => togglePopover('mention')}
+          className={`${btnCls} gap-1 ${popover === 'mention' ? btnActiveCls : ''}`}
+        >
+          <AtSign className="h-3.5 w-3.5" />
+          <span className="hidden xl:inline">Usuário</span>
+        </button>
+        <button
+          type="button"
           title="Inserir link externo"
           aria-label="Link externo"
           onClick={() => togglePopover('extlink')}
@@ -1276,6 +1461,85 @@ export function RichWikiEditor({
           </div>
         )}
 
+        {popover === 'mention' && (
+          <div className="absolute top-full left-2 z-30 mt-1 w-80 space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2">
+              <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold">
+                <AtSign className="h-3.5 w-3.5 text-sky-500" />
+                Referenciar usuário
+              </p>
+              <button
+                type="button"
+                onClick={() => void loadMentionUsers()}
+                disabled={mentionLoading}
+                className="text-[10px] font-medium text-sky-600 hover:underline disabled:opacity-50 dark:text-sky-400"
+              >
+                Atualizar
+              </button>
+            </div>
+            <input
+              type="text"
+              autoFocus
+              value={mentionQuery}
+              onChange={(e) => setMentionQuery(e.target.value)}
+              placeholder="Buscar usuário por nome ou cargo..."
+              className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+            />
+            {mentionLoading ? (
+              <div className="flex items-center justify-center gap-2 py-4 text-xs text-slate-500">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-500" />
+                Carregando colaboradores...
+              </div>
+            ) : mentionError ? (
+              <p className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-2 text-[11px] text-rose-700 dark:border-rose-500/40 dark:bg-rose-950/40 dark:text-rose-200">
+                {mentionError}
+              </p>
+            ) : matchingMentionUsers.length === 0 ? (
+              <p className="py-3 text-center text-[11px] text-slate-500">
+                Nenhum usuário encontrado.
+              </p>
+            ) : (
+              <ul className="max-h-52 divide-y divide-slate-100 overflow-y-auto rounded-lg border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+                {matchingMentionUsers.map((u) => (
+                  <li key={u.uid}>
+                    <button
+                      type="button"
+                      onClick={() => insertUserMention(u)}
+                      className="flex w-full items-center gap-2.5 px-2.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <UserAvatar
+                        uid={u.uid}
+                        fallbackUrl={u.photoURL}
+                        displayName={u.displayName || 'Colaborador'}
+                        className="h-7 w-7"
+                        textClassName="text-[11px]"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-medium text-slate-900 dark:text-white">
+                            {u.displayName || 'Colaborador'}
+                          </span>
+                          <span className="shrink-0 rounded bg-slate-100 px-1 py-0.5 text-[9px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            {MENTION_ROLE_LABELS[u.role] ?? u.role}
+                          </span>
+                        </div>
+                        {u.bio && (
+                          <p className="truncate text-[10px] text-slate-500 dark:text-slate-400">
+                            {u.bio}
+                          </p>
+                        )}
+                      </div>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p className="text-[10px] leading-snug text-slate-500 dark:text-slate-400">
+              Ao publicar o artigo, o usuário mencionado recebe um aviso em sua página de <strong>Notificações</strong>. No modo Código, você também pode digitar <span className="font-mono-wiki">@</span>.
+            </p>
+          </div>
+        )}
+
         {popover === 'extlink' && (
           <div className="absolute top-full left-2 z-30 mt-1 w-72 space-y-2 rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
             <p className="text-[11px] font-semibold">Inserir link externo</p>
@@ -1387,17 +1651,45 @@ export function RichWikiEditor({
 
             {imgTab === 'library' && (
               <div className="space-y-2">
-                <input
-                  type="search"
-                  value={imgSearch}
-                  onChange={(e) => setImgSearch(e.target.value)}
-                  placeholder="Buscar imagem anexada..."
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
-                />
+                <div className="grid grid-cols-[1fr_132px] gap-1.5">
+                  <input
+                    type="search"
+                    value={imgSearch}
+                    onChange={(e) => setImgSearch(e.target.value)}
+                    placeholder="Buscar imagem..."
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950"
+                  />
+                  <select
+                    aria-label="Filtrar por categoria"
+                    value={imgCategoryFilter}
+                    onChange={(e) => setImgCategoryFilter(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px] dark:border-slate-700 dark:bg-slate-950"
+                  >
+                    <option value="all">Todas ({articleWikiImages.length})</option>
+                    {imageCategoryOptions.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.label} ({cat.count})
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 {filteredWikiImages.length === 0 ? (
                   <div className="rounded-lg border border-dashed border-slate-300 px-3 py-4 text-center text-[11px] text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                    <p>Nenhuma imagem JSON encontrada.</p>
+                    <p>
+                      {imgCategoryFilter !== 'all'
+                        ? `Nenhuma imagem na categoria "${getImageCategoryLabel(imgCategoryFilter)}".`
+                        : 'Nenhuma imagem JSON encontrada.'}
+                    </p>
                     <div className="mt-2 flex flex-wrap justify-center gap-1.5">
+                      {imgCategoryFilter !== 'all' && (
+                        <button
+                          type="button"
+                          onClick={() => setImgCategoryFilter('all')}
+                          className="rounded-md border border-slate-300 px-2.5 py-1 text-[10px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                        >
+                          Ver todas
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setImgTab('upload')}
@@ -1419,43 +1711,55 @@ export function RichWikiEditor({
                   </div>
                 ) : (
                   <ul className="max-h-48 space-y-1 overflow-y-auto pr-0.5">
-                    {filteredWikiImages.map((asset) => (
-                      <li
-                        key={asset.imageId}
-                        className="flex items-center gap-1 rounded-lg border border-slate-200 p-1 hover:border-sky-400 hover:bg-sky-50/70 dark:border-slate-800 dark:hover:bg-sky-500/10"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            insertWikiImageTag(
-                              `wiki-img://${asset.imageId}`,
-                              imgAlt || asset.title,
-                              imgWidth
-                            );
-                            setImgAlt('');
-                            setPopover(null);
-                          }}
-                          className="flex min-w-0 flex-1 items-center gap-2 p-0.5 text-left"
+                    {filteredWikiImages.map((asset) => {
+                      const catId = getAssetCategory(asset);
+                      return (
+                        <li
+                          key={asset.imageId}
+                          className="flex items-center gap-1 rounded-lg border border-slate-200 p-1 hover:border-sky-400 hover:bg-sky-50/70 dark:border-slate-800 dark:hover:bg-sky-500/10"
                         >
-                          <PickerThumbnail asset={asset} />
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate text-xs font-medium">{asset.title}</p>
-                            <p className="font-mono-wiki text-[10px] text-slate-500 tabular-nums">
-                              {asset.width}×{asset.height} · {formatByteSize(asset.sizeBytes)}
-                            </p>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          title="Baixar JSON desta imagem"
-                          aria-label={`Baixar JSON de ${asset.title}`}
-                          onClick={() => downloadArticleImageJson(asset)}
-                          className="shrink-0 rounded-md p-1.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                        </button>
-                      </li>
-                    ))}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              insertWikiImageTag(
+                                `wiki-img://${asset.imageId}`,
+                                imgAlt || asset.title,
+                                imgWidth
+                              );
+                              setImgAlt('');
+                              setPopover(null);
+                            }}
+                            className="flex min-w-0 flex-1 items-center gap-2 p-0.5 text-left"
+                          >
+                            <PickerThumbnail asset={asset} />
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-xs font-medium">{asset.title}</p>
+                              <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                                <span
+                                  className={`inline-block rounded border px-1 py-0 text-[9px] font-medium leading-4 ${getImageCategoryBadgeClass(
+                                    catId
+                                  )}`}
+                                >
+                                  {getImageCategoryLabel(catId)}
+                                </span>
+                                <span className="font-mono-wiki text-[10px] text-slate-500 tabular-nums">
+                                  {asset.width}×{asset.height} · {formatByteSize(asset.sizeBytes)}
+                                </span>
+                              </div>
+                            </div>
+                          </button>
+                          <button
+                            type="button"
+                            title="Baixar JSON desta imagem"
+                            aria-label={`Baixar JSON de ${asset.title}`}
+                            onClick={() => downloadArticleImageJson(asset)}
+                            className="shrink-0 rounded-md p-1.5 text-slate-500 hover:bg-slate-200 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                          </button>
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </div>
@@ -1538,6 +1842,36 @@ export function RichWikiEditor({
                           {uploadEncoded.mimeUsed.replace('image/', '').toUpperCase()}
                         </p>
                       </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block space-y-1">
+                        <span className="text-[10px] font-medium text-slate-600 dark:text-slate-300">
+                          Categoria da imagem
+                        </span>
+                        <select
+                          value={uploadCategory}
+                          onChange={(e) => setUploadCategory(e.target.value)}
+                          className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+                        >
+                          {imageCategoryOptions.map((cat) => (
+                            <option key={cat.id} value={cat.id}>
+                              {cat.label}
+                            </option>
+                          ))}
+                          <option value="__custom__">+ Nova categoria personalizada...</option>
+                        </select>
+                      </label>
+                      {uploadCategory === '__custom__' && (
+                        <input
+                          type="text"
+                          value={uploadCustomCategory}
+                          onChange={(e) => setUploadCustomCategory(e.target.value)}
+                          maxLength={32}
+                          placeholder="Ex.: Arquitetura, Esquemas, Mapas antigos"
+                          className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+                        />
+                      )}
                     </div>
 
                     <div className="space-y-1">
@@ -2082,18 +2416,84 @@ export function RichWikiEditor({
           />
         )}
         {(viewMode === 'write' || viewMode === 'split') && (
-          <textarea
-            ref={textareaRef}
-            data-ctx-wiki-editor="true"
-            value={value}
-            maxLength={maxLength}
-            onChange={(e) => commitChange(e.target.value)}
-            onKeyDown={handleTextareaKeyDown}
-            placeholder={placeholder}
-            className={`w-full flex-1 resize-y bg-white p-4 font-mono-wiki text-xs leading-relaxed text-slate-900 focus:outline-none dark:bg-slate-950 dark:text-slate-100 ${
-              expanded ? 'h-full resize-none' : minHeightClass
-            }`}
-          />
+          <div className={`relative flex flex-1 flex-col ${expanded ? 'h-full' : ''}`}>
+            <textarea
+              ref={textareaRef}
+              data-ctx-wiki-editor="true"
+              value={value}
+              maxLength={maxLength}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                const caret = e.target.selectionStart ?? nextVal.length;
+                commitChange(nextVal);
+                detectInlineMentionAtCaret(nextVal, caret);
+              }}
+              onClick={(e) => {
+                detectInlineMentionAtCaret(
+                  e.currentTarget.value,
+                  e.currentTarget.selectionStart ?? 0
+                );
+              }}
+              onBlur={() => {
+                window.setTimeout(() => setInlineMention(null), 150);
+              }}
+              onKeyDown={handleTextareaKeyDown}
+              placeholder={placeholder}
+              className={`w-full flex-1 resize-y bg-white p-4 font-mono-wiki text-xs leading-relaxed text-slate-900 focus:outline-none dark:bg-slate-950 dark:text-slate-100 ${
+                expanded ? 'h-full resize-none' : minHeightClass
+              }`}
+            />
+            {inlineMention && (inlineMentionMatches.length > 0 || mentionLoading) && (
+              <div className="absolute bottom-2 left-3 z-30 w-72 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-2.5 py-1.5 text-[10px] font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-800/60 dark:text-slate-300">
+                  <span className="inline-flex items-center gap-1">
+                    <AtSign className="h-3 w-3 text-sky-500" />
+                    Mencionar usuário
+                  </span>
+                  <span className="font-normal text-slate-400">Enter / Esc</span>
+                </div>
+                {mentionLoading && inlineMentionMatches.length === 0 ? (
+                  <div className="flex items-center gap-2 px-3 py-2 text-[11px] text-slate-500">
+                    <Loader2 className="h-3 w-3 animate-spin text-sky-500" />
+                    Buscando usuários...
+                  </div>
+                ) : (
+                  <ul className="max-h-48 divide-y divide-slate-100 overflow-y-auto dark:divide-slate-800">
+                    {inlineMentionMatches.map((u, idx) => (
+                      <li key={u.uid}>
+                        <button
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            insertUserMention(u);
+                          }}
+                          className={`flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs ${
+                            idx === inlineMention.activeIdx
+                              ? 'bg-sky-50 text-sky-900 dark:bg-sky-500/20 dark:text-sky-100'
+                              : 'hover:bg-slate-50 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <UserAvatar
+                            uid={u.uid}
+                            fallbackUrl={u.photoURL}
+                            displayName={u.displayName || 'Colaborador'}
+                            className="h-6 w-6"
+                            textClassName="text-[10px]"
+                          />
+                          <span className="min-w-0 flex-1 truncate font-medium">
+                            {u.displayName || 'Colaborador'}
+                          </span>
+                          <span className="shrink-0 text-[10px] text-slate-400">
+                            {MENTION_ROLE_LABELS[u.role] ?? u.role}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
         )}
         {(viewMode === 'preview' || viewMode === 'split') && (
           <div
@@ -2135,6 +2535,12 @@ export function RichWikiEditor({
           <span>~{stats.readMin} min de leitura</span>
         </div>
         <div className="flex items-center gap-3">
+          {stats.mentionsCount > 0 && (
+            <span className="inline-flex items-center gap-1 font-medium text-sky-700 dark:text-sky-400">
+              <AtSign className="h-3 w-3" />
+              {stats.mentionsCount} {stats.mentionsCount === 1 ? 'menção' : 'menções'}
+            </span>
+          )}
           <span>{stats.linksCount} links internos</span>
           <span>{stats.refsCount} referências</span>
         </div>

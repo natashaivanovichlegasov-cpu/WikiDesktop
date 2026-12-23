@@ -24,6 +24,8 @@ import {
   Eye,
   ArrowUpDown,
   Search,
+  AtSign,
+  X,
 } from 'lucide-react';
 import {
   extractWikiImageId,
@@ -37,8 +39,117 @@ import {
   type WikiModuleName,
   type WikiTabItem,
 } from '../lib/wikitext';
+import {
+  MENTION_ROLE_LABELS,
+  parseWikiMentionToken,
+} from '../lib/wikiMentions';
+import { fetchPublicUserProfile } from '../services/wikiService';
 import { useWikiImages } from '../contexts/WikiImagesContext';
-import type { WikiPage } from '../types/wiki';
+import { UserAvatar } from './UserAvatar';
+import type { PublicUser, WikiPage } from '../types/wiki';
+
+function WikiMentionBadge({
+  uid,
+  displayName,
+}: {
+  uid: string;
+  displayName: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [profile, setProfile] = useState<PublicUser | null>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  const handleToggle = () => {
+    const next = !open;
+    setOpen(next);
+    if (next && !loaded) {
+      setLoading(true);
+      void fetchPublicUserProfile(uid)
+        .then((res) => {
+          setProfile(res);
+          setLoaded(true);
+        })
+        .catch(() => {
+          setLoaded(true);
+        })
+        .finally(() => {
+          setLoading(false);
+        });
+    }
+  };
+
+  const label = profile?.displayName || displayName;
+
+  return (
+    <span className="relative inline-block align-baseline font-sans">
+      <button
+        type="button"
+        onClick={handleToggle}
+        title={`Usuário mencionado: @${label} — clique para ver perfil`}
+        className="mx-0.5 inline-flex items-center gap-0.5 rounded-full border border-sky-300 bg-sky-50 px-2 py-0 text-[0.82em] font-semibold text-sky-800 transition-colors hover:bg-sky-100 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-300 dark:hover:bg-sky-500/25"
+      >
+        <AtSign className="h-3 w-3 shrink-0 opacity-80" />
+        <span>{label}</span>
+      </button>
+      {open && (
+        <span className="absolute top-full left-0 z-40 mt-1.5 block w-64 rounded-xl border border-slate-200 bg-white p-3 text-left text-xs text-slate-800 shadow-xl dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100">
+          <span className="mb-2 flex items-start justify-between gap-2">
+            <span className="flex min-w-0 items-center gap-2">
+              <UserAvatar
+                uid={uid}
+                fallbackUrl={profile?.photoURL}
+                displayName={label}
+                className="h-8 w-8"
+                textClassName="text-xs"
+              />
+              <span className="min-w-0">
+                <span className="block truncate font-semibold text-slate-900 dark:text-white">
+                  {label}
+                </span>
+                {profile && (
+                  <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    {MENTION_ROLE_LABELS[profile.role] ?? profile.role}
+                  </span>
+                )}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              aria-label="Fechar cartão do usuário"
+              className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </span>
+          {loading ? (
+            <span className="block text-[11px] text-slate-500">Carregando perfil...</span>
+          ) : profile ? (
+            <span className="block space-y-1.5">
+              {profile.bio ? (
+                <span className="block text-[11px] leading-snug text-slate-600 dark:text-slate-300">
+                  {profile.bio}
+                </span>
+              ) : (
+                <span className="block text-[11px] italic text-slate-400">
+                  Sem biografia pública.
+                </span>
+              )}
+              <span className="block border-t border-slate-100 pt-1.5 text-[10px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                {profile.editsCount ?? 0} {(profile.editsCount ?? 0) === 1 ? 'edição' : 'edições'} na wiki
+              </span>
+            </span>
+          ) : (
+            <span className="block text-[11px] text-slate-500">
+              Perfil público indisponível ou não encontrado.
+            </span>
+          )}
+        </span>
+      )}
+    </span>
+  );
+}
 
 function WikiImageFigure({
   alt,
@@ -1164,6 +1275,19 @@ function renderInline(
           >
             {part.slice(2, -2)}
           </code>
+        );
+        return;
+      }
+
+      // User mention [[@uid|Name]] or [[@uid]] (must precede generic internal link)
+      const mentionRef = parseWikiMentionToken(part);
+      if (mentionRef) {
+        output.push(
+          <WikiMentionBadge
+            key={k}
+            uid={mentionRef.uid}
+            displayName={mentionRef.displayName}
+          />
         );
         return;
       }
