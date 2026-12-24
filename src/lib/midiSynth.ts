@@ -7,7 +7,11 @@ function midiToFreq(pitch: number): number {
 class MidiSynthEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private sessionBus: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private activeSources = new Set<AudioScheduledSourceNode>();
+  private activeVoicesCount = 0;
+  private readonly maxConcurrentVoices = 96;
 
   // Sequencer state
   private timerId: number | null = null;
@@ -31,6 +35,7 @@ class MidiSynthEngine {
   private nextMetronomeTick = 0;
   private onEnded: (() => void) | null = null;
   private masterVolume = 0.8;
+  private trackCursors = new Map<string, number>();
 
   private ensureContext(): AudioContext {
     if (!this.ctx) {
@@ -61,6 +66,16 @@ class MidiSynthEngine {
       void this.ctx.resume();
     }
     return this.ctx;
+  }
+
+  private ensureSessionBus(ctx: AudioContext): GainNode {
+    if (!this.sessionBus && this.masterGain) {
+      const bus = ctx.createGain();
+      bus.gain.value = 1;
+      bus.connect(this.masterGain);
+      this.sessionBus = bus;
+    }
+    return this.sessionBus || this.masterGain!;
   }
 
   public setMasterVolume(vol: number): void {
@@ -108,8 +123,11 @@ class MidiSynthEngine {
     trackPan = 64
   ): void {
     const ctx = this.ensureContext();
+    const bus = this.masterGain;
+    if (!bus) return;
     this.triggerVoice(
       ctx,
+      bus,
       ctx.currentTime + 0.005,
       channel,
       program,
@@ -117,7 +135,8 @@ class MidiSynthEngine {
       velocity,
       durationSec,
       trackVol / 127,
-      (trackPan - 64) / 64
+      (trackPan - 64) / 64,
+      false
     );
   }
 
@@ -128,12 +147,14 @@ class MidiSynthEngine {
   ): void {
     this.stop();
     const ctx = this.ensureContext();
+    this.ensureSessionBus(ctx);
     this.projectRef = getProject;
     this.onEnded = onEnded ?? null;
     this.isPlaying = true;
     this.startTick = Math.max(0, fromTick);
     this.startCtxTime = ctx.currentTime + 0.04;
     this.nextScheduleTick = this.startTick;
+    this.trackCursors.clear();
 
     const project = getProject();
     const beatTicks = Math.max(1, Math.round(project.ppq * (4 / Math.max(1, project.timeSigDenom))));
@@ -149,11 +170,39 @@ class MidiSynthEngine {
       window.clearInterval(this.timerId);
       this.timerId = null;
     }
+    // Immediately stop and disconnect all scheduled playback nodes from previous file/run
+    if (this.activeSources.size > 0) {
+      for (const src of this.activeSources) {
+        try {
+          src.onended = null;
+          src.stop();
+        } catch {
+          // already stopped
+        }
+        try {
+          src.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+      this.activeSources.clear();
+    }
+    this.activeVoicesCount = 0;
+    this.trackCursors.clear();
+    if (this.sessionBus) {
+      try {
+        this.sessionBus.disconnect();
+      } catch {
+        // ignore
+      }
+      this.sessionBus = null;
+    }
   }
 
   private schedulerTick(): void {
     if (!this.isPlaying || !this.ctx) return;
     const ctx = this.ctx;
+    const bus = this.ensureSessionBus(ctx);
     const project = this.projectRef();
     const barTicks = ticksPerBar(project);
     const beatTicks = Math.max(1, Math.round(project.ppq * (4 / Math.max(1, project.timeSigDenom))));
@@ -171,18 +220,47 @@ class MidiSynthEngine {
     const anySolo = project.tracks.some((t) => t.solo);
 
     const scheduleRange = (fromT: number, toT: number, timeOffsetSec: number) => {
+      // Cap total voices triggered within a single tick window to prevent audio thread saturation
+      let scheduledThisTick = 0;
+      const maxPerTick = 32;
+
       for (const trk of project.tracks) {
         const audible = anySolo ? trk.solo : !trk.mute;
         if (!audible) continue;
+        const notes = trk.notes;
+        const len = notes.length;
+        if (len === 0) continue;
+
         const tVol = trk.volume / 127;
         const tPan = (trk.pan - 64) / 64;
-        for (const n of trk.notes) {
-          if (n.startTick >= fromT && n.startTick < toT) {
+
+        let idx = this.trackCursors.get(trk.id) ?? 0;
+        if (idx > len || (idx > 0 && notes[idx - 1].startTick >= fromT)) {
+          idx = 0;
+        }
+        // Advance past notes already before fromT
+        while (idx < len && notes[idx].startTick < fromT) {
+          idx++;
+        }
+        this.trackCursors.set(trk.id, idx);
+
+        for (let i = idx; i < len; i++) {
+          const n = notes[i];
+          if (n.startTick >= toT) {
+            this.trackCursors.set(trk.id, i);
+            break;
+          }
+          if (n.startTick >= fromT) {
+            if (scheduledThisTick >= maxPerTick || this.activeVoicesCount >= this.maxConcurrentVoices) {
+              continue;
+            }
+            scheduledThisTick++;
             const noteTime =
               this.startCtxTime + (n.startTick - this.startTick) / ticksPerSec + timeOffsetSec;
-            const durSec = Math.max(0.04, n.durationTicks / ticksPerSec);
+            const durSec = Math.min(12, Math.max(0.04, n.durationTicks / ticksPerSec));
             this.triggerVoice(
               ctx,
+              bus,
               Math.max(ctx.currentTime + 0.004, noteTime),
               trk.channel,
               trk.program,
@@ -190,8 +268,12 @@ class MidiSynthEngine {
               n.velocity,
               durSec,
               tVol,
-              tPan
+              tPan,
+              true
             );
+          }
+          if (i === len - 1) {
+            this.trackCursors.set(trk.id, len);
           }
         }
       }
@@ -202,7 +284,7 @@ class MidiSynthEngine {
           if (mt >= fromT) {
             const mTime = this.startCtxTime + (mt - this.startTick) / ticksPerSec + timeOffsetSec;
             const isDownbeat = mt % barTicks === 0;
-            this.triggerMetronome(ctx, Math.max(ctx.currentTime + 0.004, mTime), isDownbeat);
+            this.triggerMetronome(ctx, bus, Math.max(ctx.currentTime + 0.004, mTime), isDownbeat);
           }
           mt += beatTicks;
         }
@@ -222,6 +304,7 @@ class MidiSynthEngine {
         this.startCtxTime = nextAnchorTime;
         this.nextScheduleTick = loopStartTick;
         this.nextMetronomeTick = Math.ceil(loopStartTick / beatTicks) * beatTicks;
+        this.trackCursors.clear();
         // Schedule spillover into start of next loop iteration
         const newHorizon = this.startTick + Math.min(loopDurTicks, (horizonTime - this.startCtxTime) * ticksPerSec);
         if (newHorizon > this.nextScheduleTick) {
@@ -239,8 +322,65 @@ class MidiSynthEngine {
     }
   }
 
-  private triggerMetronome(ctx: AudioContext, time: number, accent: boolean): void {
-    if (!this.masterGain) return;
+  private createVoiceTracker(isPlayback: boolean, initialNodes: AudioNode[]) {
+    const sources: AudioScheduledSourceNode[] = [];
+    const nodes: AudioNode[] = [...initialNodes];
+    let pending = 0;
+    let counted = false;
+
+    const finalizeIfDone = () => {
+      if (pending > 0) return;
+      for (const n of nodes) {
+        try {
+          n.disconnect();
+        } catch {
+          // ignore
+        }
+      }
+      nodes.length = 0;
+      if (counted) {
+        counted = false;
+        this.activeVoicesCount = Math.max(0, this.activeVoicesCount - 1);
+      }
+    };
+
+    return {
+      trackNode: <T extends AudioNode>(node: T): T => {
+        nodes.push(node);
+        return node;
+      },
+      registerSource: (src: AudioScheduledSourceNode) => {
+        if (!counted && isPlayback) {
+          counted = true;
+          this.activeVoicesCount++;
+        }
+        pending++;
+        sources.push(src);
+        if (isPlayback) {
+          this.activeSources.add(src);
+        }
+        src.onended = () => {
+          if (isPlayback) {
+            this.activeSources.delete(src);
+          }
+          try {
+            src.disconnect();
+          } catch {
+            // ignore
+          }
+          pending--;
+          finalizeIfDone();
+        };
+      },
+      cleanupIfEmpty: () => {
+        if (sources.length === 0) {
+          finalizeIfDone();
+        }
+      },
+    };
+  }
+
+  private triggerMetronome(ctx: AudioContext, targetBus: AudioNode, time: number, accent: boolean): void {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'triangle';
@@ -248,13 +388,24 @@ class MidiSynthEngine {
     gain.gain.setValueAtTime(accent ? 0.16 : 0.09, time);
     gain.gain.exponentialRampToValueAtTime(0.001, time + 0.045);
     osc.connect(gain);
-    gain.connect(this.masterGain);
+    gain.connect(targetBus);
+    this.activeSources.add(osc);
+    osc.onended = () => {
+      this.activeSources.delete(osc);
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
     osc.start(time);
     osc.stop(time + 0.05);
   }
 
   private triggerVoice(
     ctx: AudioContext,
+    targetBus: AudioNode,
     time: number,
     channel: number,
     program: number,
@@ -262,23 +413,25 @@ class MidiSynthEngine {
     velocity: number,
     durationSec: number,
     trackVol: number,
-    trackPan: number
+    trackPan: number,
+    isPlayback: boolean
   ): void {
-    if (!this.masterGain) return;
+    if (isPlayback && this.activeVoicesCount >= this.maxConcurrentVoices) return;
+
     const vel = Math.max(0.05, Math.min(1, velocity / 127));
     const gainLevel = vel * trackVol * 0.34;
 
-    const outNode: AudioNode = ctx.createStereoPanner
-      ? (() => {
-          const pan = ctx.createStereoPanner();
-          pan.pan.value = Math.max(-1, Math.min(1, trackPan));
-          pan.connect(this.masterGain!);
-          return pan;
-        })()
-      : this.masterGain;
+    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    if (pan) {
+      pan.pan.value = Math.max(-1, Math.min(1, trackPan));
+      pan.connect(targetBus);
+    }
+    const outNode: AudioNode = pan ?? targetBus;
+    const tracker = this.createVoiceTracker(isPlayback, pan ? [pan] : []);
 
     if (channel === 9) {
-      this.triggerDrum(ctx, time, pitch, gainLevel * 1.45, outNode);
+      this.triggerDrum(ctx, time, pitch, gainLevel * 1.45, outNode, tracker);
+      tracker.cleanupIfEmpty();
       return;
     }
 
@@ -286,36 +439,27 @@ class MidiSynthEngine {
 
     // Select synthesis archetype by GM program group
     if (program >= 8 && program <= 15) {
-      // Bell / Marimba / Celesta
-      this.synthBell(ctx, time, freq, gainLevel, Math.min(2.2, durationSec + 0.25), outNode);
+      this.synthBell(ctx, time, freq, gainLevel, Math.min(2.2, durationSec + 0.25), outNode, tracker);
     } else if (program >= 16 && program <= 23) {
-      // Organ
-      this.synthOrgan(ctx, time, freq, gainLevel * 0.8, durationSec, outNode);
+      this.synthOrgan(ctx, time, freq, gainLevel * 0.8, durationSec, outNode, tracker);
     } else if (program >= 24 && program <= 31) {
-      // Guitar / Pluck
-      this.synthPluck(ctx, time, freq, gainLevel, Math.min(1.6, durationSec + 0.15), outNode);
+      this.synthPluck(ctx, time, freq, gainLevel, Math.min(1.6, durationSec + 0.15), outNode, tracker);
     } else if (program >= 32 && program <= 39) {
-      // Bass
-      this.synthBass(ctx, time, freq, gainLevel * 1.25, durationSec, outNode, program >= 38);
+      this.synthBass(ctx, time, freq, gainLevel * 1.25, durationSec, outNode, program >= 38, tracker);
     } else if (program >= 40 && program <= 55) {
-      // Strings / Ensemble
-      this.synthStrings(ctx, time, freq, gainLevel * 0.72, durationSec, outNode);
+      this.synthStrings(ctx, time, freq, gainLevel * 0.72, durationSec, outNode, tracker);
     } else if (program >= 56 && program <= 71) {
-      // Brass / Reeds
-      this.synthBrass(ctx, time, freq, gainLevel * 0.82, durationSec, outNode);
+      this.synthBrass(ctx, time, freq, gainLevel * 0.82, durationSec, outNode, tracker);
     } else if (program >= 72 && program <= 79) {
-      // Flute / Pipe
-      this.synthFlute(ctx, time, freq, gainLevel * 0.9, durationSec, outNode);
+      this.synthFlute(ctx, time, freq, gainLevel * 0.9, durationSec, outNode, tracker);
     } else if (program >= 80 && program <= 87) {
-      // Synth Lead
-      this.synthLead(ctx, time, freq, gainLevel * 0.82, durationSec, outNode, program === 80);
+      this.synthLead(ctx, time, freq, gainLevel * 0.82, durationSec, outNode, program === 80, tracker);
     } else if (program >= 88 && program <= 103) {
-      // Synth Pad / FX
-      this.synthPad(ctx, time, freq, gainLevel * 0.65, durationSec, outNode);
+      this.synthPad(ctx, time, freq, gainLevel * 0.65, durationSec, outNode, tracker);
     } else {
-      // Piano / Acoustic / Default
-      this.synthPiano(ctx, time, freq, gainLevel, durationSec, outNode, program >= 4 && program <= 5);
+      this.synthPiano(ctx, time, freq, gainLevel, durationSec, outNode, program >= 4 && program <= 5, tracker);
     }
+    tracker.cleanupIfEmpty();
   }
 
   private synthPiano(
@@ -325,12 +469,13 @@ class MidiSynthEngine {
     amp: number,
     dur: number,
     out: AudioNode,
-    electric: boolean
+    electric: boolean,
+    tracker: ReturnType<MidiSynthEngine['createVoiceTracker']>
   ): void {
     const o1 = ctx.createOscillator();
     const o2 = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const env = ctx.createGain();
+    const filter = tracker.trackNode(ctx.createBiquadFilter());
+    const env = tracker.trackNode(ctx.createGain());
 
     o1.type = electric ? 'sine' : 'triangle';
     o2.type = electric ? 'triangle' : 'sawtooth';
@@ -338,7 +483,7 @@ class MidiSynthEngine {
     o2.frequency.setValueAtTime(electric ? freq * 2 : freq, time);
     o2.detune.setValueAtTime(electric ? 0 : 4, time);
 
-    const o2Gain = ctx.createGain();
+    const o2Gain = tracker.trackNode(ctx.createGain());
     o2Gain.gain.value = electric ? 0.2 : 0.24;
 
     filter.type = 'lowpass';
@@ -357,17 +502,27 @@ class MidiSynthEngine {
     filter.connect(env);
     env.connect(out);
 
+    tracker.registerSource(o1);
+    tracker.registerSource(o2);
     o1.start(time);
     o2.start(time);
     o1.stop(time + dur + release + 0.02);
     o2.stop(time + dur + release + 0.02);
   }
 
-  private synthBell(ctx: AudioContext, time: number, freq: number, amp: number, dur: number, out: AudioNode): void {
+  private synthBell(
+    ctx: AudioContext,
+    time: number,
+    freq: number,
+    amp: number,
+    dur: number,
+    out: AudioNode,
+    tracker: ReturnType<MidiSynthEngine['createVoiceTracker']>
+  ): void {
     const carrier = ctx.createOscillator();
     const over = ctx.createOscillator();
-    const overGain = ctx.createGain();
-    const env = ctx.createGain();
+    const overGain = tracker.trackNode(ctx.createGain());
+    const env = tracker.trackNode(ctx.createGain());
 
     carrier.type = 'sine';
     over.type = 'sine';
@@ -385,16 +540,26 @@ class MidiSynthEngine {
     overGain.connect(env);
     env.connect(out);
 
+    tracker.registerSource(carrier);
+    tracker.registerSource(over);
     carrier.start(time);
     over.start(time);
     carrier.stop(time + Math.max(0.4, dur) + 0.03);
     over.stop(time + Math.max(0.4, dur) + 0.03);
   }
 
-  private synthOrgan(ctx: AudioContext, time: number, freq: number, amp: number, dur: number, out: AudioNode): void {
+  private synthOrgan(
+    ctx: AudioContext,
+    time: number,
+    freq: number,
+    amp: number,
+    dur: number,
+    out: AudioNode,
+    tracker: ReturnType<MidiSynthEngine['createVoiceTracker']>
+  ): void {
     const ratios = [1, 2, 3];
     const gains = [0.6, 0.25, 0.15];
-    const env = ctx.createGain();
+    const env = tracker.trackNode(ctx.createGain());
     env.gain.setValueAtTime(0.0001, time);
     env.gain.linearRampToValueAtTime(amp, time + 0.015);
     env.gain.setValueAtTime(amp, time + dur);
@@ -403,21 +568,30 @@ class MidiSynthEngine {
 
     ratios.forEach((r, idx) => {
       const o = ctx.createOscillator();
-      const g = ctx.createGain();
+      const g = tracker.trackNode(ctx.createGain());
       o.type = 'sine';
       o.frequency.setValueAtTime(freq * r, time);
       g.gain.value = gains[idx];
       o.connect(g);
       g.connect(env);
+      tracker.registerSource(o);
       o.start(time);
       o.stop(time + dur + 0.08);
     });
   }
 
-  private synthPluck(ctx: AudioContext, time: number, freq: number, amp: number, dur: number, out: AudioNode): void {
+  private synthPluck(
+    ctx: AudioContext,
+    time: number,
+    freq: number,
+    amp: number,
+    dur: number,
+    out: AudioNode,
+    tracker: ReturnType<MidiSynthEngine['createVoiceTracker']>
+  ): void {
     const osc = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const env = ctx.createGain();
+    const filter = tracker.trackNode(ctx.createBiquadFilter());
+    const env = tracker.trackNode(ctx.createGain());
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(freq, time);
     filter.type = 'lowpass';
@@ -432,6 +606,7 @@ class MidiSynthEngine {
     osc.connect(filter);
     filter.connect(env);
     env.connect(out);
+    tracker.registerSource(osc);
     osc.start(time);
     osc.stop(time + Math.max(0.32, dur) + 0.02);
   }
@@ -443,12 +618,13 @@ class MidiSynthEngine {
     amp: number,
     dur: number,
     out: AudioNode,
-    synthStyle: boolean
+    synthStyle: boolean,
+    tracker: ReturnType<MidiSynthEngine['createVoiceTracker']>
   ): void {
     const sub = ctx.createOscillator();
     const body = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const env = ctx.createGain();
+    const filter = tracker.trackNode(ctx.createBiquadFilter());
+    const env = tracker.trackNode(ctx.createGain());
 
     sub.type = 'sine';
     body.type = synthStyle ? 'sawtooth' : 'triangle';
@@ -469,15 +645,25 @@ class MidiSynthEngine {
     body.connect(filter);
     filter.connect(env);
     env.connect(out);
+    tracker.registerSource(sub);
+    tracker.registerSource(body);
     sub.start(time);
     body.start(time);
     sub.stop(time + dur + 0.1);
     body.stop(time + dur + 0.1);
   }
 
-  private synthStrings(ctx: AudioContext, time: number, freq: number, amp: number, dur: number, out: AudioNode): void {
-    const filter = ctx.createBiquadFilter();
-    const env = ctx.createGain();
+  private synthStrings(
+    ctx: AudioContext,
+    time: number,
+    freq: number,
+    amp: number,
+    dur: number,
+    out: AudioNode,
+    tracker: ReturnType<MidiSynthEngine['createVoiceTracker']>
+  ): void {
+    const filter = tracker.trackNode(ctx.createBiquadFilter());
+    const env = tracker.trackNode(ctx.createGain());
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(Math.min(2800, freq * 3.8), time);
 
@@ -497,15 +683,24 @@ class MidiSynthEngine {
       o.frequency.setValueAtTime(freq, time);
       o.detune.setValueAtTime(det, time);
       o.connect(filter);
+      tracker.registerSource(o);
       o.start(time);
       o.stop(time + dur + release + 0.03);
     });
   }
 
-  private synthBrass(ctx: AudioContext, time: number, freq: number, amp: number, dur: number, out: AudioNode): void {
+  private synthBrass(
+    ctx: AudioContext,
+    time: number,
+    freq: number,
+    amp: number,
+    dur: number,
+    out: AudioNode,
+    tracker: ReturnType<MidiSynthEngine['createVoiceTracker']>
+  ): void {
     const osc = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const env = ctx.createGain();
+    const filter = tracker.trackNode(ctx.createBiquadFilter());
+    const env = tracker.trackNode(ctx.createGain());
     osc.type = 'sawtooth';
     osc.frequency.setValueAtTime(freq, time);
 
@@ -522,13 +717,22 @@ class MidiSynthEngine {
     osc.connect(filter);
     filter.connect(env);
     env.connect(out);
+    tracker.registerSource(osc);
     osc.start(time);
     osc.stop(time + dur + 0.15);
   }
 
-  private synthFlute(ctx: AudioContext, time: number, freq: number, amp: number, dur: number, out: AudioNode): void {
+  private synthFlute(
+    ctx: AudioContext,
+    time: number,
+    freq: number,
+    amp: number,
+    dur: number,
+    out: AudioNode,
+    tracker: ReturnType<MidiSynthEngine['createVoiceTracker']>
+  ): void {
     const osc = ctx.createOscillator();
-    const env = ctx.createGain();
+    const env = tracker.trackNode(ctx.createGain());
     osc.type = 'sine';
     osc.frequency.setValueAtTime(freq, time);
 
@@ -540,6 +744,7 @@ class MidiSynthEngine {
 
     osc.connect(env);
     env.connect(out);
+    tracker.registerSource(osc);
     osc.start(time);
     osc.stop(time + dur + 0.16);
   }
@@ -551,10 +756,11 @@ class MidiSynthEngine {
     amp: number,
     dur: number,
     out: AudioNode,
-    square: boolean
+    square: boolean,
+    tracker: ReturnType<MidiSynthEngine['createVoiceTracker']>
   ): void {
-    const filter = ctx.createBiquadFilter();
-    const env = ctx.createGain();
+    const filter = tracker.trackNode(ctx.createBiquadFilter());
+    const env = tracker.trackNode(ctx.createGain());
     filter.type = 'lowpass';
     filter.Q.value = 2.0;
     filter.frequency.setValueAtTime(Math.min(6800, freq * 6.5), time);
@@ -574,14 +780,23 @@ class MidiSynthEngine {
       o.frequency.setValueAtTime(freq, time);
       o.detune.setValueAtTime(det, time);
       o.connect(filter);
+      tracker.registerSource(o);
       o.start(time);
       o.stop(time + dur + 0.16);
     });
   }
 
-  private synthPad(ctx: AudioContext, time: number, freq: number, amp: number, dur: number, out: AudioNode): void {
-    const filter = ctx.createBiquadFilter();
-    const env = ctx.createGain();
+  private synthPad(
+    ctx: AudioContext,
+    time: number,
+    freq: number,
+    amp: number,
+    dur: number,
+    out: AudioNode,
+    tracker: ReturnType<MidiSynthEngine['createVoiceTracker']>
+  ): void {
+    const filter = tracker.trackNode(ctx.createBiquadFilter());
+    const env = tracker.trackNode(ctx.createGain());
     filter.type = 'lowpass';
     filter.frequency.setValueAtTime(Math.min(2000, freq * 2.8), time);
 
@@ -601,16 +816,23 @@ class MidiSynthEngine {
       o.frequency.setValueAtTime(freq, time);
       o.detune.setValueAtTime(det, time);
       o.connect(filter);
+      tracker.registerSource(o);
       o.start(time);
       o.stop(time + dur + release + 0.05);
     });
   }
 
-  private triggerDrum(ctx: AudioContext, time: number, pitch: number, amp: number, out: AudioNode): void {
+  private triggerDrum(
+    ctx: AudioContext,
+    time: number,
+    pitch: number,
+    amp: number,
+    out: AudioNode,
+    tracker: ReturnType<MidiSynthEngine['createVoiceTracker']>
+  ): void {
     if (pitch === 35 || pitch === 36) {
-      // Kick
       const osc = ctx.createOscillator();
-      const env = ctx.createGain();
+      const env = tracker.trackNode(ctx.createGain());
       osc.type = 'sine';
       osc.frequency.setValueAtTime(145, time);
       osc.frequency.exponentialRampToValueAtTime(42, time + 0.12);
@@ -618,32 +840,33 @@ class MidiSynthEngine {
       env.gain.exponentialRampToValueAtTime(0.0001, time + 0.24);
       osc.connect(env);
       env.connect(out);
+      tracker.registerSource(osc);
       osc.start(time);
       osc.stop(time + 0.26);
       return;
     }
 
     if (pitch === 38 || pitch === 40 || pitch === 39) {
-      // Snare / Clap
       if (this.noiseBuffer) {
         const noise = ctx.createBufferSource();
         noise.buffer = this.noiseBuffer;
-        const filter = ctx.createBiquadFilter();
+        const filter = tracker.trackNode(ctx.createBiquadFilter());
         filter.type = 'bandpass';
         filter.frequency.value = pitch === 39 ? 1600 : 2200;
         filter.Q.value = pitch === 39 ? 1.2 : 0.7;
-        const env = ctx.createGain();
+        const env = tracker.trackNode(ctx.createGain());
         env.gain.setValueAtTime(amp * 0.75, time);
         env.gain.exponentialRampToValueAtTime(0.0001, time + (pitch === 39 ? 0.18 : 0.15));
         noise.connect(filter);
         filter.connect(env);
         env.connect(out);
+        tracker.registerSource(noise);
         noise.start(time);
         noise.stop(time + 0.2);
       }
       if (pitch !== 39) {
         const body = ctx.createOscillator();
-        const bEnv = ctx.createGain();
+        const bEnv = tracker.trackNode(ctx.createGain());
         body.type = 'triangle';
         body.frequency.setValueAtTime(195, time);
         body.frequency.exponentialRampToValueAtTime(120, time + 0.08);
@@ -651,6 +874,7 @@ class MidiSynthEngine {
         bEnv.gain.exponentialRampToValueAtTime(0.0001, time + 0.11);
         body.connect(bEnv);
         bEnv.connect(out);
+        tracker.registerSource(body);
         body.start(time);
         body.stop(time + 0.12);
       }
@@ -658,33 +882,32 @@ class MidiSynthEngine {
     }
 
     if (pitch === 42 || pitch === 44 || pitch === 46 || pitch === 49 || pitch === 51 || pitch === 55 || pitch === 57 || pitch === 59) {
-      // Hi-hat / Crash / Ride
       if (!this.noiseBuffer) return;
       const isCymbal = pitch === 49 || pitch === 51 || pitch === 55 || pitch === 57 || pitch === 59;
       const isOpen = pitch === 46 || isCymbal;
       const noise = ctx.createBufferSource();
       noise.buffer = this.noiseBuffer;
-      const hp = ctx.createBiquadFilter();
+      const hp = tracker.trackNode(ctx.createBiquadFilter());
       hp.type = 'highpass';
       hp.frequency.value = isCymbal ? 5200 : 7600;
-      const env = ctx.createGain();
+      const env = tracker.trackNode(ctx.createGain());
       const tail = isCymbal ? 0.65 : isOpen ? 0.26 : 0.055;
       env.gain.setValueAtTime(amp * (isCymbal ? 0.35 : 0.28), time);
       env.gain.exponentialRampToValueAtTime(0.0001, time + tail);
       noise.connect(hp);
       hp.connect(env);
       env.connect(out);
+      tracker.registerSource(noise);
       noise.start(time);
       noise.stop(time + tail + 0.03);
       return;
     }
 
     if (pitch === 56) {
-      // Cowbell
-      const env = ctx.createGain();
+      const env = tracker.trackNode(ctx.createGain());
       env.gain.setValueAtTime(amp * 0.4, time);
       env.gain.exponentialRampToValueAtTime(0.0001, time + 0.14);
-      const bp = ctx.createBiquadFilter();
+      const bp = tracker.trackNode(ctx.createBiquadFilter());
       bp.type = 'bandpass';
       bp.frequency.value = 720;
       bp.connect(env);
@@ -694,16 +917,16 @@ class MidiSynthEngine {
         o.type = 'square';
         o.frequency.value = f;
         o.connect(bp);
+        tracker.registerSource(o);
         o.start(time);
         o.stop(time + 0.16);
       });
       return;
     }
 
-    // Toms / Generic percussion fallback
     const baseFreq = Math.max(65, Math.min(480, 90 + (pitch - 41) * 18));
     const osc = ctx.createOscillator();
-    const env = ctx.createGain();
+    const env = tracker.trackNode(ctx.createGain());
     osc.type = 'sine';
     osc.frequency.setValueAtTime(baseFreq * 1.45, time);
     osc.frequency.exponentialRampToValueAtTime(baseFreq * 0.72, time + 0.16);
@@ -711,6 +934,7 @@ class MidiSynthEngine {
     env.gain.exponentialRampToValueAtTime(0.0001, time + 0.2);
     osc.connect(env);
     env.connect(out);
+    tracker.registerSource(osc);
     osc.start(time);
     osc.stop(time + 0.22);
   }

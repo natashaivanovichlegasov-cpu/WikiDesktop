@@ -483,7 +483,7 @@ export function parseMidiFile(buffer: ArrayBuffer, fileName = 'Projeto MIDI'): M
         const len = readVlq(view, pos, chunkEnd);
         const dataStart = pos.i;
         const dataEnd = Math.min(chunkEnd, dataStart + len);
-        const dataBytes = new Uint8Array(buffer.slice(dataStart, dataEnd));
+        const dataBytes = new Uint8Array(buffer, dataStart, Math.max(0, dataEnd - dataStart));
         pos.i = dataEnd;
 
         if (metaType === 0x03 && !trackName) {
@@ -535,10 +535,13 @@ export function parseMidiFile(buffer: ArrayBuffer, fileName = 'Projeto MIDI'): M
       const d2 = view.getUint8(pos.i++) & 0x7f;
 
       if (type === 0x90 && d2 > 0) {
+        if (totalNotes >= maxNotesGlobal) continue;
         const key = `${ch}:${d1}`;
         const stack = activeNotes.get(key) ?? [];
-        stack.push({ startTick: tick, velocity: d2 });
-        activeNotes.set(key, stack);
+        if (stack.length < 32) {
+          stack.push({ startTick: tick, velocity: d2 });
+          activeNotes.set(key, stack);
+        }
         channelCounts.set(ch, (channelCounts.get(ch) ?? 0) + 1);
       } else if (type === 0x80 || (type === 0x90 && d2 === 0)) {
         const key = `${ch}:${d1}`;

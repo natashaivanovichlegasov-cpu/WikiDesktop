@@ -148,6 +148,10 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
   const [historyFuture, setHistoryFuture] = useState<MidiProject[]>([]);
   const clipboardRef = useRef<MidiNote[]>([]);
 
+  // Viewport virtualization state (keeps canvases constant viewport size regardless of song length)
+  const [scrollLeft, setScrollLeft] = useState<number>(0);
+  const [viewportWidth, setViewportWidth] = useState<number>(960);
+
   // Refs for smooth 60fps canvas & scheduler reads
   const projectRef = useRef<MidiProject>(project);
   projectRef.current = project;
@@ -162,12 +166,17 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollRafRef = useRef<number | null>(null);
   const rulerCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const gridCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const velCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rulerPlayheadElRef = useRef<HTMLDivElement | null>(null);
+  const gridPlayheadElRef = useRef<HTMLDivElement | null>(null);
+  const velPlayheadElRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const rafRef = useRef<number | null>(null);
   const demoMenuRef = useRef<HTMLDivElement | null>(null);
+  const lastUiTickTimeRef = useRef<number>(0);
 
   // Active mouse interaction state inside piano roll
   const interactionRef = useRef<{
@@ -190,6 +199,11 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     [project.tracks, activeTrackId]
   );
 
+  const totalNotesCount = useMemo(
+    () => project.tracks.reduce((acc, t) => acc + t.notes.length, 0),
+    [project.tracks]
+  );
+
   // Ensure activeTrackId always points at an existing track
   useEffect(() => {
     if (!project.tracks.some((t) => t.id === activeTrackId) && project.tracks[0]) {
@@ -197,17 +211,38 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     }
   }, [project.tracks, activeTrackId]);
 
-  // Autosave draft to localStorage
+  // Track visible piano roll viewport width for canvas virtualization
   useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const measure = () => {
+      const next = Math.max(320, Math.min(4096, Math.ceil(scroller.clientWidth - KEY_WIDTH)));
+      setViewportWidth((prev) => (Math.abs(prev - next) >= 2 ? next : prev));
+    };
+    measure();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    ro?.observe(scroller);
+    return () => {
+      ro?.disconnect();
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
+    };
+  }, [sidebarOpen]);
+
+  // Autosave draft to localStorage (skip huge imported files to prevent main-thread freezes)
+  useEffect(() => {
+    if (totalNotesCount > 2000) return;
     const timer = window.setTimeout(() => {
       try {
         window.localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
       } catch {
         // storage quota fallback
       }
-    }, 600);
+    }, 1500);
     return () => window.clearTimeout(timer);
-  }, [project]);
+  }, [project, totalNotesCount]);
 
   useEffect(() => {
     onDirtyChange?.(dirty);
@@ -259,8 +294,14 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     }, 4000);
   }, []);
 
+  const getHistoryLimit = (p: MidiProject) => {
+    const count = p.tracks.reduce((a, t) => a + t.notes.length, 0);
+    return count > 2000 ? 12 : MAX_HISTORY;
+  };
+
   const pushHistorySnapshot = useCallback((snapshot: MidiProject) => {
-    setHistoryPast((prev) => [...prev.slice(-(MAX_HISTORY - 1)), cloneProject(snapshot)]);
+    const limit = getHistoryLimit(snapshot);
+    setHistoryPast((prev) => [...prev.slice(-(limit - 1)), cloneProject(snapshot)]);
     setHistoryFuture([]);
   }, []);
 
@@ -268,7 +309,8 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     (updater: (prev: MidiProject) => MidiProject, recordHistory = true) => {
       setProject((prev) => {
         if (recordHistory) {
-          setHistoryPast((h) => [...h.slice(-(MAX_HISTORY - 1)), cloneProject(prev)]);
+          const limit = getHistoryLimit(prev);
+          setHistoryPast((h) => [...h.slice(-(limit - 1)), cloneProject(prev)]);
           setHistoryFuture([]);
         }
         return updater(prev);
@@ -282,7 +324,8 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     setHistoryPast((past) => {
       if (past.length === 0) return past;
       const previous = past[past.length - 1];
-      setHistoryFuture((f) => [cloneProject(projectRef.current), ...f.slice(0, MAX_HISTORY - 1)]);
+      const limit = getHistoryLimit(projectRef.current);
+      setHistoryFuture((f) => [cloneProject(projectRef.current), ...f.slice(0, limit - 1)]);
       setProject(cloneProject(previous));
       setSelectedNoteIds(new Set());
       setDirty(true);
@@ -294,7 +337,8 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     setHistoryFuture((future) => {
       if (future.length === 0) return future;
       const next = future[0];
-      setHistoryPast((p) => [...p.slice(-(MAX_HISTORY - 1)), cloneProject(projectRef.current)]);
+      const limit = getHistoryLimit(projectRef.current);
+      setHistoryPast((p) => [...p.slice(-(limit - 1)), cloneProject(projectRef.current)]);
       setProject(cloneProject(next));
       setSelectedNoteIds(new Set());
       setDirty(true);
@@ -302,12 +346,14 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     });
   }, []);
 
-  // Dimensions
+  // Dimensions (virtualized canvas window over full logical song width)
   const barTicks = ticksPerBar(project);
   const totalTicks = project.totalBars * barTicks;
   const totalBeats = totalTicks / Math.max(1, project.ppq);
   const canvasWidth = Math.max(760, Math.ceil(totalBeats * zoomPxPerBeat));
   const canvasHeight = PITCH_ROWS * ROW_HEIGHT;
+  const drawWidth = Math.max(1, Math.min(canvasWidth, Math.max(320, viewportWidth)));
+  const viewLeft = Math.max(0, Math.min(scrollLeft, Math.max(0, canvasWidth - drawWidth)));
 
   const snapTicks = useMemo(() => {
     const opt = SNAP_OPTIONS[snapIndex] ?? SNAP_OPTIONS[3];
@@ -332,10 +378,21 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     return set;
   }, [scaleKey, scaleRoot]);
 
-  const totalNotesCount = useMemo(
-    () => project.tracks.reduce((acc, t) => acc + t.notes.length, 0),
-    [project.tracks]
+  // Move GPU-composited playhead overlays directly without triggering canvas redraws
+  const syncPlayheadDom = useCallback(
+    (tick: number) => {
+      const px = (tick / Math.max(1, projectRef.current.ppq)) * zoomPxPerBeat;
+      const t = `translateX(${px}px)`;
+      if (rulerPlayheadElRef.current) rulerPlayheadElRef.current.style.transform = t;
+      if (gridPlayheadElRef.current) gridPlayheadElRef.current.style.transform = t;
+      if (velPlayheadElRef.current) velPlayheadElRef.current.style.transform = t;
+    },
+    [zoomPxPerBeat]
   );
+
+  useEffect(() => {
+    syncPlayheadDom(playheadTick);
+  }, [playheadTick, syncPlayheadDom, bottomOpen, bottomTab]);
 
   // Playback animation loop
   useEffect(() => {
@@ -347,19 +404,27 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
       return;
     }
 
-    const tickLoop = () => {
+    lastUiTickTimeRef.current = 0;
+
+    const tickLoop = (now: number) => {
       if (!midiSynth.getPlaying()) {
         setIsPlaying(false);
         return;
       }
       const tick = midiSynth.getCurrentTick();
       playheadRef.current = tick;
-      setPlayheadTick(tick);
+      syncPlayheadDom(tick);
+
+      // Throttle React numeric clock readout to ~12 Hz instead of 60 Hz
+      if (now - lastUiTickTimeRef.current >= 80) {
+        lastUiTickTimeRef.current = now;
+        setPlayheadTick(tick);
+      }
 
       // Auto-scroll horizontally when playhead approaches right edge
       const scroller = scrollRef.current;
       if (scroller) {
-        const px = (tick / projectRef.current.ppq) * zoomPxPerBeat;
+        const px = (tick / Math.max(1, projectRef.current.ppq)) * zoomPxPerBeat;
         const left = scroller.scrollLeft;
         const width = scroller.clientWidth - KEY_WIDTH;
         if (px > left + width - 48 || px < left) {
@@ -377,19 +442,23 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
         rafRef.current = null;
       }
     };
-  }, [isPlaying, zoomPxPerBeat]);
+  }, [isPlaying, syncPlayheadDom, zoomPxPerBeat]);
 
   const handleTogglePlay = useCallback(() => {
     if (isPlayingRef.current) {
       const cur = midiSynth.getCurrentTick();
       midiSynth.stop();
       setIsPlaying(false);
+      playheadRef.current = cur;
+      syncPlayheadDom(cur);
       setPlayheadTick(cur);
     } else {
       const barTicksNow = ticksPerBar(projectRef.current);
       const maxTickNow = projectRef.current.totalBars * barTicksNow;
       const startFrom =
         playheadRef.current >= maxTickNow - 10 ? 0 : playheadRef.current;
+      playheadRef.current = startFrom;
+      syncPlayheadDom(startFrom);
       setPlayheadTick(startFrom);
       setIsPlaying(true);
       midiSynth.start(
@@ -397,24 +466,32 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
         startFrom,
         () => {
           setIsPlaying(false);
+          playheadRef.current = 0;
+          syncPlayheadDom(0);
           setPlayheadTick(0);
         }
       );
     }
-  }, []);
+  }, [syncPlayheadDom]);
 
   const handleStop = useCallback(() => {
     midiSynth.stop();
     setIsPlaying(false);
+    playheadRef.current = 0;
+    syncPlayheadDom(0);
     setPlayheadTick(0);
     if (scrollRef.current) scrollRef.current.scrollLeft = 0;
-  }, []);
+    setScrollLeft(0);
+  }, [syncPlayheadDom]);
 
   const handleRewind = useCallback(() => {
     const wasPlaying = isPlayingRef.current;
     midiSynth.stop();
+    playheadRef.current = 0;
+    syncPlayheadDom(0);
     setPlayheadTick(0);
     if (scrollRef.current) scrollRef.current.scrollLeft = 0;
+    setScrollLeft(0);
     if (wasPlaying) {
       setIsPlaying(true);
       midiSynth.start(
@@ -422,20 +499,35 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
         0,
         () => {
           setIsPlaying(false);
+          playheadRef.current = 0;
+          syncPlayheadDom(0);
           setPlayheadTick(0);
         }
       );
     }
-  }, []);
+  }, [syncPlayheadDom]);
+
+  // Reset transient state & release previous song snapshots before opening another project/file
+  const resetTransientEditorState = useCallback(() => {
+    interactionRef.current = { kind: 'none', startX: 0, startY: 0, originTick: 0, originPitch: 60 };
+    clipboardRef.current = [];
+    setHistoryPast([]);
+    setHistoryFuture([]);
+    setSelectedNoteIds(new Set());
+    playheadRef.current = 0;
+    syncPlayheadDom(0);
+    setPlayheadTick(0);
+    setScrollLeft(0);
+    if (scrollRef.current) scrollRef.current.scrollLeft = 0;
+  }, [syncPlayheadDom]);
 
   // File Operations
   const handleNewProject = () => {
     handleStop();
+    resetTransientEditorState();
     const fresh = createEmptyProject();
-    pushHistorySnapshot(project);
     setProject(fresh);
     setActiveTrackId(fresh.tracks[0].id);
-    setSelectedNoteIds(new Set());
     setDirty(false);
     flash('ok', 'Novo projeto MIDI criado.');
   };
@@ -444,11 +536,10 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     const entry = DEMO_PROJECTS.find((d) => d.id === demoId);
     if (!entry) return;
     handleStop();
-    pushHistorySnapshot(project);
+    resetTransientEditorState();
     const next = entry.create();
     setProject(next);
     setActiveTrackId(next.tracks[0].id);
-    setSelectedNoteIds(new Set());
     setDemoMenuOpen(false);
     setDirty(false);
     flash('ok', `Exemplo carregado: ${next.title}`);
@@ -463,10 +554,9 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
         const buf = await file.arrayBuffer();
         const parsed = parseMidiFile(buf, file.name);
         handleStop();
-        pushHistorySnapshot(projectRef.current);
+        resetTransientEditorState();
         setProject(parsed);
         setActiveTrackId(parsed.tracks[0]?.id ?? '');
-        setSelectedNoteIds(new Set());
         setDirty(false);
         const noteCount = parsed.tracks.reduce((a, t) => a + t.notes.length, 0);
         flash(
@@ -480,7 +570,7 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
         );
       }
     },
-    [flash, handleStop, pushHistorySnapshot]
+    [flash, handleStop, resetTransientEditorState]
   );
 
   const handleExportMidi = () => {
@@ -754,39 +844,48 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
   const pitchToY = useCallback((pitch: number) => (MAX_PITCH - pitch) * ROW_HEIGHT, []);
 
   // ---------------------------------------------------------------------------
-  // Canvas Drawing: Ruler, Piano Roll Grid + Notes, Velocity Lane
+  // Canvas Drawing: Virtualized Ruler, Piano Roll Grid + Notes, Velocity Lane
+  // (Rendered strictly at viewport width & culled horizontally; playhead is a
+  // separate GPU-composited overlay div so playback never triggers redraws.)
   // ---------------------------------------------------------------------------
   const drawRuler = useCallback(() => {
     const canvas = rulerCanvasRef.current;
     if (!canvas) return;
-    const dpr = window.devicePixelRatio || 1;
-    if (canvas.width !== canvasWidth * dpr || canvas.height !== RULER_HEIGHT * dpr) {
-      canvas.width = canvasWidth * dpr;
-      canvas.height = RULER_HEIGHT * dpr;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const targetW = Math.max(1, Math.round(drawWidth * dpr));
+    const targetH = Math.max(1, Math.round(RULER_HEIGHT * dpr));
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, -viewLeft * dpr, 0);
 
+    const viewRight = viewLeft + drawWidth;
     const isDark = document.documentElement.classList.contains('dark');
     ctx.fillStyle = isDark ? '#0f172a' : '#f1f5f9';
-    ctx.fillRect(0, 0, canvasWidth, RULER_HEIGHT);
+    ctx.fillRect(viewLeft, 0, drawWidth, RULER_HEIGHT);
 
     // Loop highlight region
     if (project.loopEnabled && project.loopEndBar > project.loopStartBar) {
-      const lx1 = tickToX(project.loopStartBar * barTicks);
-      const lx2 = tickToX(project.loopEndBar * barTicks);
-      ctx.fillStyle = isDark ? 'rgba(56, 189, 248, 0.22)' : 'rgba(2, 132, 199, 0.18)';
-      ctx.fillRect(lx1, 0, Math.max(0, lx2 - lx1), RULER_HEIGHT);
-      ctx.fillStyle = isDark ? '#38bdf8' : '#0284c7';
-      ctx.fillRect(lx1, 0, Math.max(0, lx2 - lx1), 3);
+      const lx1 = Math.max(viewLeft, tickToX(project.loopStartBar * barTicks));
+      const lx2 = Math.min(viewRight, tickToX(project.loopEndBar * barTicks));
+      if (lx2 > lx1) {
+        ctx.fillStyle = isDark ? 'rgba(56, 189, 248, 0.22)' : 'rgba(2, 132, 199, 0.18)';
+        ctx.fillRect(lx1, 0, lx2 - lx1, RULER_HEIGHT);
+        ctx.fillStyle = isDark ? '#38bdf8' : '#0284c7';
+        ctx.fillRect(lx1, 0, lx2 - lx1, 3);
+      }
     }
 
     const beatsPerBar = project.timeSigNum * (4 / Math.max(1, project.timeSigDenom));
+    const startBar = Math.max(0, Math.floor(xToTick(viewLeft) / barTicks) - 1);
+    const endBar = Math.min(project.totalBars, Math.ceil(xToTick(viewRight) / barTicks) + 1);
     ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textBaseline = 'middle';
 
-    for (let bar = 0; bar <= project.totalBars; bar++) {
+    for (let bar = startBar; bar <= endBar; bar++) {
       const x = tickToX(bar * barTicks);
       ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.45)' : 'rgba(71, 85, 105, 0.45)';
       ctx.beginPath();
@@ -800,6 +899,7 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
         // Beat ticks
         for (let b = 1; b < Math.floor(beatsPerBar); b++) {
           const bx = tickToX(bar * barTicks + b * project.ppq);
+          if (bx < viewLeft - 4 || bx > viewRight + 4) continue;
           ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.2)' : 'rgba(100, 116, 139, 0.25)';
           ctx.beginPath();
           ctx.moveTo(bx + 0.5, RULER_HEIGHT - 8);
@@ -812,35 +912,26 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     // Bottom hairline
     ctx.strokeStyle = isDark ? '#1e293b' : '#cbd5e1';
     ctx.beginPath();
-    ctx.moveTo(0, RULER_HEIGHT - 0.5);
-    ctx.lineTo(canvasWidth, RULER_HEIGHT - 0.5);
+    ctx.moveTo(viewLeft, RULER_HEIGHT - 0.5);
+    ctx.lineTo(viewRight, RULER_HEIGHT - 0.5);
     ctx.stroke();
-
-    // Playhead triangle
-    const px = tickToX(playheadTick);
-    ctx.fillStyle = '#f43f5e';
-    ctx.beginPath();
-    ctx.moveTo(px - 6, 0);
-    ctx.lineTo(px + 6, 0);
-    ctx.lineTo(px + 6, 10);
-    ctx.lineTo(px, 17);
-    ctx.lineTo(px - 6, 10);
-    ctx.closePath();
-    ctx.fill();
-  }, [barTicks, canvasWidth, playheadTick, project, tickToX]);
+  }, [barTicks, drawWidth, project, tickToX, viewLeft, xToTick]);
 
   const drawGrid = useCallback(() => {
     const canvas = gridCanvasRef.current;
     if (!canvas) return;
-    const dpr = window.devicePixelRatio || 1;
-    if (canvas.width !== canvasWidth * dpr || canvas.height !== canvasHeight * dpr) {
-      canvas.width = canvasWidth * dpr;
-      canvas.height = canvasHeight * dpr;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const targetW = Math.max(1, Math.round(drawWidth * dpr));
+    const targetH = Math.max(1, Math.round(canvasHeight * dpr));
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, -viewLeft * dpr, 0);
 
+    const viewRight = viewLeft + drawWidth;
     const isDark = document.documentElement.classList.contains('dark');
     const isDrumTrack = activeTrack?.channel === 9;
 
@@ -876,7 +967,7 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
       } else {
         ctx.fillStyle = isDark ? '#0e1628' : '#f8fafc';
       }
-      ctx.fillRect(0, y, canvasWidth, ROW_HEIGHT);
+      ctx.fillRect(viewLeft, y, drawWidth, ROW_HEIGHT);
 
       // Row divider
       ctx.strokeStyle = isC
@@ -887,20 +978,23 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
           ? 'rgba(148, 163, 184, 0.08)'
           : 'rgba(148, 163, 184, 0.22)';
       ctx.beginPath();
-      ctx.moveTo(0, y + ROW_HEIGHT - 0.5);
-      ctx.lineTo(canvasWidth, y + ROW_HEIGHT - 0.5);
+      ctx.moveTo(viewLeft, y + ROW_HEIGHT - 0.5);
+      ctx.lineTo(viewRight, y + ROW_HEIGHT - 0.5);
       ctx.stroke();
     }
 
-    // 2. Vertical time grid lines
+    // 2. Vertical time grid lines (culled to visible horizontal range)
+    const minVisibleTick = Math.max(0, xToTick(viewLeft));
+    const maxVisibleTick = Math.min(totalTicks, xToTick(viewRight));
     const subStepTicks =
       snapTicks > 1 ? snapTicks : Math.round(project.ppq / 4);
     const showSubdivisions = tickToX(subStepTicks) >= 12;
 
     if (showSubdivisions) {
+      const startSub = Math.floor(minVisibleTick / subStepTicks) * subStepTicks;
       ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.07)' : 'rgba(100, 116, 139, 0.12)';
       ctx.beginPath();
-      for (let t = 0; t <= totalTicks; t += subStepTicks) {
+      for (let t = startSub; t <= maxVisibleTick; t += subStepTicks) {
         const x = Math.round(tickToX(t)) + 0.5;
         ctx.moveTo(x, 0);
         ctx.lineTo(x, canvasHeight);
@@ -909,9 +1003,10 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     }
 
     // Beat lines
+    const startBeat = Math.floor(minVisibleTick / project.ppq) * project.ppq;
     ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.16)' : 'rgba(100, 116, 139, 0.22)';
     ctx.beginPath();
-    for (let t = 0; t <= totalTicks; t += project.ppq) {
+    for (let t = startBeat; t <= maxVisibleTick; t += project.ppq) {
       const x = Math.round(tickToX(t)) + 0.5;
       ctx.moveTo(x, 0);
       ctx.lineTo(x, canvasHeight);
@@ -919,9 +1014,11 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     ctx.stroke();
 
     // Bar lines
+    const startBar = Math.max(0, Math.floor(minVisibleTick / barTicks));
+    const endBar = Math.min(project.totalBars, Math.ceil(maxVisibleTick / barTicks));
     ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.36)' : 'rgba(51, 65, 85, 0.35)';
     ctx.beginPath();
-    for (let bar = 0; bar <= project.totalBars; bar++) {
+    for (let bar = startBar; bar <= endBar; bar++) {
       const x = Math.round(tickToX(bar * barTicks)) + 0.5;
       ctx.moveTo(x, 0);
       ctx.lineTo(x, canvasHeight);
@@ -933,11 +1030,14 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
       const lx1 = tickToX(project.loopStartBar * barTicks);
       const lx2 = tickToX(project.loopEndBar * barTicks);
       ctx.fillStyle = isDark ? 'rgba(2, 6, 23, 0.35)' : 'rgba(148, 163, 184, 0.18)';
-      if (lx1 > 0) ctx.fillRect(0, 0, lx1, canvasHeight);
-      if (lx2 < canvasWidth) ctx.fillRect(lx2, 0, canvasWidth - lx2, canvasHeight);
+      if (lx1 > viewLeft) ctx.fillRect(viewLeft, 0, Math.min(viewRight, lx1) - viewLeft, canvasHeight);
+      if (lx2 < viewRight) {
+        const rxStart = Math.max(viewLeft, lx2);
+        ctx.fillRect(rxStart, 0, viewRight - rxStart, canvasHeight);
+      }
     }
 
-    // 3. Ghost notes from other visible tracks
+    // 3. Ghost notes from other visible tracks (culled horizontally)
     if (showGhostNotes) {
       for (const trk of project.tracks) {
         if (trk.id === activeTrack?.id || trk.mute) continue;
@@ -945,14 +1045,16 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
         for (const n of trk.notes) {
           if (n.pitch < MIN_PITCH || n.pitch > MAX_PITCH) continue;
           const x = tickToX(n.startTick);
+          if (x > viewRight + 4) continue;
           const w = Math.max(4, tickToX(n.durationTicks) - 1);
+          if (x + w < viewLeft - 4) continue;
           const y = pitchToY(n.pitch) + 2;
           ctx.fillRect(x, y, w, ROW_HEIGHT - 4);
         }
       }
     }
 
-    // 4. Active track notes
+    // 4. Active track notes (culled horizontally)
     if (activeTrack) {
       ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
       ctx.textBaseline = 'middle';
@@ -960,7 +1062,9 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
       for (const n of activeTrack.notes) {
         if (n.pitch < MIN_PITCH || n.pitch > MAX_PITCH) continue;
         const x = tickToX(n.startTick);
+        if (x > viewRight + 8) continue;
         const w = Math.max(6, tickToX(n.durationTicks) - 1);
+        if (x + w < viewLeft - 8) continue;
         const y = pitchToY(n.pitch) + 1;
         const h = ROW_HEIGHT - 2;
         const isSel = selectedNoteIds.has(n.id);
@@ -1020,22 +1124,12 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
       ctx.fillRect(rx, ry, rw, rh);
       ctx.strokeRect(rx + 0.5, ry + 0.5, rw, rh);
     }
-
-    // 6. Playhead line
-    const px = tickToX(playheadTick);
-    ctx.strokeStyle = '#f43f5e';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(px, 0);
-    ctx.lineTo(px, canvasHeight);
-    ctx.stroke();
   }, [
     activeTrack,
     barTicks,
     canvasHeight,
-    canvasWidth,
+    drawWidth,
     pitchToY,
-    playheadTick,
     project,
     scaleKey,
     scalePitchSet,
@@ -1045,37 +1139,44 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     snapTicks,
     tickToX,
     totalTicks,
+    viewLeft,
+    xToTick,
   ]);
 
   const drawVelocity = useCallback(() => {
     const canvas = velCanvasRef.current;
     if (!canvas || !bottomOpen || bottomTab !== 'velocity') return;
-    const dpr = window.devicePixelRatio || 1;
-    if (canvas.width !== canvasWidth * dpr || canvas.height !== VEL_HEIGHT * dpr) {
-      canvas.width = canvasWidth * dpr;
-      canvas.height = VEL_HEIGHT * dpr;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const targetW = Math.max(1, Math.round(drawWidth * dpr));
+    const targetH = Math.max(1, Math.round(VEL_HEIGHT * dpr));
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
     }
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, -viewLeft * dpr, 0);
 
+    const viewRight = viewLeft + drawWidth;
     const isDark = document.documentElement.classList.contains('dark');
     ctx.fillStyle = isDark ? '#0b1220' : '#f8fafc';
-    ctx.fillRect(0, 0, canvasWidth, VEL_HEIGHT);
+    ctx.fillRect(viewLeft, 0, drawWidth, VEL_HEIGHT);
 
     // Horizontal reference lines (25%, 50%, 75%)
     ctx.strokeStyle = isDark ? 'rgba(148,163,184,0.1)' : 'rgba(100,116,139,0.18)';
     for (const frac of [0.25, 0.5, 0.75]) {
       const y = Math.round(VEL_HEIGHT * frac) + 0.5;
       ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(canvasWidth, y);
+      ctx.moveTo(viewLeft, y);
+      ctx.lineTo(viewRight, y);
       ctx.stroke();
     }
 
     // Bar lines
+    const startBar = Math.max(0, Math.floor(xToTick(viewLeft) / barTicks));
+    const endBar = Math.min(project.totalBars, Math.ceil(xToTick(viewRight) / barTicks));
     ctx.strokeStyle = isDark ? 'rgba(148,163,184,0.22)' : 'rgba(100,116,139,0.25)';
-    for (let bar = 0; bar <= project.totalBars; bar++) {
+    for (let bar = startBar; bar <= endBar; bar++) {
       const x = Math.round(tickToX(bar * barTicks)) + 0.5;
       ctx.beginPath();
       ctx.moveTo(x, 0);
@@ -1086,6 +1187,7 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     if (activeTrack) {
       for (const n of activeTrack.notes) {
         const x = tickToX(n.startTick);
+        if (x < viewLeft - 12 || x > viewRight + 12) continue;
         const barH = Math.max(4, (n.velocity / 127) * (VEL_HEIGHT - 10));
         const y = VEL_HEIGHT - barH;
         const isSel = selectedNoteIds.has(n.id);
@@ -1096,25 +1198,17 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
         ctx.strokeRect(x - 1, y, 7, barH);
       }
     }
-
-    // Playhead
-    const px = tickToX(playheadTick);
-    ctx.strokeStyle = '#f43f5e';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(px, 0);
-    ctx.lineTo(px, VEL_HEIGHT);
-    ctx.stroke();
   }, [
     activeTrack,
     barTicks,
     bottomOpen,
     bottomTab,
-    canvasWidth,
-    playheadTick,
+    drawWidth,
     project.totalBars,
     selectedNoteIds,
     tickToX,
+    viewLeft,
+    xToTick,
   ]);
 
   useEffect(() => {
@@ -1122,6 +1216,15 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     drawGrid();
     drawVelocity();
   }, [drawRuler, drawGrid, drawVelocity]);
+
+  // Helper: map clientX to absolute musical X inside the scrolled piano roll
+  const clientXToTimelineX = (clientX: number, fallbackEl: HTMLElement): number => {
+    const scroller = scrollRef.current;
+    if (scroller) {
+      return Math.max(0, clientX - scroller.getBoundingClientRect().left - KEY_WIDTH + scroller.scrollLeft);
+    }
+    return Math.max(0, clientX - fallbackEl.getBoundingClientRect().left + viewLeft);
+  };
 
   // ---------------------------------------------------------------------------
   // Piano Roll Pointer Handlers
@@ -1144,10 +1247,11 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
 
   const handleRulerPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = Math.max(0, e.clientX - rect.left);
+    const x = clientXToTimelineX(e.clientX, e.currentTarget);
     const tick = Math.min(totalTicks, snapValue(xToTick(x)));
     interactionRef.current = { kind: 'scrub', startX: x, startY: 0, originTick: tick, originPitch: 60 };
+    playheadRef.current = tick;
+    syncPlayheadDom(tick);
     setPlayheadTick(tick);
     if (isPlayingRef.current) {
       midiSynth.start(
@@ -1155,6 +1259,8 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
         tick,
         () => {
           setIsPlaying(false);
+          playheadRef.current = 0;
+          syncPlayheadDom(0);
           setPlayheadTick(0);
         }
       );
@@ -1163,9 +1269,10 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
 
   const handleRulerPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (interactionRef.current.kind !== 'scrub') return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const x = Math.max(0, e.clientX - rect.left);
+    const x = clientXToTimelineX(e.clientX, e.currentTarget);
     const tick = Math.min(totalTicks, snapValue(xToTick(x)));
+    playheadRef.current = tick;
+    syncPlayheadDom(tick);
     setPlayheadTick(tick);
   };
 
@@ -1177,6 +1284,8 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
           playheadRef.current,
           () => {
             setIsPlaying(false);
+            playheadRef.current = 0;
+            syncPlayheadDom(0);
             setPlayheadTick(0);
           }
         );
@@ -1188,7 +1297,7 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
   const handleGridPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (!activeTrack) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const x = e.clientX - rect.left;
+    const x = clientXToTimelineX(e.clientX, e.currentTarget);
     const y = e.clientY - rect.top;
     const pitch = yToPitch(y);
     const tick = xToTick(x);
@@ -1338,7 +1447,7 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     const inter = interactionRef.current;
     if (!activeTrack) return;
     const rect = e.currentTarget.getBoundingClientRect();
-    const x = Math.max(0, e.clientX - rect.left);
+    const x = clientXToTimelineX(e.clientX, e.currentTarget);
     const y = Math.max(0, Math.min(canvasHeight - 1, e.clientY - rect.top));
 
     if (inter.kind === 'none') {
@@ -1493,9 +1602,10 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
   };
 
   // Velocity lane pointer handlers
-  const applyVelocityAt = (clientX: number, clientY: number, rect: DOMRect) => {
+  const applyVelocityAt = (clientX: number, clientY: number, el: HTMLCanvasElement) => {
     if (!activeTrack) return;
-    const x = clientX - rect.left;
+    const rect = el.getBoundingClientRect();
+    const x = clientXToTimelineX(clientX, el);
     const y = clientY - rect.top;
     const nextVel = clampMidiByte(Math.round((1 - y / VEL_HEIGHT) * 127), 1, 127);
     let updated = false;
@@ -1524,7 +1634,6 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
 
   const handleVelPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
-    const rect = e.currentTarget.getBoundingClientRect();
     interactionRef.current = {
       kind: 'velocity',
       startX: 0,
@@ -1534,12 +1643,12 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
       beforeSnapshot: cloneProject(projectRef.current),
       moved: false,
     };
-    applyVelocityAt(e.clientX, e.clientY, rect);
+    applyVelocityAt(e.clientX, e.clientY, e.currentTarget);
   };
 
   const handleVelPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (interactionRef.current.kind !== 'velocity') return;
-    applyVelocityAt(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+    applyVelocityAt(e.clientX, e.clientY, e.currentTarget);
   };
 
   const handleVelPointerUp = () => {
@@ -1578,9 +1687,9 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
   }, [activeTrack, selectedNoteIds]);
 
   const sortedActiveNotes = useMemo(() => {
-    if (!activeTrack) return [];
+    if (!activeTrack || !bottomOpen || bottomTab !== 'events') return [];
     return [...activeTrack.notes].sort((a, b) => a.startTick - b.startTick || a.pitch - b.pitch);
-  }, [activeTrack]);
+  }, [activeTrack, bottomOpen, bottomTab]);
 
   const totalDurationSec = ticksToSeconds(totalTicks, project.bpm, project.ppq);
   const currentSec = ticksToSeconds(playheadTick, project.bpm, project.ppq);
@@ -2302,7 +2411,18 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
 
         {/* Right: Synchronized Piano Roll + Velocity / Inspector */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto bg-slate-100 dark:bg-[#090e1a]">
+          <div
+            ref={scrollRef}
+            onScroll={() => {
+              if (scrollRafRef.current !== null) return;
+              scrollRafRef.current = requestAnimationFrame(() => {
+                scrollRafRef.current = null;
+                const scroller = scrollRef.current;
+                if (scroller) setScrollLeft(scroller.scrollLeft);
+              });
+            }}
+            className="min-h-0 flex-1 overflow-auto bg-slate-100 dark:bg-[#090e1a]"
+          >
             <div style={{ width: KEY_WIDTH + canvasWidth }} className="relative">
               {/* Sticky Top Ruler */}
               <div className="sticky top-0 z-20 flex bg-slate-100 dark:bg-slate-900">
@@ -2313,14 +2433,26 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
                   <span>{isDrumActive ? 'Bateria' : 'Teclado'}</span>
                   <span>C1–C7</span>
                 </div>
-                <canvas
-                  ref={rulerCanvasRef}
-                  style={{ width: canvasWidth, height: RULER_HEIGHT }}
-                  onPointerDown={handleRulerPointerDown}
-                  onPointerMove={handleRulerPointerMove}
-                  onPointerUp={handleRulerPointerUp}
-                  className="block shrink-0 cursor-pointer"
-                />
+                <div style={{ width: canvasWidth, height: RULER_HEIGHT }} className="relative shrink-0">
+                  <canvas
+                    ref={rulerCanvasRef}
+                    style={{ position: 'sticky', left: KEY_WIDTH, width: drawWidth, height: RULER_HEIGHT }}
+                    onPointerDown={handleRulerPointerDown}
+                    onPointerMove={handleRulerPointerMove}
+                    onPointerUp={handleRulerPointerUp}
+                    className="block cursor-pointer"
+                  />
+                  {/* GPU-composited playhead marker */}
+                  <div
+                    ref={rulerPlayheadElRef}
+                    className="pointer-events-none absolute top-0 left-0 will-change-transform"
+                    style={{ transform: `translateX(${tickToX(playheadTick)}px)` }}
+                  >
+                    <div
+                      className="h-0 w-0 -translate-x-1.5 border-x-[6px] border-t-[10px] border-x-transparent border-t-rose-500"
+                    />
+                  </div>
+                </div>
               </div>
 
               {/* Piano Keys + Grid Canvas */}
@@ -2386,16 +2518,24 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
                   })}
                 </div>
 
-                {/* Piano Roll Canvas */}
-                <canvas
-                  ref={gridCanvasRef}
-                  style={{ width: canvasWidth, height: canvasHeight }}
-                  onContextMenu={(e) => e.preventDefault()}
-                  onPointerDown={handleGridPointerDown}
-                  onPointerMove={handleGridPointerMove}
-                  onPointerUp={handleGridPointerUp}
-                  className="block shrink-0 touch-none"
-                />
+                {/* Virtualized Piano Roll Canvas */}
+                <div style={{ width: canvasWidth, height: canvasHeight }} className="relative shrink-0">
+                  <canvas
+                    ref={gridCanvasRef}
+                    style={{ position: 'sticky', left: KEY_WIDTH, width: drawWidth, height: canvasHeight }}
+                    onContextMenu={(e) => e.preventDefault()}
+                    onPointerDown={handleGridPointerDown}
+                    onPointerMove={handleGridPointerMove}
+                    onPointerUp={handleGridPointerUp}
+                    className="block touch-none"
+                  />
+                  {/* GPU-composited playhead line */}
+                  <div
+                    ref={gridPlayheadElRef}
+                    className="pointer-events-none absolute top-0 bottom-0 left-0 w-[2px] -translate-x-px bg-rose-500 will-change-transform"
+                    style={{ transform: `translateX(${tickToX(playheadTick)}px)` }}
+                  />
+                </div>
               </div>
 
               {/* Velocity Lane synced directly inside horizontal scroll */}
@@ -2414,14 +2554,21 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
                       <span>1 mín</span>
                     </div>
                   </div>
-                  <canvas
-                    ref={velCanvasRef}
-                    style={{ width: canvasWidth, height: VEL_HEIGHT }}
-                    onPointerDown={handleVelPointerDown}
-                    onPointerMove={handleVelPointerMove}
-                    onPointerUp={handleVelPointerUp}
-                    className="block shrink-0 cursor-ns-resize touch-none"
-                  />
+                  <div style={{ width: canvasWidth, height: VEL_HEIGHT }} className="relative shrink-0">
+                    <canvas
+                      ref={velCanvasRef}
+                      style={{ position: 'sticky', left: KEY_WIDTH, width: drawWidth, height: VEL_HEIGHT }}
+                      onPointerDown={handleVelPointerDown}
+                      onPointerMove={handleVelPointerMove}
+                      onPointerUp={handleVelPointerUp}
+                      className="block cursor-ns-resize touch-none"
+                    />
+                    <div
+                      ref={velPlayheadElRef}
+                      className="pointer-events-none absolute top-0 bottom-0 left-0 w-[2px] -translate-x-px bg-rose-500 will-change-transform"
+                      style={{ transform: `translateX(${tickToX(playheadTick)}px)` }}
+                    />
+                  </div>
                 </div>
               )}
             </div>
@@ -2435,7 +2582,7 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
                   [
                     ['velocity', 'Velocidade', Sliders],
                     ['inspector', 'Inspetor de Nota', Music],
-                    ['events', `Eventos (${sortedActiveNotes.length})`, ListMusic],
+                    ['events', `Eventos (${activeTrack?.notes.length ?? 0})`, ListMusic],
                   ] as const
                 ).map(([id, label, Icon]) => (
                   <button
