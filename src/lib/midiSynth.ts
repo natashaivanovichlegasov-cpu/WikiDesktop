@@ -77,6 +77,15 @@ class MidiSynthEngine {
   private masterVolume = 0.8;
   private reverbMix = 0.16;
   private trackCursors = new Map<string, number>();
+  private liveVoices = new Map<
+    string,
+    {
+      sources: AudioScheduledSourceNode[];
+      env: GainNode;
+      nodes: AudioNode[];
+      releaseSec: number;
+    }
+  >();
 
   private ensureContext(): AudioContext {
     if (!this.ctx) {
@@ -317,6 +326,220 @@ class MidiSynthEngine {
       (trackPan - 64) / 64,
       false
     );
+  }
+
+  public playCountInClick(accent: boolean): void {
+    const ctx = this.ensureContext();
+    if (!this.masterGain) return;
+    this.triggerMetronome(ctx, this.masterGain, ctx.currentTime + 0.005, accent);
+  }
+
+  /**
+   * Starts a sustained live voice tied to `noteKey` (e.g. a physical keyboard key
+   * or virtual piano dock key) with GM-matched synthesis routed through studio reverb.
+   */
+  public startLiveNote(
+    noteKey: string,
+    channel: number,
+    program: number,
+    pitch: number,
+    velocity = 100,
+    trackVol = 100,
+    trackPan = 64
+  ): void {
+    this.stopLiveNote(noteKey);
+    const ctx = this.ensureContext();
+    const bus = this.masterGain;
+    if (!bus) return;
+
+    const vel = Math.max(0.08, Math.min(1, velocity / 127));
+    const amp = vel * (trackVol / 127) * 0.34;
+    const now = ctx.currentTime + 0.004;
+
+    if (channel === 9) {
+      this.triggerVoice(ctx, bus, now, channel, program, pitch, velocity, 0.25, trackVol / 127, (trackPan - 64) / 64, false);
+      return;
+    }
+
+    const pan = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+    if (pan) {
+      pan.pan.value = Math.max(-1, Math.min(1, (trackPan - 64) / 64));
+      pan.connect(bus);
+    }
+    const out: AudioNode = pan ?? bus;
+    const env = ctx.createGain();
+    env.connect(out);
+
+    const nodes: AudioNode[] = pan ? [pan, env] : [env];
+    const sources: AudioScheduledSourceNode[] = [];
+    const freq = midiToFreq(pitch);
+
+    let attack = 0.01;
+    let sustainFrac = 0.72;
+    let releaseSec = 0.26;
+    let wave: OscillatorType = 'triangle';
+    let wave2: OscillatorType | null = null;
+    let detune2 = 4;
+    let cutoff = Math.min(6800, freq * 5.8);
+
+    if (program >= 8 && program <= 15) {
+      wave = 'sine';
+      wave2 = 'sine';
+      detune2 = 0;
+      cutoff = 9000;
+      attack = 0.005;
+      sustainFrac = 0.35;
+      releaseSec = 0.55;
+    } else if (program >= 16 && program <= 23) {
+      wave = 'sine';
+      wave2 = 'triangle';
+      detune2 = 1200; // octave overtone
+      cutoff = 4500;
+      attack = 0.015;
+      sustainFrac = 0.85;
+      releaseSec = 0.1;
+    } else if (program >= 24 && program <= 31) {
+      wave = 'sawtooth';
+      cutoff = Math.min(4800, freq * 5.5);
+      attack = 0.004;
+      sustainFrac = 0.42;
+      releaseSec = 0.22;
+    } else if (program >= 32 && program <= 39) {
+      wave = 'sine';
+      wave2 = program >= 38 ? 'sawtooth' : 'triangle';
+      detune2 = 0;
+      cutoff = program >= 38 ? 1400 : 680;
+      attack = 0.007;
+      sustainFrac = 0.75;
+      releaseSec = 0.14;
+    } else if (program >= 40 && program <= 55) {
+      wave = 'sawtooth';
+      wave2 = 'sawtooth';
+      detune2 = 12;
+      cutoff = Math.min(2800, freq * 3.8);
+      attack = 0.18;
+      sustainFrac = 0.85;
+      releaseSec = 0.42;
+    } else if (program >= 56 && program <= 71) {
+      wave = 'sawtooth';
+      cutoff = Math.min(4200, freq * 4.8);
+      attack = 0.04;
+      sustainFrac = 0.82;
+      releaseSec = 0.18;
+    } else if (program >= 72 && program <= 79) {
+      wave = 'sine';
+      cutoff = 5000;
+      attack = 0.07;
+      sustainFrac = 0.88;
+      releaseSec = 0.2;
+    } else if (program >= 80 && program <= 87) {
+      wave = program === 80 ? 'square' : 'sawtooth';
+      wave2 = program === 80 ? 'square' : 'sawtooth';
+      detune2 = 8;
+      cutoff = Math.min(6200, freq * 6);
+      attack = 0.01;
+      sustainFrac = 0.86;
+      releaseSec = 0.18;
+    } else if (program >= 88 && program <= 103) {
+      wave = 'triangle';
+      wave2 = 'sawtooth';
+      detune2 = 10;
+      cutoff = Math.min(2100, freq * 2.8);
+      attack = 0.3;
+      sustainFrac = 0.85;
+      releaseSec = 0.65;
+    } else {
+      // Acoustic / Electric piano
+      wave = program >= 4 && program <= 5 ? 'sine' : 'triangle';
+      wave2 = program >= 4 && program <= 5 ? 'triangle' : 'sawtooth';
+      detune2 = program >= 4 && program <= 5 ? 0 : 4;
+      cutoff = Math.min(6800, freq * (program >= 4 && program <= 5 ? 4.8 : 6.2));
+      attack = 0.008;
+      sustainFrac = 0.46;
+      releaseSec = 0.28;
+    }
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(cutoff, now);
+    filter.connect(env);
+    nodes.push(filter);
+
+    const o1 = ctx.createOscillator();
+    o1.type = wave;
+    o1.frequency.setValueAtTime(freq, now);
+    o1.connect(filter);
+    sources.push(o1);
+
+    if (wave2) {
+      const o2 = ctx.createOscillator();
+      const g2 = ctx.createGain();
+      o2.type = wave2;
+      o2.frequency.setValueAtTime(freq, now);
+      o2.detune.setValueAtTime(detune2, now);
+      g2.gain.value = program >= 32 && program <= 39 ? 0.55 : 0.26;
+      o2.connect(g2);
+      g2.connect(filter);
+      nodes.push(g2);
+      sources.push(o2);
+    }
+
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(amp, now + attack);
+    env.gain.exponentialRampToValueAtTime(Math.max(0.0005, amp * sustainFrac), now + attack + 0.35);
+
+    sources.forEach((s) => s.start(now));
+
+    this.liveVoices.set(noteKey, { sources, env, nodes, releaseSec });
+  }
+
+  public stopLiveNote(noteKey: string): void {
+    const voice = this.liveVoices.get(noteKey);
+    if (!voice || !this.ctx) return;
+    this.liveVoices.delete(noteKey);
+
+    const now = this.ctx.currentTime;
+    try {
+      voice.env.gain.cancelScheduledValues(now);
+      voice.env.gain.setValueAtTime(Math.max(0.0001, voice.env.gain.value), now);
+      voice.env.gain.exponentialRampToValueAtTime(0.0001, now + voice.releaseSec);
+    } catch {
+      // ignore
+    }
+
+    const stopAt = now + voice.releaseSec + 0.04;
+    let remaining = voice.sources.length;
+    voice.sources.forEach((src) => {
+      src.onended = () => {
+        try {
+          src.disconnect();
+        } catch {
+          // ignore
+        }
+        remaining--;
+        if (remaining <= 0) {
+          voice.nodes.forEach((n) => {
+            try {
+              n.disconnect();
+            } catch {
+              // ignore
+            }
+          });
+        }
+      };
+      try {
+        src.stop(stopAt);
+      } catch {
+        remaining--;
+      }
+    });
+  }
+
+  public stopAllLiveNotes(): void {
+    const keys = Array.from(this.liveVoices.keys());
+    for (const k of keys) {
+      this.stopLiveNote(k);
+    }
   }
 
   public start(

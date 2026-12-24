@@ -36,6 +36,9 @@ import {
   Maximize2,
   Sparkles,
   RotateCcw,
+  Circle,
+  Keyboard,
+  Scissors,
 } from 'lucide-react';
 import {
   clampMidiByte,
@@ -62,12 +65,18 @@ import {
 } from '../lib/midiCodec';
 import { midiSynth } from '../lib/midiSynth';
 import { MidiExportDialog } from './MidiExportDialog';
+import {
+  CHORD_DEFS,
+  PIANO_CODE_TO_OFFSET,
+  PianoKeyboardDock,
+  type ChordMode,
+} from './PianoKeyboardDock';
 
 interface MidiEditorWindowProps {
   onDirtyChange?: (dirty: boolean) => void;
 }
 
-type ToolMode = 'pencil' | 'select' | 'eraser';
+type ToolMode = 'pencil' | 'select' | 'eraser' | 'split';
 type BottomTab = 'velocity' | 'inspector' | 'events';
 
 const STORAGE_KEY = 'wazzima_midi_draft_v1';
@@ -152,6 +161,17 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
   const [statusNotice, setStatusNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [dirty, setDirty] = useState<boolean>(false);
 
+  // Computer-keyboard piano & live recording state
+  const [pianoModeEnabled, setPianoModeEnabled] = useState<boolean>(false);
+  const [pianoOctave, setPianoOctave] = useState<number>(4);
+  const [pianoVelocity, setPianoVelocity] = useState<number>(100);
+  const [pianoSustain, setPianoSustain] = useState<boolean>(false);
+  const [chordMode, setChordMode] = useState<ChordMode>('single');
+  const [isRecording, setIsRecording] = useState<boolean>(false);
+  const [countInEnabled, setCountInEnabled] = useState<boolean>(true);
+  const [countInBeat, setCountInBeat] = useState<number | null>(null);
+  const [heldPitches, setHeldPitches] = useState<Set<number>>(() => new Set());
+
   // Undo/redo stacks
   const [historyPast, setHistoryPast] = useState<MidiProject[]>([]);
   const [historyFuture, setHistoryFuture] = useState<MidiProject[]>([]);
@@ -172,6 +192,21 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
   playheadRef.current = playheadTick;
   const isPlayingRef = useRef<boolean>(isPlaying);
   isPlayingRef.current = isPlaying;
+  const isRecordingRef = useRef<boolean>(isRecording);
+  isRecordingRef.current = isRecording;
+  const pianoSustainRef = useRef<boolean>(pianoSustain);
+  pianoSustainRef.current = pianoSustain;
+  const pianoOctaveRef = useRef<number>(pianoOctave);
+  pianoOctaveRef.current = pianoOctave;
+  const pianoVelocityRef = useRef<number>(pianoVelocity);
+  pianoVelocityRef.current = pianoVelocity;
+  const chordModeRef = useRef<ChordMode>(chordMode);
+  chordModeRef.current = chordMode;
+  const liveHeldMapRef = useRef<
+    Map<string, { pitches: number[]; startTick: number; velocity: number }>
+  >(new Map());
+  const sustainedKeysRef = useRef<Set<string>>(new Set());
+  const countInTimerRef = useRef<number | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -263,6 +298,11 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
   // Stop audio when unmounting window
   useEffect(() => {
     return () => {
+      if (countInTimerRef.current !== null) {
+        window.clearTimeout(countInTimerRef.current);
+        countInTimerRef.current = null;
+      }
+      midiSynth.stopAllLiveNotes();
       midiSynth.stop();
       if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
     };
@@ -497,9 +537,168 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     };
   }, [isPlaying, syncPlayheadDom, zoomPxPerBeat]);
 
+  // ---------------------------------------------------------------------------
+  // Computer-keyboard piano & live MIDI recording helpers
+  // ---------------------------------------------------------------------------
+  const clearCountIn = useCallback(() => {
+    if (countInTimerRef.current !== null) {
+      window.clearTimeout(countInTimerRef.current);
+      countInTimerRef.current = null;
+    }
+    setCountInBeat(null);
+  }, []);
+
+  const recomputeHeldPitches = useCallback(() => {
+    const next = new Set<number>();
+    for (const entry of liveHeldMapRef.current.values()) {
+      for (const p of entry.pitches) next.add(p);
+    }
+    setHeldPitches(next);
+  }, []);
+
+  const commitRecordedEntry = useCallback(
+    (rec: { pitches: number[]; startTick: number; velocity: number }, endTick: number) => {
+      const targetTrackId = activeTrackIdRef.current;
+      const proj = projectRef.current;
+      const minDur = snapTicks > 1 ? Math.max(40, Math.round(snapTicks / 2)) : 60;
+      const bt = ticksPerBar(proj);
+      let rawDur = endTick - rec.startTick;
+      if (rawDur < 0) {
+        // Handle loop wrap cleanly
+        const loopEnd = proj.loopEnabled ? proj.loopEndBar * bt : proj.totalBars * bt;
+        rawDur = Math.max(minDur, loopEnd - rec.startTick);
+      }
+      const durationTicks = Math.max(minDur, rawDur);
+      const startTick = Math.max(0, Math.round(rec.startTick));
+      const newNotes: MidiNote[] = rec.pitches.map((p) => ({
+        id: makeMidiId('note'),
+        pitch: p,
+        startTick,
+        durationTicks: Math.round(durationTicks),
+        velocity: rec.velocity,
+      }));
+      setProject((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) =>
+          t.id === targetTrackId ? { ...t, notes: [...t.notes, ...newNotes] } : t
+        ),
+      }));
+      setDirty(true);
+    },
+    [snapTicks]
+  );
+
+  const releaseSourceKeyNow = useCallback(
+    (sourceKey: string, commitIfRecording = true) => {
+      const rec = liveHeldMapRef.current.get(sourceKey);
+      if (!rec) return;
+      liveHeldMapRef.current.delete(sourceKey);
+      sustainedKeysRef.current.delete(sourceKey);
+      for (const p of rec.pitches) {
+        midiSynth.stopLiveNote(`${sourceKey}:${p}`);
+      }
+      if (commitIfRecording && isRecordingRef.current && midiSynth.getPlaying()) {
+        commitRecordedEntry(rec, midiSynth.getCurrentTick());
+      }
+      recomputeHeldPitches();
+    },
+    [commitRecordedEntry, recomputeHeldPitches]
+  );
+
+  const releaseAllLiveKeys = useCallback(
+    (commitIfRecording = true) => {
+      const endTick = midiSynth.getCurrentTick();
+      const entries = Array.from(liveHeldMapRef.current.entries());
+      liveHeldMapRef.current.clear();
+      sustainedKeysRef.current.clear();
+      midiSynth.stopAllLiveNotes();
+      if (commitIfRecording && isRecordingRef.current && entries.length > 0) {
+        for (const [, rec] of entries) {
+          commitRecordedEntry(rec, endTick);
+        }
+      }
+      setHeldPitches((prev) => (prev.size === 0 ? prev : new Set()));
+    },
+    [commitRecordedEntry]
+  );
+
+  const triggerPianoOn = useCallback(
+    (rootPitch: number, sourceKey: string) => {
+      const trk =
+        projectRef.current.tracks.find((t) => t.id === activeTrackIdRef.current) ??
+        projectRef.current.tracks[0];
+      if (!trk) return;
+      // Release previous voice on the same source key if still lingering
+      if (liveHeldMapRef.current.has(sourceKey)) {
+        releaseSourceKeyNow(sourceKey, true);
+      }
+      const intervals =
+        trk.channel === 9 ? [0] : CHORD_DEFS[chordModeRef.current].intervals;
+      const pitches = Array.from(
+        new Set(intervals.map((iv) => Math.max(0, Math.min(127, rootPitch + iv))))
+      );
+      const velocity = pianoVelocityRef.current;
+      for (const p of pitches) {
+        midiSynth.startLiveNote(
+          `${sourceKey}:${p}`,
+          trk.channel,
+          trk.program,
+          p,
+          velocity,
+          trk.volume,
+          trk.pan
+        );
+      }
+      const startTick = midiSynth.getPlaying() ? midiSynth.getCurrentTick() : playheadRef.current;
+      liveHeldMapRef.current.set(sourceKey, { pitches, startTick, velocity });
+      sustainedKeysRef.current.delete(sourceKey);
+      recomputeHeldPitches();
+    },
+    [recomputeHeldPitches, releaseSourceKeyNow]
+  );
+
+  const triggerPianoOff = useCallback(
+    (sourceKey: string) => {
+      if (!liveHeldMapRef.current.has(sourceKey)) return;
+      if (pianoSustainRef.current) {
+        sustainedKeysRef.current.add(sourceKey);
+        return;
+      }
+      releaseSourceKeyNow(sourceKey, true);
+    },
+    [releaseSourceKeyNow]
+  );
+
+  // Flush sustained keys when sustain pedal is released
+  useEffect(() => {
+    if (!pianoSustain && sustainedKeysRef.current.size > 0) {
+      const keys = Array.from(sustainedKeysRef.current);
+      sustainedKeysRef.current.clear();
+      for (const k of keys) {
+        releaseSourceKeyNow(k, true);
+      }
+    }
+  }, [pianoSustain, releaseSourceKeyNow]);
+
+  // Combined sounding + live held pitches for piano roll & dock highlighting
+  const combinedActivePitches = useMemo(() => {
+    if (heldPitches.size === 0) return soundingPitches;
+    if (soundingPitches.size === 0) return heldPitches;
+    const merged = new Set<number>(soundingPitches);
+    for (const p of heldPitches) merged.add(p);
+    return merged;
+  }, [heldPitches, soundingPitches]);
+
   const handleTogglePlay = useCallback(() => {
+    clearCountIn();
     if (isPlayingRef.current) {
       const cur = midiSynth.getCurrentTick();
+      if (isRecordingRef.current) {
+        releaseAllLiveKeys(true);
+        setIsRecording(false);
+      } else {
+        releaseAllLiveKeys(false);
+      }
       midiSynth.stop();
       setIsPlaying(false);
       playheadRef.current = cur;
@@ -518,6 +717,8 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
         () => projectRef.current,
         startFrom,
         () => {
+          releaseAllLiveKeys(true);
+          setIsRecording(false);
           setIsPlaying(false);
           playheadRef.current = 0;
           syncPlayheadDom(0);
@@ -525,9 +726,12 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
         }
       );
     }
-  }, [syncPlayheadDom]);
+  }, [clearCountIn, releaseAllLiveKeys, syncPlayheadDom]);
 
   const handleStop = useCallback(() => {
+    clearCountIn();
+    releaseAllLiveKeys(isRecordingRef.current);
+    setIsRecording(false);
     midiSynth.stop();
     setIsPlaying(false);
     playheadRef.current = 0;
@@ -535,9 +739,82 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     setPlayheadTick(0);
     if (scrollRef.current) scrollRef.current.scrollLeft = 0;
     setScrollLeft(0);
-  }, [syncPlayheadDom]);
+  }, [clearCountIn, releaseAllLiveKeys, syncPlayheadDom]);
+
+  const handleToggleRecord = useCallback(() => {
+    if (isRecordingRef.current || countInBeat !== null) {
+      clearCountIn();
+      releaseAllLiveKeys(true);
+      setIsRecording(false);
+      const cur = midiSynth.getCurrentTick();
+      midiSynth.stop();
+      setIsPlaying(false);
+      playheadRef.current = cur;
+      syncPlayheadDom(cur);
+      setPlayheadTick(cur);
+      flash('ok', 'Gravação MIDI finalizada.');
+      return;
+    }
+
+    setPianoModeEnabled(true);
+    pushHistorySnapshot(projectRef.current);
+    containerRef.current?.focus();
+
+    const startRecordingNow = () => {
+      clearCountIn();
+      const barTicksNow = ticksPerBar(projectRef.current);
+      const maxTickNow = projectRef.current.totalBars * barTicksNow;
+      const startFrom = playheadRef.current >= maxTickNow - 10 ? 0 : playheadRef.current;
+      playheadRef.current = startFrom;
+      syncPlayheadDom(startFrom);
+      setPlayheadTick(startFrom);
+      setIsRecording(true);
+      setIsPlaying(true);
+      midiSynth.start(
+        () => projectRef.current,
+        startFrom,
+        () => {
+          releaseAllLiveKeys(true);
+          setIsRecording(false);
+          setIsPlaying(false);
+          playheadRef.current = 0;
+          syncPlayheadDom(0);
+          setPlayheadTick(0);
+        }
+      );
+      flash('ok', 'Gravando — toque no teclado (A–Ç) ou no piano inferior.');
+    };
+
+    if (!countInEnabled) {
+      startRecordingNow();
+      return;
+    }
+
+    const beatMs = Math.max(220, Math.round(60000 / Math.max(40, projectRef.current.bpm)));
+    let step = 0;
+    const runBeat = () => {
+      if (step >= 4) {
+        startRecordingNow();
+        return;
+      }
+      setCountInBeat(4 - step);
+      midiSynth.playCountInClick(step === 0);
+      step++;
+      countInTimerRef.current = window.setTimeout(runBeat, beatMs);
+    };
+    runBeat();
+  }, [
+    clearCountIn,
+    countInBeat,
+    countInEnabled,
+    flash,
+    pushHistorySnapshot,
+    releaseAllLiveKeys,
+    syncPlayheadDom,
+  ]);
 
   const handleRewind = useCallback(() => {
+    clearCountIn();
     const wasPlaying = isPlayingRef.current;
     midiSynth.stop();
     playheadRef.current = 0;
@@ -551,6 +828,8 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
         () => projectRef.current,
         0,
         () => {
+          releaseAllLiveKeys(true);
+          setIsRecording(false);
           setIsPlaying(false);
           playheadRef.current = 0;
           syncPlayheadDom(0);
@@ -558,7 +837,7 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
         }
       );
     }
-  }, [syncPlayheadDom]);
+  }, [clearCountIn, releaseAllLiveKeys, syncPlayheadDom]);
 
   // Reset transient state & release previous song snapshots before opening another project/file
   const resetTransientEditorState = useCallback(() => {
@@ -885,6 +1164,179 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     flash('ok', `Frase duplicada (+${phraseBars} compasso(s)).`);
   };
 
+  // Soundtrap-inspired MIDI transforms
+  const handleSplitNote = useCallback(
+    (noteId: string, splitTickRaw: number) => {
+      if (!activeTrack) return;
+      const target = activeTrack.notes.find((n) => n.id === noteId);
+      if (!target) return;
+      const snapped = snapValue(splitTickRaw);
+      const cutTick =
+        snapped > target.startTick + 20 && snapped < target.startTick + target.durationTicks - 20
+          ? snapped
+          : Math.round(splitTickRaw);
+      if (cutTick <= target.startTick + 20 || cutTick >= target.startTick + target.durationTicks - 20) {
+        flash('err', 'Clique mais para o meio da nota para dividi-la.');
+        return;
+      }
+      const left: MidiNote = {
+        ...target,
+        durationTicks: cutTick - target.startTick,
+      };
+      const right: MidiNote = {
+        ...target,
+        id: makeMidiId('note'),
+        startTick: cutTick,
+        durationTicks: target.startTick + target.durationTicks - cutTick,
+      };
+      mutateActiveNotes((notes) => notes.flatMap((n) => (n.id === noteId ? [left, right] : [n])));
+      setSelectedNoteIds(new Set([left.id, right.id]));
+      flash('ok', 'Nota dividida em duas.');
+    },
+    [activeTrack, flash, mutateActiveNotes, snapValue]
+  );
+
+  const handleMakeMonophonic = () => {
+    if (!activeTrack || activeTrack.notes.length < 2) return;
+    mutateActiveNotes((notes, sel) => {
+      const all = sel.size === 0;
+      const targets = notes
+        .filter((n) => all || sel.has(n.id))
+        .sort((a, b) => a.startTick - b.startTick || b.pitch - a.pitch);
+      const trimMap = new Map<string, number>();
+      for (let i = 0; i < targets.length - 1; i++) {
+        const cur = targets[i];
+        const next = targets[i + 1];
+        if (next.startTick > cur.startTick && cur.startTick + cur.durationTicks > next.startTick) {
+          trimMap.set(cur.id, Math.max(30, next.startTick - cur.startTick - 2));
+        }
+      }
+      return notes.map((n) => (trimMap.has(n.id) ? { ...n, durationTicks: trimMap.get(n.id)! } : n));
+    });
+    setToolsMenuOpen(false);
+    flash('ok', 'Sobreposições removidas (Monofônico).');
+  };
+
+  const handleApplySwing = () => {
+    if (!activeTrack || activeTrack.notes.length === 0) return;
+    const grid = snapTicks > 1 && snapTicks <= project.ppq ? snapTicks : Math.round(project.ppq / 4);
+    const shift = Math.round(grid * 0.25);
+    mutateActiveNotes((notes, sel) => {
+      const all = sel.size === 0;
+      return notes.map((n) => {
+        if (!all && !sel.has(n.id)) return n;
+        const idx = Math.round(n.startTick / grid);
+        if (idx % 2 === 1) {
+          return { ...n, startTick: n.startTick + shift };
+        }
+        return n;
+      });
+    });
+    setToolsMenuOpen(false);
+    flash('ok', 'Swing (+25%) aplicado aos contratempos.');
+  };
+
+  const handleArpeggiate = () => {
+    if (!activeTrack || activeTrack.notes.length < 2) return;
+    const step = snapTicks > 1 ? snapTicks : Math.round(project.ppq / 4);
+    mutateActiveNotes((notes, sel) => {
+      const all = sel.size === 0;
+      const targets = notes
+        .filter((n) => all || sel.has(n.id))
+        .sort((a, b) => a.startTick - b.startTick || a.pitch - b.pitch);
+      const updated = new Map<string, MidiNote>();
+      let i = 0;
+      while (i < targets.length) {
+        const baseTick = targets[i].startTick;
+        const group: MidiNote[] = [targets[i]];
+        let j = i + 1;
+        while (j < targets.length && Math.abs(targets[j].startTick - baseTick) <= 15) {
+          group.push(targets[j]);
+          j++;
+        }
+        if (group.length > 1) {
+          group.sort((a, b) => a.pitch - b.pitch);
+          group.forEach((n, idx) => {
+            updated.set(n.id, {
+              ...n,
+              startTick: baseTick + idx * step,
+              durationTicks: Math.max(30, step - 6),
+            });
+          });
+        }
+        i = j;
+      }
+      return notes.map((n) => updated.get(n.id) ?? n);
+    });
+    setToolsMenuOpen(false);
+    flash('ok', 'Acordes arpejados (ascendente).');
+  };
+
+  const handleStretchTime = (factor: 2 | 0.5) => {
+    if (!activeTrack || activeTrack.notes.length === 0) return;
+    const all = selectedNoteIds.size === 0;
+    const targets = activeTrack.notes.filter((n) => all || selectedNoteIds.has(n.id));
+    if (targets.length === 0) return;
+    const anchor = Math.min(...targets.map((n) => n.startTick));
+    const bt = ticksPerBar(project);
+    let maxEnd = 0;
+    const mapped = activeTrack.notes.map((n) => {
+      if (!all && !selectedNoteIds.has(n.id)) {
+        maxEnd = Math.max(maxEnd, n.startTick + n.durationTicks);
+        return n;
+      }
+      const nextStart = Math.max(0, Math.round(anchor + (n.startTick - anchor) * factor));
+      const nextDur = Math.max(30, Math.round(n.durationTicks * factor));
+      maxEnd = Math.max(maxEnd, nextStart + nextDur);
+      return { ...n, startTick: nextStart, durationTicks: nextDur };
+    });
+    const neededBars = Math.min(256, Math.max(project.totalBars, Math.ceil(maxEnd / bt)));
+    commitProject((prev) => ({
+      ...prev,
+      totalBars: neededBars,
+      tracks: prev.tracks.map((t) => (t.id === activeTrack.id ? { ...t, notes: mapped } : t)),
+    }));
+    setToolsMenuOpen(false);
+    flash('ok', factor === 2 ? 'Tempo dobrado (×2).' : 'Tempo reduzido pela metade (÷2).');
+  };
+
+  const handleReverseTiming = () => {
+    if (!activeTrack || activeTrack.notes.length < 2) return;
+    mutateActiveNotes((notes, sel) => {
+      const all = sel.size === 0;
+      const targets = notes.filter((n) => all || sel.has(n.id));
+      if (targets.length < 2) return notes;
+      const minStart = Math.min(...targets.map((n) => n.startTick));
+      const maxEnd = Math.max(...targets.map((n) => n.startTick + n.durationTicks));
+      const map = new Map<string, number>();
+      for (const n of targets) {
+        map.set(n.id, Math.max(0, maxEnd - (n.startTick + n.durationTicks) + minStart));
+      }
+      return notes.map((n) => (map.has(n.id) ? { ...n, startTick: map.get(n.id)! } : n));
+    });
+    setToolsMenuOpen(false);
+    flash('ok', 'Sequência revertida no tempo.');
+  };
+
+  const handleInvertPitch = () => {
+    if (!activeTrack || activeTrack.notes.length === 0) return;
+    mutateActiveNotes((notes, sel) => {
+      const all = sel.size === 0;
+      const targets = notes.filter((n) => all || sel.has(n.id));
+      if (targets.length === 0) return notes;
+      const minP = Math.min(...targets.map((n) => n.pitch));
+      const maxP = Math.max(...targets.map((n) => n.pitch));
+      const sum = minP + maxP;
+      return notes.map((n) =>
+        all || sel.has(n.id)
+          ? { ...n, pitch: clampMidiByte(sum - n.pitch, MIN_PITCH, MAX_PITCH) }
+          : n
+      );
+    });
+    setToolsMenuOpen(false);
+    flash('ok', 'Alturas invertidas (espelho melódico).');
+  };
+
   const handleFitZoom = () => {
     const bt = ticksPerBar(project);
     const totalBeatsNow = Math.max(4, (project.totalBars * bt) / Math.max(1, project.ppq));
@@ -947,55 +1399,124 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     setSelectedNoteIds(new Set(activeTrack.notes.map((n) => n.id)));
   }, [activeTrack]);
 
-  // Keyboard shortcuts when editor is focused
+  // Keyboard shortcuts + live QWERTY piano playing when pianoModeEnabled is ON
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
+    const isEditable = (target: HTMLElement | null) =>
+      Boolean(
         target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.tagName === 'SELECT' ||
+            target.isContentEditable)
+      );
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (isEditable(e.target as HTMLElement | null)) return;
+      if (
+        !containerRef.current ||
+        (!containerRef.current.contains(document.activeElement) &&
+          document.activeElement !== document.body)
       ) {
         return;
       }
-      if (!containerRef.current || !containerRef.current.contains(document.activeElement) && document.activeElement !== document.body) {
-        return;
-      }
-      // Check if this window is on top / visible inside DOM
+
       const key = e.key.toLowerCase();
       if (e.code === 'Space') {
         e.preventDefault();
-        handleTogglePlay();
-      } else if ((e.ctrlKey || e.metaKey) && key === 'z' && !e.shiftKey) {
+        if (!e.repeat) handleTogglePlay();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && key === 'z' && !e.shiftKey) {
         e.preventDefault();
         handleUndo();
-      } else if ((e.ctrlKey || e.metaKey) && (key === 'y' || (key === 'z' && e.shiftKey))) {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && (key === 'y' || (key === 'z' && e.shiftKey))) {
         e.preventDefault();
         handleRedo();
-      } else if ((e.ctrlKey || e.metaKey) && key === 'a') {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && key === 'a') {
         e.preventDefault();
         handleSelectAllNotes();
-      } else if ((e.ctrlKey || e.metaKey) && key === 'c') {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && key === 'c') {
         e.preventDefault();
         handleCopyNotes();
-      } else if ((e.ctrlKey || e.metaKey) && key === 'v') {
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && key === 'v') {
         e.preventDefault();
         handlePasteNotes();
-      } else if (key === 'delete' || key === 'backspace') {
+        return;
+      }
+      if (key === 'delete' || key === 'backspace') {
         e.preventDefault();
         handleDeleteSelectedNotes();
-      } else if (key === 'b' || key === 'd') {
-        setTool('pencil');
-      } else if (key === 'v') {
-        setTool('select');
-      } else if (key === 'e') {
-        setTool('eraser');
+        return;
+      }
+
+      // Live computer-keyboard piano mode (uses e.code for ABNT2 & US compatibility)
+      if (pianoModeEnabled && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (e.code === 'KeyZ') {
+          e.preventDefault();
+          if (!e.repeat) setPianoOctave((o) => Math.max(1, o - 1));
+          return;
+        }
+        if (e.code === 'KeyX') {
+          e.preventDefault();
+          if (!e.repeat) setPianoOctave((o) => Math.min(6, o + 1));
+          return;
+        }
+        if (e.code === 'KeyC') {
+          e.preventDefault();
+          if (!e.repeat) setPianoVelocity((v) => Math.max(20, v - 16));
+          return;
+        }
+        if (e.code === 'KeyV') {
+          e.preventDefault();
+          if (!e.repeat) setPianoVelocity((v) => Math.min(127, v + 16));
+          return;
+        }
+        const offset = PIANO_CODE_TO_OFFSET.get(e.code);
+        if (offset !== undefined) {
+          e.preventDefault();
+          if (!e.repeat) {
+            const pitch = (pianoOctaveRef.current + 1) * 12 + offset;
+            triggerPianoOn(Math.min(127, pitch), e.code);
+          }
+          return;
+        }
+      }
+
+      // Single-letter tool shortcuts only when QWERTY piano is closed
+      if (!pianoModeEnabled && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (key === 'b' || key === 'd') setTool('pencil');
+        else if (key === 'v') setTool('select');
+        else if (key === 'e') setTool('eraser');
+        else if (key === 's') setTool('split');
       }
     };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (PIANO_CODE_TO_OFFSET.has(e.code)) {
+        triggerPianoOff(e.code);
+      }
+    };
+
+    const onBlur = () => {
+      releaseAllLiveKeys(true);
+    };
+
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
   }, [
     handleCopyNotes,
     handleDeleteSelectedNotes,
@@ -1004,6 +1525,10 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     handleSelectAllNotes,
     handleTogglePlay,
     handleUndo,
+    pianoModeEnabled,
+    releaseAllLiveKeys,
+    triggerPianoOff,
+    triggerPianoOn,
   ]);
 
   // Helper: coordinates <-> (tick, pitch)
@@ -1523,6 +2048,12 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
       return;
     }
 
+    // Split tool (Tesoura) or Alt+click on an existing note
+    if (hit && (tool === 'split' || e.altKey)) {
+      handleSplitNote(hit.note.id, tick);
+      return;
+    }
+
     // Clicked an existing note
     if (hit) {
       const before = cloneProject(projectRef.current);
@@ -1566,59 +2097,72 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     }
 
     // Empty grid click
-    if (tool === 'select') {
+    if (tool === 'select' || tool === 'split') {
       if (!e.shiftKey) setSelectedNoteIds(new Set());
-      interactionRef.current = {
-        kind: 'marquee',
-        startX: x,
-        startY: y,
-        currentX: x,
-        currentY: y,
-        originTick: tick,
-        originPitch: pitch,
-      };
+      if (tool === 'select') {
+        interactionRef.current = {
+          kind: 'marquee',
+          startX: x,
+          startY: y,
+          currentX: x,
+          currentY: y,
+          originTick: tick,
+          originPitch: pitch,
+        };
+      }
       return;
     }
 
-    // Pencil: create new note
+    // Pencil: create new note (or full auto-chord when chordMode !== 'single')
     const snappedStart = snapValue(tick);
     const defaultDur = Math.max(snapTicks > 1 ? snapTicks : Math.round(project.ppq / 2), Math.round(project.ppq / 8));
-    const newNote: MidiNote = {
+    const intervals =
+      activeTrack.channel === 9 || chordMode === 'single' ? [0] : CHORD_DEFS[chordMode].intervals;
+    const pitches = Array.from(
+      new Set(intervals.map((iv) => clampMidiByte(pitch + iv, MIN_PITCH, MAX_PITCH)))
+    );
+    const newNotes: MidiNote[] = pitches.map((p) => ({
       id: makeMidiId('note'),
-      pitch,
+      pitch: p,
       startTick: snappedStart,
       durationTicks: defaultDur,
       velocity: 96,
-    };
+    }));
     const before = cloneProject(projectRef.current);
-    midiSynth.previewNote(
-      activeTrack.channel,
-      activeTrack.program,
-      pitch,
-      96,
-      0.24,
-      activeTrack.volume,
-      activeTrack.pan
-    );
+    for (const p of pitches) {
+      midiSynth.previewNote(
+        activeTrack.channel,
+        activeTrack.program,
+        p,
+        96,
+        0.26,
+        activeTrack.volume,
+        activeTrack.pan
+      );
+    }
     setProject((prev) => ({
       ...prev,
       tracks: prev.tracks.map((t) =>
-        t.id === activeTrack.id ? { ...t, notes: [...t.notes, newNote] } : t
+        t.id === activeTrack.id ? { ...t, notes: [...t.notes, ...newNotes] } : t
       ),
     }));
-    setSelectedNoteIds(new Set([newNote.id]));
+    setSelectedNoteIds(new Set(newNotes.map((n) => n.id)));
     setDirty(true);
 
-    interactionRef.current = {
-      kind: 'create',
-      startX: x,
-      startY: y,
-      originTick: snappedStart,
-      originPitch: pitch,
-      noteId: newNote.id,
-      beforeSnapshot: before,
-      moved: true,
-    };
+    if (newNotes.length === 1) {
+      interactionRef.current = {
+        kind: 'create',
+        startX: x,
+        startY: y,
+        originTick: snappedStart,
+        originPitch: pitch,
+        noteId: newNotes[0].id,
+        beforeSnapshot: before,
+        moved: true,
+      };
+    } else {
+      pushHistorySnapshot(before);
+    }
   };
 
   const handleGridPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -1646,6 +2190,7 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     if (inter.kind === 'none') {
       const hit = findNoteAt(x, y);
       if (tool === 'eraser') e.currentTarget.style.cursor = 'crosshair';
+      else if (tool === 'split') e.currentTarget.style.cursor = hit ? 'col-resize' : 'not-allowed';
       else if (hit?.nearRightEdge) e.currentTarget.style.cursor = 'ew-resize';
       else if (hit) e.currentTarget.style.cursor = 'grab';
       else if (tool === 'select') e.currentTarget.style.cursor = 'default';
@@ -1905,6 +2450,20 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
         </div>
       )}
 
+      {/* Count-in overlay */}
+      {countInBeat !== null && (
+        <div className="pointer-events-none absolute inset-0 z-40 flex items-center justify-center">
+          <div className="flex flex-col items-center rounded-2xl border border-rose-500/40 bg-slate-950/85 px-10 py-6 text-white shadow-2xl backdrop-blur-sm">
+            <span className="font-mono-wiki text-6xl font-black leading-none text-rose-400 tabular-nums">
+              {countInBeat}
+            </span>
+            <span className="mt-2 text-xs font-medium tracking-wide text-slate-300">
+              Preparando gravação...
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Hidden file input */}
       <input
         ref={fileInputRef}
@@ -2049,6 +2608,56 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
             className="rounded-md border border-slate-200 bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
             <Square className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleRecord}
+            title={isRecording || countInBeat !== null ? 'Parar gravação MIDI' : 'Gravar notas ao vivo pelo teclado'}
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-semibold transition-colors ${
+              isRecording || countInBeat !== null
+                ? 'border-rose-500 bg-rose-600 text-white shadow-sm'
+                : 'border-rose-500/40 bg-rose-500/10 text-rose-600 hover:bg-rose-500/20 dark:text-rose-400'
+            }`}
+          >
+            <Circle
+              className={`h-3 w-3 fill-current ${
+                isRecording || countInBeat !== null ? 'animate-pulse' : ''
+              }`}
+            />
+            <span className="hidden sm:inline">REC</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCountInEnabled((v) => !v)}
+            title="Contagem regressiva de 4 tempos antes de gravar"
+            className={`rounded-md border px-1.5 py-1.5 font-mono-wiki text-[10px] font-semibold transition-colors ${
+              countInEnabled
+                ? 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-300'
+                : 'border-slate-200 bg-white text-slate-400 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800'
+            }`}
+          >
+            4t
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setPianoModeEnabled((v) => {
+                if (v) releaseAllLiveKeys(true);
+                return !v;
+              });
+            }}
+            title="Usar teclado do computador como piano (A–Ç)"
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-semibold transition-colors ${
+              pianoModeEnabled
+                ? 'border-sky-500 bg-sky-600 text-white shadow-sm'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+            }`}
+          >
+            <Keyboard className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Piano</span>
           </button>
 
           <button
@@ -2199,6 +2808,7 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
               [
                 ['pencil', 'Lápis (B)', Pencil],
                 ['select', 'Selecionar (V)', MousePointer2],
+                ['split', 'Tesoura / Dividir nota (S ou Alt+clique)', Scissors],
                 ['eraser', 'Borracha (E)', Eraser],
               ] as const
             ).map(([id, title, Icon]) => (
@@ -2217,6 +2827,17 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
               </button>
             ))}
           </div>
+
+          {chordMode !== 'single' && (
+            <button
+              type="button"
+              onClick={() => setChordMode('single')}
+              title="Desativar acorde automático"
+              className="rounded-md border border-indigo-500/40 bg-indigo-500/10 px-1.5 py-0.5 font-mono-wiki text-[10px] font-semibold text-indigo-700 dark:text-indigo-300"
+            >
+              Acorde: {CHORD_DEFS[chordMode].short} ×
+            </button>
+          )}
 
           {/* Grid / Snap */}
           <label className="flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-400">
@@ -2355,6 +2976,62 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
                   <span>Duplicar frase</span>
                   <span className="text-[10px] text-slate-400">×2 compassos</span>
                 </button>
+                <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+                <p className="px-2 py-1 text-[10px] font-semibold text-slate-400">Edição Avançada (Soundtrap)</p>
+                <button
+                  type="button"
+                  onClick={handleMakeMonophonic}
+                  className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <span>Monofônico</span>
+                  <span className="text-[10px] text-slate-400">Sem sobrepor</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplySwing}
+                  className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <span>Swing (+25%)</span>
+                  <span className="text-[10px] text-slate-400">Groove</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleArpeggiate}
+                  className="flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <span>Arpegiar (↑)</span>
+                  <span className="text-[10px] text-slate-400">Por grade</span>
+                </button>
+                <div className="grid grid-cols-2 gap-1 px-1 py-1">
+                  <button
+                    type="button"
+                    onClick={() => handleStretchTime(2)}
+                    className="rounded border border-slate-200 bg-slate-50 py-1 font-mono-wiki text-[10px] font-semibold hover:border-sky-400 hover:bg-sky-500/10 dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    Dobrar ×2
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleStretchTime(0.5)}
+                    className="rounded border border-slate-200 bg-slate-50 py-1 font-mono-wiki text-[10px] font-semibold hover:border-sky-400 hover:bg-sky-500/10 dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    Metade ÷2
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleReverseTiming}
+                    className="rounded border border-slate-200 bg-slate-50 py-1 text-[10px] font-medium hover:border-sky-400 hover:bg-sky-500/10 dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    Reverter tempo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleInvertPitch}
+                    className="rounded border border-slate-200 bg-slate-50 py-1 text-[10px] font-medium hover:border-sky-400 hover:bg-sky-500/10 dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    Inverter altura
+                  </button>
+                </div>
                 <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
                 <p className="px-2 py-1 text-[10px] font-semibold text-slate-400">Dinâmica (Velocidade)</p>
                 <div className="grid grid-cols-4 gap-1 px-1 pb-1">
@@ -2802,7 +3479,7 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
                       ? drumLabel || midiPitchToName(pitch)
                       : midiPitchToName(pitch);
                     const inScale = !isDrumActive && scaleKey !== 'chromatic' && scalePitchSet.has(pitch % 12);
-                    const isSounding = soundingPitches.has(pitch);
+                    const isSounding = combinedActivePitches.has(pitch);
 
                     return (
                       <button
@@ -2924,6 +3601,29 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
               )}
             </div>
           </div>
+
+          {/* Collapsible Interactive Computer-Keyboard Piano Dock */}
+          {pianoModeEnabled && (
+            <PianoKeyboardDock
+              octave={pianoOctave}
+              velocity={pianoVelocity}
+              sustain={pianoSustain}
+              chordMode={chordMode}
+              isRecording={isRecording}
+              activePitches={combinedActivePitches}
+              heldPitches={heldPitches}
+              onOctaveChange={setPianoOctave}
+              onVelocityChange={setPianoVelocity}
+              onSustainChange={setPianoSustain}
+              onChordModeChange={setChordMode}
+              onNoteOn={triggerPianoOn}
+              onNoteOff={triggerPianoOff}
+              onClose={() => {
+                releaseAllLiveKeys(true);
+                setPianoModeEnabled(false);
+              }}
+            />
+          )}
 
           {/* Bottom Tab Bar + Optional Inspector / Events Drawer */}
           <div className="shrink-0 border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
