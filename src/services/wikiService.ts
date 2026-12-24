@@ -505,6 +505,30 @@ export function subscribeNotifications(
   );
 }
 
+/** Real-time monitor of all users' notifications (administrators only). */
+export function subscribeAllNotificationsForAdmin(
+  onData: (items: AppNotification[]) => void
+): Unsubscribe {
+  const path = 'notifications';
+  const q = query(collection(db, path), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: AppNotification[] = [];
+      snap.forEach((d) => {
+        list.push({ id: d.id, ...(d.data() as Omit<AppNotification, 'id'>) });
+      });
+      list.sort((a, b) => {
+        const ta = a.createdAt?.toMillis?.() ?? 0;
+        const tb = b.createdAt?.toMillis?.() ?? 0;
+        return tb - ta;
+      });
+      onData(list);
+    },
+    (error) => handleFirestoreError(error, OperationType.LIST, path)
+  );
+}
+
 let mentionableCache: { items: PublicUser[]; fetchedAt: number } | null = null;
 const publicProfileCache = new Map<string, { item: PublicUser | null; fetchedAt: number }>();
 const PUBLIC_USER_CACHE_TTL_MS = 60_000;
@@ -1130,7 +1154,10 @@ export async function incrementPageView(page: WikiPage): Promise<void> {
 export async function markNotificationRead(notificationId: string): Promise<void> {
   const path = `notifications/${notificationId}`;
   try {
-    await updateDoc(doc(db, path), { read: true });
+    await updateDoc(doc(db, path), {
+      read: true,
+      readAt: serverTimestamp(),
+    });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

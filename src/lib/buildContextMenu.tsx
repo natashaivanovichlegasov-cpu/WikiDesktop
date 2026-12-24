@@ -23,6 +23,7 @@ import {
   MessageSquare,
   Minimize2,
   Moon,
+  Music,
   Newspaper,
   Pencil,
   Printer,
@@ -852,6 +853,11 @@ export function buildContextMenuEntries(deps: ContextMenuBuilderDeps): ContextMe
     label: 'Editor de Imagens',
     icon: <ImageIcon className="h-3.5 w-3.5 text-cyan-500" />,
     onSelect: () => deps.onOpenWindow('paint'),
+  });
+  act({
+    label: 'Editor MIDI (.mid)',
+    icon: <Music className="h-3.5 w-3.5 text-emerald-500" />,
+    onSelect: () => deps.onOpenWindow('midi'),
   });
   sep();
   act({

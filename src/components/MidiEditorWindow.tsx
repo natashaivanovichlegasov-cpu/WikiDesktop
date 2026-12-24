@@ -1,0 +1,2665 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Play,
+  Pause,
+  Square,
+  SkipBack,
+  Repeat,
+  Upload,
+  Download,
+  FilePlus2,
+  Undo2,
+  Redo2,
+  Pencil,
+  MousePointer2,
+  Eraser,
+  Plus,
+  Trash2,
+  Copy,
+  ZoomIn,
+  ZoomOut,
+  Volume2,
+  Music,
+  Drum,
+  Wand2,
+  Eye,
+  EyeOff,
+  ChevronDown,
+  ChevronUp,
+  Layers,
+  ListMusic,
+  Sliders,
+  AlertCircle,
+  Check,
+  Clock,
+} from 'lucide-react';
+import {
+  clampMidiByte,
+  createEmptyProject,
+  createNocturneDemo,
+  DEMO_PROJECTS,
+  encodeMidiFile,
+  formatBarBeatTick,
+  formatDurationClock,
+  GM_DRUM_MAP,
+  GM_INSTRUMENTS,
+  isBlackKey,
+  makeMidiId,
+  midiPitchToName,
+  NOTE_NAMES,
+  parseMidiFile,
+  SCALE_DEFS,
+  ticksPerBar,
+  ticksToSeconds,
+  TRACK_COLORS,
+  type MidiNote,
+  type MidiProject,
+  type MidiTrack,
+} from '../lib/midiCodec';
+import { midiSynth } from '../lib/midiSynth';
+
+interface MidiEditorWindowProps {
+  onDirtyChange?: (dirty: boolean) => void;
+}
+
+type ToolMode = 'pencil' | 'select' | 'eraser';
+type BottomTab = 'velocity' | 'inspector' | 'events';
+
+const STORAGE_KEY = 'wazzima_midi_draft_v1';
+const MIN_PITCH = 24; // C1
+const MAX_PITCH = 96; // C7
+const PITCH_ROWS = MAX_PITCH - MIN_PITCH + 1;
+const KEY_WIDTH = 92;
+const RULER_HEIGHT = 28;
+const ROW_HEIGHT = 18;
+const VEL_HEIGHT = 96;
+const MAX_HISTORY = 50;
+
+const SNAP_OPTIONS: Array<{ label: string; beats: number }> = [
+  { label: '1/1', beats: 4 },
+  { label: '1/2', beats: 2 },
+  { label: '1/4', beats: 1 },
+  { label: '1/8', beats: 0.5 },
+  { label: '1/16', beats: 0.25 },
+  { label: '1/32', beats: 0.125 },
+  { label: '1/8T', beats: 1 / 3 },
+  { label: 'Livre', beats: 0 },
+];
+
+const TIME_SIG_OPTIONS: Array<{ label: string; num: number; denom: number }> = [
+  { label: '4/4', num: 4, denom: 4 },
+  { label: '3/4', num: 3, denom: 4 },
+  { label: '2/4', num: 2, denom: 4 },
+  { label: '6/8', num: 6, denom: 8 },
+  { label: '5/4', num: 5, denom: 4 },
+  { label: '7/8', num: 7, denom: 8 },
+];
+
+function cloneProject(p: MidiProject): MidiProject {
+  return {
+    ...p,
+    tracks: p.tracks.map((t) => ({
+      ...t,
+      notes: t.notes.map((n) => ({ ...n })),
+    })),
+  };
+}
+
+function loadInitialProject(): MidiProject {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as MidiProject;
+      if (parsed && Array.isArray(parsed.tracks) && parsed.tracks.length > 0) {
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore corrupt draft
+  }
+  return createNocturneDemo();
+}
+
+export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
+  const [project, setProject] = useState<MidiProject>(() => loadInitialProject());
+  const [activeTrackId, setActiveTrackId] = useState<string>(() => project.tracks[0]?.id ?? '');
+  const [selectedNoteIds, setSelectedNoteIds] = useState<Set<string>>(() => new Set());
+  const [tool, setTool] = useState<ToolMode>('pencil');
+  const [snapIndex, setSnapIndex] = useState<number>(3); // 1/8
+  const [scaleKey, setScaleKey] = useState<string>('minor');
+  const [scaleRoot, setScaleRoot] = useState<number>(9); // A
+  const [zoomPxPerBeat, setZoomPxPerBeat] = useState<number>(72);
+  const [showGhostNotes, setShowGhostNotes] = useState<boolean>(true);
+  const [metronome, setMetronome] = useState<boolean>(false);
+  const [masterVolume, setMasterVolume] = useState<number>(0.8);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [playheadTick, setPlayheadTick] = useState<number>(0);
+  const [bottomTab, setBottomTab] = useState<BottomTab>('velocity');
+  const [bottomOpen, setBottomOpen] = useState<boolean>(true);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(true);
+  const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
+  const [demoMenuOpen, setDemoMenuOpen] = useState<boolean>(false);
+  const [isDraggingFile, setIsDraggingFile] = useState<boolean>(false);
+  const [statusNotice, setStatusNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [dirty, setDirty] = useState<boolean>(false);
+
+  // Undo/redo stacks
+  const [historyPast, setHistoryPast] = useState<MidiProject[]>([]);
+  const [historyFuture, setHistoryFuture] = useState<MidiProject[]>([]);
+  const clipboardRef = useRef<MidiNote[]>([]);
+
+  // Refs for smooth 60fps canvas & scheduler reads
+  const projectRef = useRef<MidiProject>(project);
+  projectRef.current = project;
+  const activeTrackIdRef = useRef<string>(activeTrackId);
+  activeTrackIdRef.current = activeTrackId;
+  const selectedIdsRef = useRef<Set<string>>(selectedNoteIds);
+  selectedIdsRef.current = selectedNoteIds;
+  const playheadRef = useRef<number>(playheadTick);
+  playheadRef.current = playheadTick;
+  const isPlayingRef = useRef<boolean>(isPlaying);
+  isPlayingRef.current = isPlaying;
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const rulerCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const gridCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const velCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const demoMenuRef = useRef<HTMLDivElement | null>(null);
+
+  // Active mouse interaction state inside piano roll
+  const interactionRef = useRef<{
+    kind: 'none' | 'create' | 'move' | 'resize' | 'erase' | 'marquee' | 'scrub' | 'velocity';
+    startX: number;
+    startY: number;
+    originTick: number;
+    originPitch: number;
+    noteId?: string;
+    initialNotes?: Map<string, MidiNote>;
+    beforeSnapshot?: MidiProject;
+    currentX?: number;
+    currentY?: number;
+    lastAuditionPitch?: number;
+    moved?: boolean;
+  }>({ kind: 'none', startX: 0, startY: 0, originTick: 0, originPitch: 60 });
+
+  const activeTrack: MidiTrack | undefined = useMemo(
+    () => project.tracks.find((t) => t.id === activeTrackId) ?? project.tracks[0],
+    [project.tracks, activeTrackId]
+  );
+
+  // Ensure activeTrackId always points at an existing track
+  useEffect(() => {
+    if (!project.tracks.some((t) => t.id === activeTrackId) && project.tracks[0]) {
+      setActiveTrackId(project.tracks[0].id);
+    }
+  }, [project.tracks, activeTrackId]);
+
+  // Autosave draft to localStorage
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(project));
+      } catch {
+        // storage quota fallback
+      }
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [project]);
+
+  useEffect(() => {
+    onDirtyChange?.(dirty);
+  }, [dirty, onDirtyChange]);
+
+  // Stop audio when unmounting window
+  useEffect(() => {
+    return () => {
+      midiSynth.stop();
+      if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
+
+  // Close demo menu on outside click
+  useEffect(() => {
+    if (!demoMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (demoMenuRef.current && !demoMenuRef.current.contains(e.target as Node)) {
+        setDemoMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [demoMenuOpen]);
+
+  // Sync synth parameters
+  useEffect(() => {
+    midiSynth.setMetronome(metronome);
+  }, [metronome]);
+
+  useEffect(() => {
+    midiSynth.setMasterVolume(masterVolume);
+  }, [masterVolume]);
+
+  // Scroll to middle C (C4) on initial mount
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (scroller) {
+      const c4Row = MAX_PITCH - 60;
+      const targetTop = Math.max(0, c4Row * ROW_HEIGHT - scroller.clientHeight / 2 + ROW_HEIGHT * 2);
+      scroller.scrollTop = targetTop;
+    }
+  }, []);
+
+  const flash = useCallback((kind: 'ok' | 'err', text: string) => {
+    setStatusNotice({ kind, text });
+    window.setTimeout(() => {
+      setStatusNotice((prev) => (prev?.text === text ? null : prev));
+    }, 4000);
+  }, []);
+
+  const pushHistorySnapshot = useCallback((snapshot: MidiProject) => {
+    setHistoryPast((prev) => [...prev.slice(-(MAX_HISTORY - 1)), cloneProject(snapshot)]);
+    setHistoryFuture([]);
+  }, []);
+
+  const commitProject = useCallback(
+    (updater: (prev: MidiProject) => MidiProject, recordHistory = true) => {
+      setProject((prev) => {
+        if (recordHistory) {
+          setHistoryPast((h) => [...h.slice(-(MAX_HISTORY - 1)), cloneProject(prev)]);
+          setHistoryFuture([]);
+        }
+        return updater(prev);
+      });
+      setDirty(true);
+    },
+    []
+  );
+
+  const handleUndo = useCallback(() => {
+    setHistoryPast((past) => {
+      if (past.length === 0) return past;
+      const previous = past[past.length - 1];
+      setHistoryFuture((f) => [cloneProject(projectRef.current), ...f.slice(0, MAX_HISTORY - 1)]);
+      setProject(cloneProject(previous));
+      setSelectedNoteIds(new Set());
+      setDirty(true);
+      return past.slice(0, -1);
+    });
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setHistoryFuture((future) => {
+      if (future.length === 0) return future;
+      const next = future[0];
+      setHistoryPast((p) => [...p.slice(-(MAX_HISTORY - 1)), cloneProject(projectRef.current)]);
+      setProject(cloneProject(next));
+      setSelectedNoteIds(new Set());
+      setDirty(true);
+      return future.slice(1);
+    });
+  }, []);
+
+  // Dimensions
+  const barTicks = ticksPerBar(project);
+  const totalTicks = project.totalBars * barTicks;
+  const totalBeats = totalTicks / Math.max(1, project.ppq);
+  const canvasWidth = Math.max(760, Math.ceil(totalBeats * zoomPxPerBeat));
+  const canvasHeight = PITCH_ROWS * ROW_HEIGHT;
+
+  const snapTicks = useMemo(() => {
+    const opt = SNAP_OPTIONS[snapIndex] ?? SNAP_OPTIONS[3];
+    if (opt.beats <= 0) return 1;
+    return Math.max(1, Math.round(opt.beats * project.ppq));
+  }, [snapIndex, project.ppq]);
+
+  const snapValue = useCallback(
+    (tick: number) => {
+      if (snapTicks <= 1) return Math.max(0, Math.round(tick));
+      return Math.max(0, Math.round(tick / snapTicks) * snapTicks);
+    },
+    [snapTicks]
+  );
+
+  const scalePitchSet = useMemo(() => {
+    const def = SCALE_DEFS[scaleKey] ?? SCALE_DEFS.chromatic;
+    const set = new Set<number>();
+    for (const interval of def.intervals) {
+      set.add((scaleRoot + interval) % 12);
+    }
+    return set;
+  }, [scaleKey, scaleRoot]);
+
+  const totalNotesCount = useMemo(
+    () => project.tracks.reduce((acc, t) => acc + t.notes.length, 0),
+    [project.tracks]
+  );
+
+  // Playback animation loop
+  useEffect(() => {
+    if (!isPlaying) {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      return;
+    }
+
+    const tickLoop = () => {
+      if (!midiSynth.getPlaying()) {
+        setIsPlaying(false);
+        return;
+      }
+      const tick = midiSynth.getCurrentTick();
+      playheadRef.current = tick;
+      setPlayheadTick(tick);
+
+      // Auto-scroll horizontally when playhead approaches right edge
+      const scroller = scrollRef.current;
+      if (scroller) {
+        const px = (tick / projectRef.current.ppq) * zoomPxPerBeat;
+        const left = scroller.scrollLeft;
+        const width = scroller.clientWidth - KEY_WIDTH;
+        if (px > left + width - 48 || px < left) {
+          scroller.scrollLeft = Math.max(0, px - 64);
+        }
+      }
+
+      rafRef.current = requestAnimationFrame(tickLoop);
+    };
+
+    rafRef.current = requestAnimationFrame(tickLoop);
+    return () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+    };
+  }, [isPlaying, zoomPxPerBeat]);
+
+  const handleTogglePlay = useCallback(() => {
+    if (isPlayingRef.current) {
+      const cur = midiSynth.getCurrentTick();
+      midiSynth.stop();
+      setIsPlaying(false);
+      setPlayheadTick(cur);
+    } else {
+      const barTicksNow = ticksPerBar(projectRef.current);
+      const maxTickNow = projectRef.current.totalBars * barTicksNow;
+      const startFrom =
+        playheadRef.current >= maxTickNow - 10 ? 0 : playheadRef.current;
+      setPlayheadTick(startFrom);
+      setIsPlaying(true);
+      midiSynth.start(
+        () => projectRef.current,
+        startFrom,
+        () => {
+          setIsPlaying(false);
+          setPlayheadTick(0);
+        }
+      );
+    }
+  }, []);
+
+  const handleStop = useCallback(() => {
+    midiSynth.stop();
+    setIsPlaying(false);
+    setPlayheadTick(0);
+    if (scrollRef.current) scrollRef.current.scrollLeft = 0;
+  }, []);
+
+  const handleRewind = useCallback(() => {
+    const wasPlaying = isPlayingRef.current;
+    midiSynth.stop();
+    setPlayheadTick(0);
+    if (scrollRef.current) scrollRef.current.scrollLeft = 0;
+    if (wasPlaying) {
+      setIsPlaying(true);
+      midiSynth.start(
+        () => projectRef.current,
+        0,
+        () => {
+          setIsPlaying(false);
+          setPlayheadTick(0);
+        }
+      );
+    }
+  }, []);
+
+  // File Operations
+  const handleNewProject = () => {
+    handleStop();
+    const fresh = createEmptyProject();
+    pushHistorySnapshot(project);
+    setProject(fresh);
+    setActiveTrackId(fresh.tracks[0].id);
+    setSelectedNoteIds(new Set());
+    setDirty(false);
+    flash('ok', 'Novo projeto MIDI criado.');
+  };
+
+  const handleLoadDemo = (demoId: string) => {
+    const entry = DEMO_PROJECTS.find((d) => d.id === demoId);
+    if (!entry) return;
+    handleStop();
+    pushHistorySnapshot(project);
+    const next = entry.create();
+    setProject(next);
+    setActiveTrackId(next.tracks[0].id);
+    setSelectedNoteIds(new Set());
+    setDemoMenuOpen(false);
+    setDirty(false);
+    flash('ok', `Exemplo carregado: ${next.title}`);
+  };
+
+  const importMidiFromFile = useCallback(
+    async (file: File) => {
+      try {
+        if (file.size > 4 * 1024 * 1024) {
+          throw new Error('Arquivo maior que 4 MB.');
+        }
+        const buf = await file.arrayBuffer();
+        const parsed = parseMidiFile(buf, file.name);
+        handleStop();
+        pushHistorySnapshot(projectRef.current);
+        setProject(parsed);
+        setActiveTrackId(parsed.tracks[0]?.id ?? '');
+        setSelectedNoteIds(new Set());
+        setDirty(false);
+        const noteCount = parsed.tracks.reduce((a, t) => a + t.notes.length, 0);
+        flash(
+          'ok',
+          `Importado "${parsed.title}" (${parsed.tracks.length} faixa(s), ${noteCount} notas).`
+        );
+      } catch (err) {
+        flash(
+          'err',
+          err instanceof Error ? err.message : 'Falha ao importar o arquivo MIDI.'
+        );
+      }
+    },
+    [flash, handleStop, pushHistorySnapshot]
+  );
+
+  const handleExportMidi = () => {
+    try {
+      const bytes = encodeMidiFile(project);
+      const buffer = new ArrayBuffer(bytes.byteLength);
+      new Uint8Array(buffer).set(bytes);
+      const blob = new Blob([buffer], { type: 'audio/midi' });
+      const url = URL.createObjectURL(blob);
+      const safeName = (project.title || 'composicao')
+        .toLowerCase()
+        .replace(/[^a-z0-9-_]+/gi, '-')
+        .replace(/^-|-$/g, '') || 'composicao';
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${safeName}.mid`;
+      a.click();
+      URL.revokeObjectURL(url);
+      setDirty(false);
+      flash('ok', `Exportado ${safeName}.mid (${bytes.byteLength} bytes).`);
+    } catch (err) {
+      flash('err', err instanceof Error ? err.message : 'Erro ao exportar .mid.');
+    }
+  };
+
+  // Track operations
+  const handleAddTrack = (isDrum: boolean) => {
+    const usedChannels = new Set(project.tracks.map((t) => t.channel));
+    let ch = isDrum ? 9 : 0;
+    if (!isDrum) {
+      for (let i = 0; i < 16; i++) {
+        if (i !== 9 && !usedChannels.has(i)) {
+          ch = i;
+          break;
+        }
+      }
+    }
+    const newTrack: MidiTrack = {
+      id: makeMidiId('trk'),
+      name: isDrum ? 'Bateria' : `Faixa ${project.tracks.length + 1}`,
+      channel: ch,
+      program: isDrum ? 0 : 0,
+      volume: 100,
+      pan: 64,
+      mute: false,
+      solo: false,
+      color: TRACK_COLORS[project.tracks.length % TRACK_COLORS.length],
+      notes: [],
+    };
+    commitProject((prev) => ({
+      ...prev,
+      tracks: [...prev.tracks, newTrack],
+    }));
+    setActiveTrackId(newTrack.id);
+    setSelectedNoteIds(new Set());
+  };
+
+  const handleDuplicateTrack = (trkId: string) => {
+    const src = project.tracks.find((t) => t.id === trkId);
+    if (!src) return;
+    const copy: MidiTrack = {
+      ...src,
+      id: makeMidiId('trk'),
+      name: `${src.name} (Cópia)`,
+      color: TRACK_COLORS[project.tracks.length % TRACK_COLORS.length],
+      notes: src.notes.map((n) => ({ ...n, id: makeMidiId('note') })),
+    };
+    commitProject((prev) => ({
+      ...prev,
+      tracks: [...prev.tracks, copy],
+    }));
+    setActiveTrackId(copy.id);
+  };
+
+  const handleDeleteTrack = (trkId: string) => {
+    if (project.tracks.length <= 1) {
+      flash('err', 'O projeto precisa ter pelo menos uma faixa.');
+      return;
+    }
+    commitProject((prev) => ({
+      ...prev,
+      tracks: prev.tracks.filter((t) => t.id !== trkId),
+    }));
+    if (activeTrackId === trkId) {
+      const next = project.tracks.find((t) => t.id !== trkId);
+      if (next) setActiveTrackId(next.id);
+    }
+    setSelectedNoteIds(new Set());
+  };
+
+  const updateTrack = (
+    trkId: string,
+    patch: Partial<Omit<MidiTrack, 'id' | 'notes'>>,
+    recordHistory = false
+  ) => {
+    commitProject(
+      (prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) => (t.id === trkId ? { ...t, ...patch } : t)),
+      }),
+      recordHistory
+    );
+  };
+
+  // Musical Editing Transforms (apply to selection or full active track)
+  const mutateActiveNotes = useCallback(
+    (fn: (notes: MidiNote[], selected: Set<string>) => MidiNote[]) => {
+      if (!activeTrack) return;
+      commitProject((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) =>
+          t.id === activeTrack.id
+            ? {
+                ...t,
+                notes: fn(t.notes, selectedIdsRef.current).sort(
+                  (a, b) => a.startTick - b.startTick || a.pitch - b.pitch
+                ),
+              }
+            : t
+        ),
+      }));
+    },
+    [activeTrack, commitProject]
+  );
+
+  const handleQuantize = () => {
+    if (snapTicks <= 1) {
+      flash('err', 'Escolha uma grade fixa (ex.: 1/8 ou 1/16) para quantizar.');
+      return;
+    }
+    mutateActiveNotes((notes, sel) => {
+      const all = sel.size === 0;
+      return notes.map((n) =>
+        all || sel.has(n.id)
+          ? {
+              ...n,
+              startTick: snapValue(n.startTick),
+              durationTicks: Math.max(snapTicks, Math.round(n.durationTicks / snapTicks) * snapTicks),
+            }
+          : n
+      );
+    });
+    flash('ok', `Notas quantizadas na grade ${SNAP_OPTIONS[snapIndex].label}.`);
+  };
+
+  const handleTranspose = (semitones: number) => {
+    mutateActiveNotes((notes, sel) => {
+      const all = sel.size === 0;
+      return notes.map((n) =>
+        all || sel.has(n.id)
+          ? { ...n, pitch: clampMidiByte(n.pitch + semitones, MIN_PITCH, MAX_PITCH) }
+          : n
+      );
+    });
+  };
+
+  const handleClearTrack = () => {
+    if (!activeTrack || activeTrack.notes.length === 0) return;
+    mutateActiveNotes(() => []);
+    setSelectedNoteIds(new Set());
+    flash('ok', `Notas de "${activeTrack.name}" limpas.`);
+  };
+
+  const handleDeleteSelectedNotes = useCallback(() => {
+    if (!activeTrack || selectedIdsRef.current.size === 0) return;
+    const toRemove = new Set(selectedIdsRef.current);
+    mutateActiveNotes((notes) => notes.filter((n) => !toRemove.has(n.id)));
+    setSelectedNoteIds(new Set());
+  }, [activeTrack, mutateActiveNotes]);
+
+  const handleCopyNotes = useCallback(() => {
+    if (!activeTrack || selectedIdsRef.current.size === 0) return;
+    const copied = activeTrack.notes
+      .filter((n) => selectedIdsRef.current.has(n.id))
+      .map((n) => ({ ...n }));
+    clipboardRef.current = copied;
+    flash('ok', `${copied.length} nota(s) copiada(s).`);
+  }, [activeTrack, flash]);
+
+  const handlePasteNotes = useCallback(() => {
+    if (!activeTrack || clipboardRef.current.length === 0) return;
+    const minTick = Math.min(...clipboardRef.current.map((n) => n.startTick));
+    const targetTick = snapValue(playheadRef.current);
+    const newNotes = clipboardRef.current.map((n) => ({
+      ...n,
+      id: makeMidiId('note'),
+      startTick: Math.max(0, targetTick + (n.startTick - minTick)),
+    }));
+    mutateActiveNotes((notes) => [...notes, ...newNotes]);
+    setSelectedNoteIds(new Set(newNotes.map((n) => n.id)));
+    flash('ok', `${newNotes.length} nota(s) colada(s) no cursor.`);
+  }, [activeTrack, flash, mutateActiveNotes, snapValue]);
+
+  const handleSelectAllNotes = useCallback(() => {
+    if (!activeTrack) return;
+    setSelectedNoteIds(new Set(activeTrack.notes.map((n) => n.id)));
+  }, [activeTrack]);
+
+  // Keyboard shortcuts when editor is focused
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (!containerRef.current || !containerRef.current.contains(document.activeElement) && document.activeElement !== document.body) {
+        return;
+      }
+      // Check if this window is on top / visible inside DOM
+      const key = e.key.toLowerCase();
+      if (e.code === 'Space') {
+        e.preventDefault();
+        handleTogglePlay();
+      } else if ((e.ctrlKey || e.metaKey) && key === 'z' && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if ((e.ctrlKey || e.metaKey) && (key === 'y' || (key === 'z' && e.shiftKey))) {
+        e.preventDefault();
+        handleRedo();
+      } else if ((e.ctrlKey || e.metaKey) && key === 'a') {
+        e.preventDefault();
+        handleSelectAllNotes();
+      } else if ((e.ctrlKey || e.metaKey) && key === 'c') {
+        e.preventDefault();
+        handleCopyNotes();
+      } else if ((e.ctrlKey || e.metaKey) && key === 'v') {
+        e.preventDefault();
+        handlePasteNotes();
+      } else if (key === 'delete' || key === 'backspace') {
+        e.preventDefault();
+        handleDeleteSelectedNotes();
+      } else if (key === 'b' || key === 'd') {
+        setTool('pencil');
+      } else if (key === 'v') {
+        setTool('select');
+      } else if (key === 'e') {
+        setTool('eraser');
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    handleCopyNotes,
+    handleDeleteSelectedNotes,
+    handlePasteNotes,
+    handleRedo,
+    handleSelectAllNotes,
+    handleTogglePlay,
+    handleUndo,
+  ]);
+
+  // Helper: coordinates <-> (tick, pitch)
+  const xToTick = useCallback(
+    (x: number) => Math.max(0, (x / zoomPxPerBeat) * project.ppq),
+    [zoomPxPerBeat, project.ppq]
+  );
+  const tickToX = useCallback(
+    (tick: number) => (tick / Math.max(1, project.ppq)) * zoomPxPerBeat,
+    [zoomPxPerBeat, project.ppq]
+  );
+  const yToPitch = useCallback(
+    (y: number) => Math.max(MIN_PITCH, Math.min(MAX_PITCH, MAX_PITCH - Math.floor(y / ROW_HEIGHT))),
+    []
+  );
+  const pitchToY = useCallback((pitch: number) => (MAX_PITCH - pitch) * ROW_HEIGHT, []);
+
+  // ---------------------------------------------------------------------------
+  // Canvas Drawing: Ruler, Piano Roll Grid + Notes, Velocity Lane
+  // ---------------------------------------------------------------------------
+  const drawRuler = useCallback(() => {
+    const canvas = rulerCanvasRef.current;
+    if (!canvas) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== canvasWidth * dpr || canvas.height !== RULER_HEIGHT * dpr) {
+      canvas.width = canvasWidth * dpr;
+      canvas.height = RULER_HEIGHT * dpr;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const isDark = document.documentElement.classList.contains('dark');
+    ctx.fillStyle = isDark ? '#0f172a' : '#f1f5f9';
+    ctx.fillRect(0, 0, canvasWidth, RULER_HEIGHT);
+
+    // Loop highlight region
+    if (project.loopEnabled && project.loopEndBar > project.loopStartBar) {
+      const lx1 = tickToX(project.loopStartBar * barTicks);
+      const lx2 = tickToX(project.loopEndBar * barTicks);
+      ctx.fillStyle = isDark ? 'rgba(56, 189, 248, 0.22)' : 'rgba(2, 132, 199, 0.18)';
+      ctx.fillRect(lx1, 0, Math.max(0, lx2 - lx1), RULER_HEIGHT);
+      ctx.fillStyle = isDark ? '#38bdf8' : '#0284c7';
+      ctx.fillRect(lx1, 0, Math.max(0, lx2 - lx1), 3);
+    }
+
+    const beatsPerBar = project.timeSigNum * (4 / Math.max(1, project.timeSigDenom));
+    ctx.font = '600 10px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textBaseline = 'middle';
+
+    for (let bar = 0; bar <= project.totalBars; bar++) {
+      const x = tickToX(bar * barTicks);
+      ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.45)' : 'rgba(71, 85, 105, 0.45)';
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, 0);
+      ctx.lineTo(x + 0.5, RULER_HEIGHT);
+      ctx.stroke();
+      if (bar < project.totalBars) {
+        ctx.fillStyle = isDark ? '#cbd5e1' : '#334155';
+        ctx.fillText(`${bar + 1}`, x + 5, RULER_HEIGHT / 2 + 1);
+
+        // Beat ticks
+        for (let b = 1; b < Math.floor(beatsPerBar); b++) {
+          const bx = tickToX(bar * barTicks + b * project.ppq);
+          ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.2)' : 'rgba(100, 116, 139, 0.25)';
+          ctx.beginPath();
+          ctx.moveTo(bx + 0.5, RULER_HEIGHT - 8);
+          ctx.lineTo(bx + 0.5, RULER_HEIGHT);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Bottom hairline
+    ctx.strokeStyle = isDark ? '#1e293b' : '#cbd5e1';
+    ctx.beginPath();
+    ctx.moveTo(0, RULER_HEIGHT - 0.5);
+    ctx.lineTo(canvasWidth, RULER_HEIGHT - 0.5);
+    ctx.stroke();
+
+    // Playhead triangle
+    const px = tickToX(playheadTick);
+    ctx.fillStyle = '#f43f5e';
+    ctx.beginPath();
+    ctx.moveTo(px - 6, 0);
+    ctx.lineTo(px + 6, 0);
+    ctx.lineTo(px + 6, 10);
+    ctx.lineTo(px, 17);
+    ctx.lineTo(px - 6, 10);
+    ctx.closePath();
+    ctx.fill();
+  }, [barTicks, canvasWidth, playheadTick, project, tickToX]);
+
+  const drawGrid = useCallback(() => {
+    const canvas = gridCanvasRef.current;
+    if (!canvas) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== canvasWidth * dpr || canvas.height !== canvasHeight * dpr) {
+      canvas.width = canvasWidth * dpr;
+      canvas.height = canvasHeight * dpr;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const isDark = document.documentElement.classList.contains('dark');
+    const isDrumTrack = activeTrack?.channel === 9;
+
+    // 1. Horizontal pitch lanes
+    for (let pitch = MIN_PITCH; pitch <= MAX_PITCH; pitch++) {
+      const y = pitchToY(pitch);
+      const black = isBlackKey(pitch);
+      const inScale = scalePitchSet.has(pitch % 12);
+      const isRoot = !isDrumTrack && scaleKey !== 'chromatic' && pitch % 12 === scaleRoot;
+      const isC = pitch % 12 === 0;
+
+      if (isDrumTrack) {
+        const hasDrumName = Boolean(GM_DRUM_MAP[pitch]);
+        ctx.fillStyle = hasDrumName
+          ? isDark
+            ? '#0f172a'
+            : '#f8fafc'
+          : isDark
+            ? '#090e1a'
+            : '#eef2f6';
+      } else if (isRoot) {
+        ctx.fillStyle = isDark ? 'rgba(56, 189, 248, 0.11)' : 'rgba(2, 132, 199, 0.1)';
+      } else if (scaleKey !== 'chromatic' && inScale) {
+        ctx.fillStyle = isDark
+          ? black
+            ? '#0d1526'
+            : '#131d31'
+          : black
+            ? '#f1f5f9'
+            : '#ffffff';
+      } else if (black) {
+        ctx.fillStyle = isDark ? '#090e1a' : '#e8edf3';
+      } else {
+        ctx.fillStyle = isDark ? '#0e1628' : '#f8fafc';
+      }
+      ctx.fillRect(0, y, canvasWidth, ROW_HEIGHT);
+
+      // Row divider
+      ctx.strokeStyle = isC
+        ? isDark
+          ? 'rgba(148, 163, 184, 0.3)'
+          : 'rgba(71, 85, 105, 0.28)'
+        : isDark
+          ? 'rgba(148, 163, 184, 0.08)'
+          : 'rgba(148, 163, 184, 0.22)';
+      ctx.beginPath();
+      ctx.moveTo(0, y + ROW_HEIGHT - 0.5);
+      ctx.lineTo(canvasWidth, y + ROW_HEIGHT - 0.5);
+      ctx.stroke();
+    }
+
+    // 2. Vertical time grid lines
+    const subStepTicks =
+      snapTicks > 1 ? snapTicks : Math.round(project.ppq / 4);
+    const showSubdivisions = tickToX(subStepTicks) >= 12;
+
+    if (showSubdivisions) {
+      ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.07)' : 'rgba(100, 116, 139, 0.12)';
+      ctx.beginPath();
+      for (let t = 0; t <= totalTicks; t += subStepTicks) {
+        const x = Math.round(tickToX(t)) + 0.5;
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, canvasHeight);
+      }
+      ctx.stroke();
+    }
+
+    // Beat lines
+    ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.16)' : 'rgba(100, 116, 139, 0.22)';
+    ctx.beginPath();
+    for (let t = 0; t <= totalTicks; t += project.ppq) {
+      const x = Math.round(tickToX(t)) + 0.5;
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, canvasHeight);
+    }
+    ctx.stroke();
+
+    // Bar lines
+    ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.36)' : 'rgba(51, 65, 85, 0.35)';
+    ctx.beginPath();
+    for (let bar = 0; bar <= project.totalBars; bar++) {
+      const x = Math.round(tickToX(bar * barTicks)) + 0.5;
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, canvasHeight);
+    }
+    ctx.stroke();
+
+    // Dim outside loop region
+    if (project.loopEnabled && project.loopEndBar > project.loopStartBar) {
+      const lx1 = tickToX(project.loopStartBar * barTicks);
+      const lx2 = tickToX(project.loopEndBar * barTicks);
+      ctx.fillStyle = isDark ? 'rgba(2, 6, 23, 0.35)' : 'rgba(148, 163, 184, 0.18)';
+      if (lx1 > 0) ctx.fillRect(0, 0, lx1, canvasHeight);
+      if (lx2 < canvasWidth) ctx.fillRect(lx2, 0, canvasWidth - lx2, canvasHeight);
+    }
+
+    // 3. Ghost notes from other visible tracks
+    if (showGhostNotes) {
+      for (const trk of project.tracks) {
+        if (trk.id === activeTrack?.id || trk.mute) continue;
+        ctx.fillStyle = isDark ? 'rgba(148, 163, 184, 0.18)' : 'rgba(100, 116, 139, 0.22)';
+        for (const n of trk.notes) {
+          if (n.pitch < MIN_PITCH || n.pitch > MAX_PITCH) continue;
+          const x = tickToX(n.startTick);
+          const w = Math.max(4, tickToX(n.durationTicks) - 1);
+          const y = pitchToY(n.pitch) + 2;
+          ctx.fillRect(x, y, w, ROW_HEIGHT - 4);
+        }
+      }
+    }
+
+    // 4. Active track notes
+    if (activeTrack) {
+      ctx.font = '600 10px ui-sans-serif, system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+
+      for (const n of activeTrack.notes) {
+        if (n.pitch < MIN_PITCH || n.pitch > MAX_PITCH) continue;
+        const x = tickToX(n.startTick);
+        const w = Math.max(6, tickToX(n.durationTicks) - 1);
+        const y = pitchToY(n.pitch) + 1;
+        const h = ROW_HEIGHT - 2;
+        const isSel = selectedNoteIds.has(n.id);
+        const alpha = 0.48 + (n.velocity / 127) * 0.52;
+
+        ctx.save();
+        ctx.globalAlpha = isSel ? 1 : alpha;
+        ctx.fillStyle = activeTrack.color;
+        ctx.beginPath();
+        ctx.roundRect(x, y, w, h, 3);
+        ctx.fill();
+
+        // Velocity brightness bar along bottom
+        ctx.fillStyle = 'rgba(0,0,0,0.22)';
+        ctx.fillRect(x + 1, y + h - 3, Math.max(0, w - 2), 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.55)';
+        ctx.fillRect(x + 1, y + h - 3, Math.max(0, (w - 2) * (n.velocity / 127)), 2);
+
+        ctx.globalAlpha = 1;
+        ctx.lineWidth = isSel ? 1.8 : 1;
+        ctx.strokeStyle = isSel ? '#ffffff' : 'rgba(15, 23, 42, 0.55)';
+        ctx.beginPath();
+        ctx.roundRect(x + 0.5, y + 0.5, Math.max(1, w - 1), h - 1, 3);
+        ctx.stroke();
+
+        // Label inside wider notes
+        if (w >= 30) {
+          const label = isDrumTrack
+            ? (GM_DRUM_MAP[n.pitch] || midiPitchToName(n.pitch)).slice(0, 10)
+            : midiPitchToName(n.pitch);
+          ctx.fillStyle = '#0f172a';
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(x + 3, y, w - 8, h);
+          ctx.clip();
+          ctx.fillText(label, x + 4, y + h / 2 - 0.5);
+          ctx.restore();
+        }
+        ctx.restore();
+      }
+    }
+
+    // 5. Marquee selection box
+    const inter = interactionRef.current;
+    if (
+      inter.kind === 'marquee' &&
+      inter.currentX !== undefined &&
+      inter.currentY !== undefined
+    ) {
+      const rx = Math.min(inter.startX, inter.currentX);
+      const ry = Math.min(inter.startY, inter.currentY);
+      const rw = Math.abs(inter.currentX - inter.startX);
+      const rh = Math.abs(inter.currentY - inter.startY);
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1;
+      ctx.fillRect(rx, ry, rw, rh);
+      ctx.strokeRect(rx + 0.5, ry + 0.5, rw, rh);
+    }
+
+    // 6. Playhead line
+    const px = tickToX(playheadTick);
+    ctx.strokeStyle = '#f43f5e';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, canvasHeight);
+    ctx.stroke();
+  }, [
+    activeTrack,
+    barTicks,
+    canvasHeight,
+    canvasWidth,
+    pitchToY,
+    playheadTick,
+    project,
+    scaleKey,
+    scalePitchSet,
+    scaleRoot,
+    selectedNoteIds,
+    showGhostNotes,
+    snapTicks,
+    tickToX,
+    totalTicks,
+  ]);
+
+  const drawVelocity = useCallback(() => {
+    const canvas = velCanvasRef.current;
+    if (!canvas || !bottomOpen || bottomTab !== 'velocity') return;
+    const dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== canvasWidth * dpr || canvas.height !== VEL_HEIGHT * dpr) {
+      canvas.width = canvasWidth * dpr;
+      canvas.height = VEL_HEIGHT * dpr;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const isDark = document.documentElement.classList.contains('dark');
+    ctx.fillStyle = isDark ? '#0b1220' : '#f8fafc';
+    ctx.fillRect(0, 0, canvasWidth, VEL_HEIGHT);
+
+    // Horizontal reference lines (25%, 50%, 75%)
+    ctx.strokeStyle = isDark ? 'rgba(148,163,184,0.1)' : 'rgba(100,116,139,0.18)';
+    for (const frac of [0.25, 0.5, 0.75]) {
+      const y = Math.round(VEL_HEIGHT * frac) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(canvasWidth, y);
+      ctx.stroke();
+    }
+
+    // Bar lines
+    ctx.strokeStyle = isDark ? 'rgba(148,163,184,0.22)' : 'rgba(100,116,139,0.25)';
+    for (let bar = 0; bar <= project.totalBars; bar++) {
+      const x = Math.round(tickToX(bar * barTicks)) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, VEL_HEIGHT);
+      ctx.stroke();
+    }
+
+    if (activeTrack) {
+      for (const n of activeTrack.notes) {
+        const x = tickToX(n.startTick);
+        const barH = Math.max(4, (n.velocity / 127) * (VEL_HEIGHT - 10));
+        const y = VEL_HEIGHT - barH;
+        const isSel = selectedNoteIds.has(n.id);
+        ctx.fillStyle = isSel ? '#ffffff' : activeTrack.color;
+        ctx.fillRect(x - 1, y, 7, barH);
+        ctx.strokeStyle = isSel ? activeTrack.color : 'rgba(15,23,42,0.5)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x - 1, y, 7, barH);
+      }
+    }
+
+    // Playhead
+    const px = tickToX(playheadTick);
+    ctx.strokeStyle = '#f43f5e';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(px, 0);
+    ctx.lineTo(px, VEL_HEIGHT);
+    ctx.stroke();
+  }, [
+    activeTrack,
+    barTicks,
+    bottomOpen,
+    bottomTab,
+    canvasWidth,
+    playheadTick,
+    project.totalBars,
+    selectedNoteIds,
+    tickToX,
+  ]);
+
+  useEffect(() => {
+    drawRuler();
+    drawGrid();
+    drawVelocity();
+  }, [drawRuler, drawGrid, drawVelocity]);
+
+  // ---------------------------------------------------------------------------
+  // Piano Roll Pointer Handlers
+  // ---------------------------------------------------------------------------
+  const findNoteAt = (x: number, y: number): { note: MidiNote; nearRightEdge: boolean } | null => {
+    if (!activeTrack) return null;
+    for (let i = activeTrack.notes.length - 1; i >= 0; i--) {
+      const n = activeTrack.notes[i];
+      if (n.pitch < MIN_PITCH || n.pitch > MAX_PITCH) continue;
+      const nx = tickToX(n.startTick);
+      const nw = Math.max(8, tickToX(n.durationTicks) - 1);
+      const ny = pitchToY(n.pitch) + 1;
+      const nh = ROW_HEIGHT - 2;
+      if (x >= nx && x <= nx + nw && y >= ny && y <= ny + nh) {
+        return { note: n, nearRightEdge: x >= nx + nw - 7 };
+      }
+    }
+    return null;
+  };
+
+  const handleRulerPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = Math.max(0, e.clientX - rect.left);
+    const tick = Math.min(totalTicks, snapValue(xToTick(x)));
+    interactionRef.current = { kind: 'scrub', startX: x, startY: 0, originTick: tick, originPitch: 60 };
+    setPlayheadTick(tick);
+    if (isPlayingRef.current) {
+      midiSynth.start(
+        () => projectRef.current,
+        tick,
+        () => {
+          setIsPlaying(false);
+          setPlayheadTick(0);
+        }
+      );
+    }
+  };
+
+  const handleRulerPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (interactionRef.current.kind !== 'scrub') return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = Math.max(0, e.clientX - rect.left);
+    const tick = Math.min(totalTicks, snapValue(xToTick(x)));
+    setPlayheadTick(tick);
+  };
+
+  const handleRulerPointerUp = () => {
+    if (interactionRef.current.kind === 'scrub') {
+      if (isPlayingRef.current) {
+        midiSynth.start(
+          () => projectRef.current,
+          playheadRef.current,
+          () => {
+            setIsPlaying(false);
+            setPlayheadTick(0);
+          }
+        );
+      }
+      interactionRef.current = { kind: 'none', startX: 0, startY: 0, originTick: 0, originPitch: 60 };
+    }
+  };
+
+  const handleGridPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!activeTrack) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    const pitch = yToPitch(y);
+    const tick = xToTick(x);
+    const hit = findNoteAt(x, y);
+
+    // Right click always deletes note under cursor
+    if (e.button === 2) {
+      if (hit) {
+        mutateActiveNotes((notes) => notes.filter((n) => n.id !== hit.note.id));
+        setSelectedNoteIds((prev) => {
+          const next = new Set(prev);
+          next.delete(hit.note.id);
+          return next;
+        });
+      }
+      return;
+    }
+
+    e.currentTarget.setPointerCapture(e.pointerId);
+
+    // Eraser tool
+    if (tool === 'eraser') {
+      const before = cloneProject(projectRef.current);
+      interactionRef.current = {
+        kind: 'erase',
+        startX: x,
+        startY: y,
+        originTick: tick,
+        originPitch: pitch,
+        beforeSnapshot: before,
+        moved: false,
+      };
+      if (hit) {
+        interactionRef.current.moved = true;
+        setProject((prev) => ({
+          ...prev,
+          tracks: prev.tracks.map((t) =>
+            t.id === activeTrack.id
+              ? { ...t, notes: t.notes.filter((n) => n.id !== hit.note.id) }
+              : t
+          ),
+        }));
+        setDirty(true);
+      }
+      return;
+    }
+
+    // Clicked an existing note
+    if (hit) {
+      const before = cloneProject(projectRef.current);
+      let nextSelection = new Set(selectedNoteIds);
+      if (e.shiftKey) {
+        if (nextSelection.has(hit.note.id)) nextSelection.delete(hit.note.id);
+        else nextSelection.add(hit.note.id);
+      } else if (!nextSelection.has(hit.note.id)) {
+        nextSelection = new Set([hit.note.id]);
+      }
+      setSelectedNoteIds(nextSelection);
+
+      midiSynth.previewNote(
+        activeTrack.channel,
+        activeTrack.program,
+        hit.note.pitch,
+        hit.note.velocity,
+        0.22,
+        activeTrack.volume,
+        activeTrack.pan
+      );
+
+      const initialNotes = new Map<string, MidiNote>();
+      for (const n of activeTrack.notes) {
+        if (nextSelection.has(n.id)) initialNotes.set(n.id, { ...n });
+      }
+
+      interactionRef.current = {
+        kind: hit.nearRightEdge ? 'resize' : 'move',
+        startX: x,
+        startY: y,
+        originTick: tick,
+        originPitch: pitch,
+        noteId: hit.note.id,
+        initialNotes,
+        beforeSnapshot: before,
+        lastAuditionPitch: hit.note.pitch,
+        moved: false,
+      };
+      return;
+    }
+
+    // Empty grid click
+    if (tool === 'select') {
+      if (!e.shiftKey) setSelectedNoteIds(new Set());
+      interactionRef.current = {
+        kind: 'marquee',
+        startX: x,
+        startY: y,
+        currentX: x,
+        currentY: y,
+        originTick: tick,
+        originPitch: pitch,
+      };
+      return;
+    }
+
+    // Pencil: create new note
+    const snappedStart = snapValue(tick);
+    const defaultDur = Math.max(snapTicks > 1 ? snapTicks : Math.round(project.ppq / 2), Math.round(project.ppq / 8));
+    const newNote: MidiNote = {
+      id: makeMidiId('note'),
+      pitch,
+      startTick: snappedStart,
+      durationTicks: defaultDur,
+      velocity: 96,
+    };
+    const before = cloneProject(projectRef.current);
+    midiSynth.previewNote(
+      activeTrack.channel,
+      activeTrack.program,
+      pitch,
+      96,
+      0.24,
+      activeTrack.volume,
+      activeTrack.pan
+    );
+    setProject((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((t) =>
+        t.id === activeTrack.id ? { ...t, notes: [...t.notes, newNote] } : t
+      ),
+    }));
+    setSelectedNoteIds(new Set([newNote.id]));
+    setDirty(true);
+
+    interactionRef.current = {
+      kind: 'create',
+      startX: x,
+      startY: y,
+      originTick: snappedStart,
+      originPitch: pitch,
+      noteId: newNote.id,
+      beforeSnapshot: before,
+      moved: true,
+    };
+  };
+
+  const handleGridPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const inter = interactionRef.current;
+    if (!activeTrack) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const x = Math.max(0, e.clientX - rect.left);
+    const y = Math.max(0, Math.min(canvasHeight - 1, e.clientY - rect.top));
+
+    if (inter.kind === 'none') {
+      const hit = findNoteAt(x, y);
+      if (tool === 'eraser') e.currentTarget.style.cursor = 'crosshair';
+      else if (hit?.nearRightEdge) e.currentTarget.style.cursor = 'ew-resize';
+      else if (hit) e.currentTarget.style.cursor = 'grab';
+      else if (tool === 'select') e.currentTarget.style.cursor = 'default';
+      else e.currentTarget.style.cursor = 'cell';
+      return;
+    }
+
+    if (inter.kind === 'erase') {
+      const hit = findNoteAt(x, y);
+      if (hit) {
+        inter.moved = true;
+        setProject((prev) => ({
+          ...prev,
+          tracks: prev.tracks.map((t) =>
+            t.id === activeTrack.id
+              ? { ...t, notes: t.notes.filter((n) => n.id !== hit.note.id) }
+              : t
+          ),
+        }));
+        setDirty(true);
+      }
+      return;
+    }
+
+    if (inter.kind === 'create' && inter.noteId) {
+      const curTick = snapValue(xToTick(x));
+      const minDur = Math.max(snapTicks > 1 ? snapTicks : 60, 60);
+      const nextDur = Math.max(minDur, curTick - inter.originTick);
+      setProject((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) =>
+          t.id === activeTrack.id
+            ? {
+                ...t,
+                notes: t.notes.map((n) =>
+                  n.id === inter.noteId ? { ...n, durationTicks: nextDur } : n
+                ),
+              }
+            : t
+        ),
+      }));
+      return;
+    }
+
+    if (inter.kind === 'move' && inter.initialNotes) {
+      const deltaTickRaw = xToTick(x) - inter.originTick;
+      const deltaTick =
+        snapTicks > 1 ? Math.round(deltaTickRaw / snapTicks) * snapTicks : Math.round(deltaTickRaw);
+      const deltaPitch = yToPitch(y) - inter.originPitch;
+      if (deltaTick !== 0 || deltaPitch !== 0) inter.moved = true;
+
+      const leader = inter.noteId ? inter.initialNotes.get(inter.noteId) : undefined;
+      if (leader) {
+        const nextPitch = clampMidiByte(leader.pitch + deltaPitch, MIN_PITCH, MAX_PITCH);
+        if (nextPitch !== inter.lastAuditionPitch) {
+          inter.lastAuditionPitch = nextPitch;
+          midiSynth.previewNote(
+            activeTrack.channel,
+            activeTrack.program,
+            nextPitch,
+            leader.velocity,
+            0.16,
+            activeTrack.volume,
+            activeTrack.pan
+          );
+        }
+      }
+
+      setProject((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) =>
+          t.id === activeTrack.id
+            ? {
+                ...t,
+                notes: t.notes.map((n) => {
+                  const orig = inter.initialNotes!.get(n.id);
+                  if (!orig) return n;
+                  return {
+                    ...n,
+                    startTick: Math.max(0, orig.startTick + deltaTick),
+                    pitch: clampMidiByte(orig.pitch + deltaPitch, MIN_PITCH, MAX_PITCH),
+                  };
+                }),
+              }
+            : t
+        ),
+      }));
+      setDirty(true);
+      return;
+    }
+
+    if (inter.kind === 'resize' && inter.initialNotes) {
+      const deltaTickRaw = xToTick(x) - inter.originTick;
+      const deltaTick =
+        snapTicks > 1 ? Math.round(deltaTickRaw / snapTicks) * snapTicks : Math.round(deltaTickRaw);
+      if (deltaTick !== 0) inter.moved = true;
+      const minDur = Math.max(snapTicks > 1 ? snapTicks : 60, 60);
+
+      setProject((prev) => ({
+        ...prev,
+        tracks: prev.tracks.map((t) =>
+          t.id === activeTrack.id
+            ? {
+                ...t,
+                notes: t.notes.map((n) => {
+                  const orig = inter.initialNotes!.get(n.id);
+                  if (!orig) return n;
+                  return { ...n, durationTicks: Math.max(minDur, orig.durationTicks + deltaTick) };
+                }),
+              }
+            : t
+        ),
+      }));
+      setDirty(true);
+      return;
+    }
+
+    if (inter.kind === 'marquee') {
+      inter.currentX = x;
+      inter.currentY = y;
+      const rx1 = Math.min(inter.startX, x);
+      const ry1 = Math.min(inter.startY, y);
+      const rx2 = Math.max(inter.startX, x);
+      const ry2 = Math.max(inter.startY, y);
+      const hits = new Set<string>();
+      for (const n of activeTrack.notes) {
+        const nx1 = tickToX(n.startTick);
+        const nx2 = nx1 + Math.max(6, tickToX(n.durationTicks));
+        const ny1 = pitchToY(n.pitch);
+        const ny2 = ny1 + ROW_HEIGHT;
+        if (nx2 >= rx1 && nx1 <= rx2 && ny2 >= ry1 && ny1 <= ry2) {
+          hits.add(n.id);
+        }
+      }
+      setSelectedNoteIds(hits);
+      drawGrid();
+    }
+  };
+
+  const handleGridPointerUp = () => {
+    const inter = interactionRef.current;
+    if (inter.beforeSnapshot && inter.moved) {
+      pushHistorySnapshot(inter.beforeSnapshot);
+    }
+    interactionRef.current = { kind: 'none', startX: 0, startY: 0, originTick: 0, originPitch: 60 };
+    drawGrid();
+  };
+
+  // Velocity lane pointer handlers
+  const applyVelocityAt = (clientX: number, clientY: number, rect: DOMRect) => {
+    if (!activeTrack) return;
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    const nextVel = clampMidiByte(Math.round((1 - y / VEL_HEIGHT) * 127), 1, 127);
+    let updated = false;
+    setProject((prev) => ({
+      ...prev,
+      tracks: prev.tracks.map((t) => {
+        if (t.id !== activeTrack.id) return t;
+        return {
+          ...t,
+          notes: t.notes.map((n) => {
+            const nx = tickToX(n.startTick);
+            if (Math.abs(nx - x) <= 10 && (selectedNoteIds.size === 0 || selectedNoteIds.has(n.id))) {
+              updated = true;
+              return { ...n, velocity: nextVel };
+            }
+            return n;
+          }),
+        };
+      }),
+    }));
+    if (updated) {
+      interactionRef.current.moved = true;
+      setDirty(true);
+    }
+  };
+
+  const handleVelPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const rect = e.currentTarget.getBoundingClientRect();
+    interactionRef.current = {
+      kind: 'velocity',
+      startX: 0,
+      startY: 0,
+      originTick: 0,
+      originPitch: 60,
+      beforeSnapshot: cloneProject(projectRef.current),
+      moved: false,
+    };
+    applyVelocityAt(e.clientX, e.clientY, rect);
+  };
+
+  const handleVelPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (interactionRef.current.kind !== 'velocity') return;
+    applyVelocityAt(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect());
+  };
+
+  const handleVelPointerUp = () => {
+    if (interactionRef.current.kind === 'velocity') {
+      if (interactionRef.current.beforeSnapshot && interactionRef.current.moved) {
+        pushHistorySnapshot(interactionRef.current.beforeSnapshot);
+      }
+      interactionRef.current = { kind: 'none', startX: 0, startY: 0, originTick: 0, originPitch: 60 };
+    }
+  };
+
+  // Drag & Drop .mid files anywhere on editor
+  const handleDragOver = (e: React.DragEvent) => {
+    if (e.dataTransfer.types.includes('Files')) {
+      e.preventDefault();
+      setIsDraggingFile(true);
+    }
+  };
+  const handleDragLeave = (e: React.DragEvent) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+      setIsDraggingFile(false);
+    }
+  };
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDraggingFile(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) void importMidiFromFile(file);
+  };
+
+  // Single selected note for inspector
+  const singleSelectedNote = useMemo(() => {
+    if (!activeTrack || selectedNoteIds.size !== 1) return null;
+    const id = Array.from(selectedNoteIds)[0];
+    return activeTrack.notes.find((n) => n.id === id) ?? null;
+  }, [activeTrack, selectedNoteIds]);
+
+  const sortedActiveNotes = useMemo(() => {
+    if (!activeTrack) return [];
+    return [...activeTrack.notes].sort((a, b) => a.startTick - b.startTick || a.pitch - b.pitch);
+  }, [activeTrack]);
+
+  const totalDurationSec = ticksToSeconds(totalTicks, project.bpm, project.ppq);
+  const currentSec = ticksToSeconds(playheadTick, project.bpm, project.ppq);
+  const isDrumActive = activeTrack?.channel === 9;
+
+  return (
+    <div
+      ref={containerRef}
+      tabIndex={-1}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className="relative flex h-full flex-col bg-slate-50 text-slate-900 outline-none dark:bg-[#0b1220] dark:text-slate-100"
+    >
+      {/* Drag & drop overlay */}
+      {isDraggingFile && (
+        <div className="pointer-events-none absolute inset-0 z-50 flex flex-col items-center justify-center bg-sky-950/75 text-white backdrop-blur-sm">
+          <Upload className="h-10 w-10 text-sky-300" />
+          <p className="mt-2 text-sm font-semibold">Solte seu arquivo .mid ou .midi para importar</p>
+        </div>
+      )}
+
+      {/* Hidden file input */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".mid,.midi,audio/midi,audio/x-midi"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) void importMidiFromFile(f);
+          e.target.value = '';
+        }}
+      />
+
+      {/* Row 1: File & Transport Bar */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2 dark:border-slate-800 dark:bg-slate-900/90">
+        {/* Left: File actions + Project title */}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleNewProject}
+            title="Novo projeto MIDI"
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          >
+            <FilePlus2 className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Novo</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            title="Abrir arquivo .mid ou .midi"
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          >
+            <Upload className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Abrir .mid</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleExportMidi}
+            title="Baixar arquivo MIDI padrão (.mid)"
+            className="inline-flex items-center gap-1 rounded-md bg-sky-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-500 whitespace-nowrap shrink-0"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Salvar .mid</span>
+          </button>
+
+          <div ref={demoMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setDemoMenuOpen((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <Music className="h-3.5 w-3.5 text-sky-500" />
+              <span className="hidden md:inline">Exemplos</span>
+              <ChevronDown className="h-3 w-3" />
+            </button>
+            {demoMenuOpen && (
+              <div className="absolute left-0 top-full z-40 mt-1 w-64 rounded-lg border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                {DEMO_PROJECTS.map((demo) => (
+                  <button
+                    key={demo.id}
+                    type="button"
+                    onClick={() => handleLoadDemo(demo.id)}
+                    className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <Music className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+                    <span className="truncate">{demo.label}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="mx-1 h-4 w-px bg-slate-200 dark:bg-slate-700" />
+
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={historyPast.length === 0}
+            title="Desfazer (Ctrl+Z)"
+            className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleRedo}
+            disabled={historyFuture.length === 0}
+            title="Refazer (Ctrl+Y)"
+            className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <Redo2 className="h-3.5 w-3.5" />
+          </button>
+
+          <input
+            type="text"
+            value={project.title}
+            onChange={(e) => commitProject((p) => ({ ...p, title: e.target.value }), false)}
+            aria-label="Título do projeto MIDI"
+            className="ml-1 hidden w-36 rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-xs font-semibold hover:border-slate-200 focus:border-sky-500 focus:bg-white focus:outline-none lg:block dark:hover:border-slate-700 dark:focus:bg-slate-800"
+          />
+        </div>
+
+        {/* Center: Transport */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleRewind}
+            title="Voltar ao início"
+            className="rounded-md border border-slate-200 bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          >
+            <SkipBack className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={handleTogglePlay}
+            title={isPlaying ? 'Pausar (Espaço)' : 'Reproduzir (Espaço)'}
+            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-semibold text-white transition-colors ${
+              isPlaying
+                ? 'bg-amber-600 hover:bg-amber-500'
+                : 'bg-emerald-600 hover:bg-emerald-500'
+            }`}
+          >
+            {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+            <span className="hidden sm:inline">{isPlaying ? 'Pausar' : 'Tocar'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleStop}
+            title="Parar"
+            className="rounded-md border border-slate-200 bg-slate-100 p-1.5 text-slate-700 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          >
+            <Square className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => commitProject((p) => ({ ...p, loopEnabled: !p.loopEnabled }), false)}
+            title="Alternar repetição (Loop)"
+            className={`rounded-md border p-1.5 transition-colors ${
+              project.loopEnabled
+                ? 'border-sky-500/60 bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
+            }`}
+          >
+            <Repeat className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMetronome((v) => !v)}
+            title="Alternar metrônomo"
+            className={`rounded-md border p-1.5 transition-colors ${
+              metronome
+                ? 'border-amber-500/60 bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
+            }`}
+          >
+            <Clock className="h-3.5 w-3.5" />
+          </button>
+
+          {/* Numeric position display */}
+          <div className="ml-1 flex items-center gap-2 rounded-md border border-slate-200 bg-slate-100 px-2.5 py-1 font-mono-wiki text-xs tabular-nums dark:border-slate-700 dark:bg-slate-950">
+            <span className="font-semibold text-slate-900 dark:text-sky-300">
+              {formatBarBeatTick(playheadTick, project.ppq, project.timeSigNum, project.timeSigDenom)}
+            </span>
+            <span className="text-slate-400">·</span>
+            <span className="text-slate-600 dark:text-slate-400">
+              {formatDurationClock(currentSec)} / {formatDurationClock(totalDurationSec)}
+            </span>
+          </div>
+        </div>
+
+        {/* Right: Tempo, Time Sig, Bars, Master Volume */}
+        <div className="flex items-center gap-2 text-xs">
+          <label className="flex items-center gap-1 text-slate-600 dark:text-slate-400">
+            <span>BPM</span>
+            <input
+              type="number"
+              min={40}
+              max={240}
+              value={project.bpm}
+              onChange={(e) => {
+                const v = Math.max(40, Math.min(240, Number(e.target.value) || 120));
+                commitProject((p) => ({ ...p, bpm: v }), false);
+              }}
+              className="w-14 rounded-md border border-slate-200 bg-white px-1.5 py-1 text-center font-mono-wiki text-xs tabular-nums focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            />
+          </label>
+
+          <select
+            aria-label="Compasso"
+            value={`${project.timeSigNum}/${project.timeSigDenom}`}
+            onChange={(e) => {
+              const found = TIME_SIG_OPTIONS.find((o) => o.label === e.target.value);
+              if (found) {
+                commitProject((p) => ({ ...p, timeSigNum: found.num, timeSigDenom: found.denom }), false);
+              }
+            }}
+            className="rounded-md border border-slate-200 bg-white px-1.5 py-1 font-mono-wiki text-xs tabular-nums focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+          >
+            {TIME_SIG_OPTIONS.map((o) => (
+              <option key={o.label} value={o.label}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+
+          <label className="hidden items-center gap-1 text-slate-600 xl:flex dark:text-slate-400">
+            <span>Compassos</span>
+            <input
+              type="number"
+              min={1}
+              max={128}
+              value={project.totalBars}
+              onChange={(e) => {
+                const v = Math.max(1, Math.min(128, Number(e.target.value) || 4));
+                commitProject(
+                  (p) => ({
+                    ...p,
+                    totalBars: v,
+                    loopEndBar: Math.min(v, Math.max(1, p.loopEndBar)),
+                  }),
+                  false
+                );
+              }}
+              className="w-12 rounded-md border border-slate-200 bg-white px-1 py-1 text-center font-mono-wiki text-xs tabular-nums focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            />
+          </label>
+
+          <div className="hidden items-center gap-1.5 md:flex">
+            <Volume2 className="h-3.5 w-3.5 text-slate-500" />
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.02}
+              value={masterVolume}
+              onChange={(e) => setMasterVolume(Number(e.target.value))}
+              aria-label="Volume principal"
+              className="h-1.5 w-16 cursor-pointer accent-sky-500"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Row 2: Tools, Grid, Scale, Transform Bar */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-100/80 px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-950/70">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen((v) => !v)}
+            title="Alternar painel de faixas"
+            className={`rounded-md border p-1 transition-colors ${
+              sidebarOpen
+                ? 'border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-300'
+                : 'border-slate-200 bg-white text-slate-500 dark:border-slate-700 dark:bg-slate-800'
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" />
+          </button>
+
+          {/* Tool selector */}
+          <div className="flex items-center rounded-md border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-900">
+            {(
+              [
+                ['pencil', 'Lápis (B)', Pencil],
+                ['select', 'Selecionar (V)', MousePointer2],
+                ['eraser', 'Borracha (E)', Eraser],
+              ] as const
+            ).map(([id, title, Icon]) => (
+              <button
+                key={id}
+                type="button"
+                title={title}
+                onClick={() => setTool(id)}
+                className={`rounded p-1 transition-colors ${
+                  tool === id
+                    ? 'bg-sky-600 text-white'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+              </button>
+            ))}
+          </div>
+
+          {/* Grid / Snap */}
+          <label className="flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-400">
+            <span>Grade</span>
+            <select
+              value={snapIndex}
+              onChange={(e) => setSnapIndex(Number(e.target.value))}
+              className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 font-mono-wiki text-[11px] focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              {SNAP_OPTIONS.map((o, idx) => (
+                <option key={o.label} value={idx}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {/* Scale highlight */}
+          <label className="flex items-center gap-1 text-[11px] text-slate-600 dark:text-slate-400">
+            <span>Escala</span>
+            <select
+              value={scaleRoot}
+              onChange={(e) => setScaleRoot(Number(e.target.value))}
+              className="rounded-md border border-slate-200 bg-white px-1 py-0.5 font-mono-wiki text-[11px] focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              {NOTE_NAMES.map((name, idx) => (
+                <option key={name} value={idx}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            <select
+              value={scaleKey}
+              onChange={(e) => setScaleKey(e.target.value)}
+              className="rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            >
+              {Object.entries(SCALE_DEFS).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v.label}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          {/* Quick editing transforms */}
+          <div className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-slate-700" />
+
+          <button
+            type="button"
+            onClick={handleQuantize}
+            title="Alinhar notas à grade selecionada"
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          >
+            <Wand2 className="h-3 w-3 text-sky-500" />
+            Quantizar
+          </button>
+
+          <div className="flex items-center overflow-hidden rounded-md border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
+            <span className="px-1.5 text-[10px] text-slate-500">Tom</span>
+            {[
+              [-12, '-8ª'],
+              [-1, '-1'],
+              [1, '+1'],
+              [12, '+8ª'],
+            ].map(([val, label]) => (
+              <button
+                key={String(val)}
+                type="button"
+                onClick={() => handleTranspose(Number(val))}
+                title={`Transpor ${label} semitons`}
+                className="border-l border-slate-200 px-1.5 py-0.5 font-mono-wiki text-[10px] hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-700"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowGhostNotes((v) => !v)}
+            title="Mostrar/ocultar notas fantasma de outras faixas"
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap ${
+              showGhostNotes
+                ? 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                : 'border-slate-200 bg-white text-slate-500 dark:border-slate-700 dark:bg-slate-800'
+            }`}
+          >
+            {showGhostNotes ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+            Fantasma
+          </button>
+
+          <button
+            type="button"
+            onClick={handleClearTrack}
+            disabled={!activeTrack || activeTrack.notes.length === 0}
+            title="Limpar todas as notas da faixa ativa"
+            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-35 whitespace-nowrap dark:border-slate-700 dark:bg-slate-800 dark:text-rose-400 dark:hover:bg-rose-500/10"
+          >
+            <Trash2 className="h-3 w-3" />
+            Limpar
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {statusNotice && (
+            <span
+              className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                statusNotice.kind === 'ok'
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-rose-600 dark:text-rose-400'
+              }`}
+            >
+              {statusNotice.kind === 'ok' ? (
+                <Check className="h-3 w-3" />
+              ) : (
+                <AlertCircle className="h-3 w-3" />
+              )}
+              {statusNotice.text}
+            </span>
+          )}
+
+          {/* Loop range quick inputs when enabled */}
+          {project.loopEnabled && (
+            <div className="flex items-center gap-1 font-mono-wiki text-[10px] text-slate-500 tabular-nums">
+              <span>Loop</span>
+              <input
+                type="number"
+                min={1}
+                max={project.totalBars}
+                value={project.loopStartBar + 1}
+                onChange={(e) => {
+                  const s = Math.max(0, Math.min(project.totalBars - 1, (Number(e.target.value) || 1) - 1));
+                  commitProject(
+                    (p) => ({ ...p, loopStartBar: s, loopEndBar: Math.max(s + 1, p.loopEndBar) }),
+                    false
+                  );
+                }}
+                className="w-10 rounded border border-slate-300 bg-white px-1 py-0.5 text-center dark:border-slate-700 dark:bg-slate-800"
+              />
+              <span>–</span>
+              <input
+                type="number"
+                min={1}
+                max={project.totalBars}
+                value={project.loopEndBar}
+                onChange={(e) => {
+                  const end = Math.max(project.loopStartBar + 1, Math.min(project.totalBars, Number(e.target.value) || 1));
+                  commitProject((p) => ({ ...p, loopEndBar: end }), false);
+                }}
+                className="w-10 rounded border border-slate-300 bg-white px-1 py-0.5 text-center dark:border-slate-700 dark:bg-slate-800"
+              />
+            </div>
+          )}
+
+          {/* Zoom */}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setZoomPxPerBeat((z) => Math.max(28, z - 12))}
+              title="Diminuir zoom horizontal"
+              className="rounded p-1 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800"
+            >
+              <ZoomOut className="h-3.5 w-3.5" />
+            </button>
+            <span className="font-mono-wiki text-[10px] text-slate-500 tabular-nums">
+              {Math.round((zoomPxPerBeat / 72) * 100)}%
+            </span>
+            <button
+              type="button"
+              onClick={() => setZoomPxPerBeat((z) => Math.min(180, z + 12))}
+              title="Aumentar zoom horizontal"
+              className="rounded p-1 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-800"
+            >
+              <ZoomIn className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Workspace: Track Sidebar + Piano Roll */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left: Multi-track Panel */}
+        {sidebarOpen && (
+          <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900/70">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-3 py-2 dark:border-slate-800">
+              <span className="text-xs font-semibold">
+                Faixas ({project.tracks.length})
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleAddTrack(false)}
+                  title="Adicionar faixa melódica"
+                  className="inline-flex items-center gap-1 rounded border border-slate-200 px-1.5 py-0.5 text-[10px] font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                >
+                  <Plus className="h-3 w-3" />
+                  Nota
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleAddTrack(true)}
+                  title="Adicionar faixa de bateria (Canal 10)"
+                  className="inline-flex items-center gap-1 rounded border border-slate-200 px-1.5 py-0.5 text-[10px] font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                >
+                  <Drum className="h-3 w-3" />
+                  Bateria
+                </button>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 divide-y divide-slate-200/80 overflow-y-auto dark:divide-slate-800">
+              {project.tracks.map((trk) => {
+                const isActive = trk.id === activeTrack?.id;
+                const isDrum = trk.channel === 9;
+                return (
+                  <div
+                    key={trk.id}
+                    onClick={() => {
+                      setActiveTrackId(trk.id);
+                      setSelectedNoteIds(new Set());
+                    }}
+                    className={`cursor-pointer p-2.5 transition-colors ${
+                      isActive
+                        ? 'bg-sky-500/10 dark:bg-sky-500/15'
+                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                        <input
+                          type="color"
+                          value={trk.color}
+                          aria-label={`Cor da faixa ${trk.name}`}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={(e) => updateTrack(trk.id, { color: e.target.value })}
+                          className="h-4 w-4 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0"
+                        />
+                        {editingTrackId === trk.id ? (
+                          <input
+                            type="text"
+                            autoFocus
+                            value={trk.name}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => updateTrack(trk.id, { name: e.target.value })}
+                            onBlur={() => setEditingTrackId(null)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter' || e.key === 'Escape') setEditingTrackId(null);
+                            }}
+                            className="min-w-0 flex-1 rounded border border-sky-500 bg-white px-1 py-0.5 text-xs font-semibold focus:outline-none dark:bg-slate-800"
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            onDoubleClick={(e) => {
+                              e.stopPropagation();
+                              setEditingTrackId(trk.id);
+                            }}
+                            className="truncate text-left text-xs font-semibold"
+                            title="Clique duplo para renomear"
+                          >
+                            {trk.name}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            updateTrack(trk.id, { mute: !trk.mute });
+                          }}
+                          title="Silenciar (Mute)"
+                          className={`h-5 w-5 rounded text-[10px] font-bold ${
+                            trk.mute
+                              ? 'bg-rose-600 text-white'
+                              : 'bg-slate-200/80 text-slate-600 hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-400'
+                          }`}
+                        >
+                          M
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            updateTrack(trk.id, { solo: !trk.solo });
+                          }}
+                          title="Solar (Solo)"
+                          className={`h-5 w-5 rounded text-[10px] font-bold ${
+                            trk.solo
+                              ? 'bg-amber-500 text-slate-950'
+                              : 'bg-slate-200/80 text-slate-600 hover:bg-slate-300 dark:bg-slate-800 dark:text-slate-400'
+                          }`}
+                        >
+                          S
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Instrument selector */}
+                    <div className="mt-1.5 flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+                      {isDrum ? (
+                        <span className="flex-1 truncate font-mono-wiki text-[10px] text-slate-500">
+                          Kit Bateria GM · Ch 10
+                        </span>
+                      ) : (
+                        <select
+                          aria-label={`Instrumento de ${trk.name}`}
+                          value={trk.program}
+                          onChange={(e) => {
+                            const prog = Number(e.target.value);
+                            updateTrack(trk.id, { program: prog }, true);
+                            midiSynth.previewNote(trk.channel, prog, 60, 92, 0.25, trk.volume, trk.pan);
+                          }}
+                          className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px] focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                        >
+                          {GM_INSTRUMENTS.map((inst) => (
+                            <option key={inst.program} value={inst.program}>
+                              {String(inst.program + 1).padStart(3, '0')} · {inst.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
+                      <select
+                        aria-label={`Canal MIDI de ${trk.name}`}
+                        value={trk.channel}
+                        onChange={(e) => updateTrack(trk.id, { channel: Number(e.target.value) }, true)}
+                        className="w-12 rounded border border-slate-200 bg-white px-0.5 py-0.5 font-mono-wiki text-[10px] focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      >
+                        {Array.from({ length: 16 }, (_, ch) => (
+                          <option key={ch} value={ch}>
+                            C{ch + 1}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Volume & Pan */}
+                    <div
+                      className="mt-1.5 grid grid-cols-2 gap-2 text-[10px] text-slate-500 tabular-nums"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <label className="flex flex-col gap-0.5">
+                        <span className="flex justify-between">
+                          <span>Vol</span>
+                          <span className="font-mono-wiki">{Math.round((trk.volume / 127) * 100)}%</span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={127}
+                          value={trk.volume}
+                          onChange={(e) => updateTrack(trk.id, { volume: Number(e.target.value) })}
+                          className="h-1 cursor-pointer accent-sky-500"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-0.5">
+                        <span className="flex justify-between">
+                          <span>Pan</span>
+                          <span className="font-mono-wiki">
+                            {trk.pan === 64 ? 'C' : trk.pan < 64 ? `L${64 - trk.pan}` : `R${trk.pan - 64}`}
+                          </span>
+                        </span>
+                        <input
+                          type="range"
+                          min={0}
+                          max={127}
+                          value={trk.pan}
+                          onChange={(e) => updateTrack(trk.id, { pan: Number(e.target.value) })}
+                          className="h-1 cursor-pointer accent-indigo-500"
+                        />
+                      </label>
+                    </div>
+
+                    <div
+                      className="mt-1.5 flex items-center justify-between text-[10px] text-slate-400"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <span className="font-mono-wiki tabular-nums">{trk.notes.length} notas</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleDuplicateTrack(trk.id)}
+                          title="Duplicar faixa"
+                          className="rounded p-0.5 hover:bg-slate-200 hover:text-slate-700 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                        >
+                          <Copy className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteTrack(trk.id)}
+                          title="Excluir faixa"
+                          className="rounded p-0.5 hover:bg-rose-100 hover:text-rose-600 dark:hover:bg-rose-500/20 dark:hover:text-rose-400"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="shrink-0 border-t border-slate-200 px-3 py-1.5 font-mono-wiki text-[10px] text-slate-500 tabular-nums dark:border-slate-800">
+              {totalNotesCount} notas · {project.ppq} PPQ · SMF Formato 1
+            </div>
+          </aside>
+        )}
+
+        {/* Right: Synchronized Piano Roll + Velocity / Inspector */}
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto bg-slate-100 dark:bg-[#090e1a]">
+            <div style={{ width: KEY_WIDTH + canvasWidth }} className="relative">
+              {/* Sticky Top Ruler */}
+              <div className="sticky top-0 z-20 flex bg-slate-100 dark:bg-slate-900">
+                <div
+                  style={{ width: KEY_WIDTH, height: RULER_HEIGHT }}
+                  className="sticky left-0 z-30 flex shrink-0 items-center justify-between border-r border-b border-slate-300 bg-slate-200 px-2 font-mono-wiki text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400"
+                >
+                  <span>{isDrumActive ? 'Bateria' : 'Teclado'}</span>
+                  <span>C1–C7</span>
+                </div>
+                <canvas
+                  ref={rulerCanvasRef}
+                  style={{ width: canvasWidth, height: RULER_HEIGHT }}
+                  onPointerDown={handleRulerPointerDown}
+                  onPointerMove={handleRulerPointerMove}
+                  onPointerUp={handleRulerPointerUp}
+                  className="block shrink-0 cursor-pointer"
+                />
+              </div>
+
+              {/* Piano Keys + Grid Canvas */}
+              <div className="flex">
+                {/* Sticky left piano keys */}
+                <div
+                  style={{ width: KEY_WIDTH }}
+                  className="sticky left-0 z-10 shrink-0 border-r border-slate-300 bg-white select-none dark:border-slate-700 dark:bg-slate-950"
+                >
+                  {Array.from({ length: PITCH_ROWS }, (_, idx) => {
+                    const pitch = MAX_PITCH - idx;
+                    const black = isBlackKey(pitch);
+                    const isC = pitch % 12 === 0;
+                    const drumLabel = isDrumActive ? GM_DRUM_MAP[pitch] : undefined;
+                    const label = isDrumActive
+                      ? drumLabel || midiPitchToName(pitch)
+                      : midiPitchToName(pitch);
+                    const inScale = !isDrumActive && scaleKey !== 'chromatic' && scalePitchSet.has(pitch % 12);
+
+                    return (
+                      <button
+                        key={pitch}
+                        type="button"
+                        style={{ height: ROW_HEIGHT }}
+                        onMouseDown={() => {
+                          if (!activeTrack) return;
+                          midiSynth.previewNote(
+                            activeTrack.channel,
+                            activeTrack.program,
+                            pitch,
+                            104,
+                            0.32,
+                            activeTrack.volume,
+                            activeTrack.pan
+                          );
+                        }}
+                        className={`flex w-full items-center justify-between border-b px-1.5 text-left font-mono-wiki text-[10px] leading-none transition-colors hover:bg-sky-500/20 ${
+                          isC
+                            ? 'border-slate-300 dark:border-slate-600'
+                            : 'border-slate-200/70 dark:border-slate-800/80'
+                        } ${
+                          isDrumActive
+                            ? drumLabel
+                              ? 'bg-slate-50 text-slate-800 dark:bg-slate-900 dark:text-slate-200'
+                              : 'bg-slate-100/70 text-slate-400 dark:bg-slate-950 dark:text-slate-600'
+                            : black
+                              ? 'bg-slate-800 text-slate-200 dark:bg-slate-950 dark:text-slate-400'
+                              : isC
+                                ? 'bg-slate-100 font-semibold text-slate-900 dark:bg-slate-800 dark:text-white'
+                                : 'bg-white text-slate-600 dark:bg-slate-900 dark:text-slate-300'
+                        }`}
+                      >
+                        <span className="truncate">{label}</span>
+                        {inScale && (
+                          <span
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                              pitch % 12 === scaleRoot ? 'bg-sky-500' : 'bg-sky-500/40'
+                            }`}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Piano Roll Canvas */}
+                <canvas
+                  ref={gridCanvasRef}
+                  style={{ width: canvasWidth, height: canvasHeight }}
+                  onContextMenu={(e) => e.preventDefault()}
+                  onPointerDown={handleGridPointerDown}
+                  onPointerMove={handleGridPointerMove}
+                  onPointerUp={handleGridPointerUp}
+                  className="block shrink-0 touch-none"
+                />
+              </div>
+
+              {/* Velocity Lane synced directly inside horizontal scroll */}
+              {bottomOpen && bottomTab === 'velocity' && (
+                <div className="sticky bottom-0 z-20 flex border-t border-slate-300 bg-slate-50 dark:border-slate-700 dark:bg-[#0b1220]">
+                  <div
+                    style={{ width: KEY_WIDTH, height: VEL_HEIGHT }}
+                    className="sticky left-0 z-30 flex shrink-0 flex-col justify-between border-r border-slate-300 bg-slate-100 p-2 font-mono-wiki text-[10px] text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400"
+                  >
+                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                      Velocidade
+                    </span>
+                    <div className="flex flex-col text-[9px] tabular-nums">
+                      <span>127 máx</span>
+                      <span>64 méd</span>
+                      <span>1 mín</span>
+                    </div>
+                  </div>
+                  <canvas
+                    ref={velCanvasRef}
+                    style={{ width: canvasWidth, height: VEL_HEIGHT }}
+                    onPointerDown={handleVelPointerDown}
+                    onPointerMove={handleVelPointerMove}
+                    onPointerUp={handleVelPointerUp}
+                    className="block shrink-0 cursor-ns-resize touch-none"
+                  />
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Bottom Tab Bar + Optional Inspector / Events Drawer */}
+          <div className="shrink-0 border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between px-3 py-1">
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    ['velocity', 'Velocidade', Sliders],
+                    ['inspector', 'Inspetor de Nota', Music],
+                    ['events', `Eventos (${sortedActiveNotes.length})`, ListMusic],
+                  ] as const
+                ).map(([id, label, Icon]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => {
+                      setBottomTab(id);
+                      setBottomOpen(true);
+                    }}
+                    className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                      bottomOpen && bottomTab === id
+                        ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <Icon className="h-3 w-3" />
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-3 text-[11px] text-slate-500 tabular-nums">
+                <span>
+                  {selectedNoteIds.size > 0
+                    ? `${selectedNoteIds.size} selecionada(s)`
+                    : activeTrack
+                      ? `Faixa: ${activeTrack.name}`
+                      : ''}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setBottomOpen((v) => !v)}
+                  title={bottomOpen ? 'Recolher painel inferior' : 'Expandir painel inferior'}
+                  className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  {bottomOpen ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+            </div>
+
+            {bottomOpen && bottomTab === 'inspector' && (
+              <div className="border-t border-slate-200 px-4 py-3 text-xs dark:border-slate-800">
+                {!singleSelectedNote || !activeTrack ? (
+                  <p className="text-slate-500">
+                    Selecione exatamente uma nota no Piano Roll para editar altura, tempo de início, duração e velocidade com precisão.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap items-end gap-4">
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11px] text-slate-500">Altura (MIDI 0–127)</span>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min={0}
+                          max={127}
+                          value={singleSelectedNote.pitch}
+                          onChange={(e) => {
+                            const pitch = clampMidiByte(Number(e.target.value) || 60);
+                            mutateActiveNotes((notes) =>
+                              notes.map((n) => (n.id === singleSelectedNote.id ? { ...n, pitch } : n))
+                            );
+                          }}
+                          className="w-16 rounded border border-slate-300 bg-white px-2 py-1 font-mono-wiki tabular-nums dark:border-slate-700 dark:bg-slate-800"
+                        />
+                        <span className="font-mono-wiki text-[11px] font-semibold text-sky-600 dark:text-sky-300">
+                          {isDrumActive
+                            ? GM_DRUM_MAP[singleSelectedNote.pitch] || midiPitchToName(singleSelectedNote.pitch)
+                            : midiPitchToName(singleSelectedNote.pitch)}
+                        </span>
+                      </div>
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11px] text-slate-500">Início (tempo/beat)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        step={0.25}
+                        value={Number((singleSelectedNote.startTick / project.ppq).toFixed(3))}
+                        onChange={(e) => {
+                          const startTick = Math.max(0, Math.round((Number(e.target.value) || 0) * project.ppq));
+                          mutateActiveNotes((notes) =>
+                            notes.map((n) => (n.id === singleSelectedNote.id ? { ...n, startTick } : n))
+                          );
+                        }}
+                        className="w-20 rounded border border-slate-300 bg-white px-2 py-1 font-mono-wiki tabular-nums dark:border-slate-700 dark:bg-slate-800"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11px] text-slate-500">Duração (beats)</span>
+                      <input
+                        type="number"
+                        min={0.05}
+                        step={0.25}
+                        value={Number((singleSelectedNote.durationTicks / project.ppq).toFixed(3))}
+                        onChange={(e) => {
+                          const durationTicks = Math.max(30, Math.round((Number(e.target.value) || 0.25) * project.ppq));
+                          mutateActiveNotes((notes) =>
+                            notes.map((n) => (n.id === singleSelectedNote.id ? { ...n, durationTicks } : n))
+                          );
+                        }}
+                        className="w-20 rounded border border-slate-300 bg-white px-2 py-1 font-mono-wiki tabular-nums dark:border-slate-700 dark:bg-slate-800"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <span className="text-[11px] text-slate-500">
+                        Velocidade ({singleSelectedNote.velocity})
+                      </span>
+                      <input
+                        type="range"
+                        min={1}
+                        max={127}
+                        value={singleSelectedNote.velocity}
+                        onChange={(e) => {
+                          const velocity = clampMidiByte(Number(e.target.value), 1, 127);
+                          mutateActiveNotes((notes) =>
+                            notes.map((n) => (n.id === singleSelectedNote.id ? { ...n, velocity } : n))
+                          );
+                        }}
+                        className="w-28 cursor-pointer accent-sky-500"
+                      />
+                    </label>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        midiSynth.previewNote(
+                          activeTrack.channel,
+                          activeTrack.program,
+                          singleSelectedNote.pitch,
+                          singleSelectedNote.velocity,
+                          0.35,
+                          activeTrack.volume,
+                          activeTrack.pan
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                    >
+                      <Play className="h-3 w-3" />
+                      Ouvir
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleDeleteSelectedNotes}
+                      className="inline-flex items-center gap-1 rounded-md border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-xs font-medium text-rose-600 hover:bg-rose-500/20 dark:text-rose-400"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Excluir
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {bottomOpen && bottomTab === 'events' && (
+              <div className="max-h-40 overflow-y-auto border-t border-slate-200 dark:border-slate-800">
+                {sortedActiveNotes.length === 0 ? (
+                  <p className="p-4 text-center text-xs text-slate-500">
+                    Nenhum evento nesta faixa. Clique no Piano Roll com a ferramenta Lápis para adicionar notas.
+                  </p>
+                ) : (
+                  <table className="w-full border-collapse text-left font-mono-wiki text-[11px] tabular-nums">
+                    <thead className="sticky top-0 bg-slate-100 text-[10px] text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                      <tr>
+                        <th className="px-3 py-1">Posição</th>
+                        <th className="px-3 py-1">Nota</th>
+                        <th className="px-3 py-1">Duração</th>
+                        <th className="px-3 py-1">Velocidade</th>
+                        <th className="px-3 py-1 text-right">Ação</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800">
+                      {sortedActiveNotes.slice(0, 200).map((n) => {
+                        const isSel = selectedNoteIds.has(n.id);
+                        return (
+                          <tr
+                            key={n.id}
+                            onClick={() => setSelectedNoteIds(new Set([n.id]))}
+                            className={`cursor-pointer ${
+                              isSel
+                                ? 'bg-sky-500/15'
+                                : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                            }`}
+                          >
+                            <td className="px-3 py-1">
+                              {formatBarBeatTick(n.startTick, project.ppq, project.timeSigNum, project.timeSigDenom)}
+                            </td>
+                            <td className="px-3 py-1 font-semibold">
+                              {isDrumActive
+                                ? GM_DRUM_MAP[n.pitch] || midiPitchToName(n.pitch)
+                                : midiPitchToName(n.pitch)}{' '}
+                              <span className="font-normal text-slate-400">({n.pitch})</span>
+                            </td>
+                            <td className="px-3 py-1">
+                              {(n.durationTicks / project.ppq).toFixed(2)} b
+                            </td>
+                            <td className="px-3 py-1">{n.velocity}</td>
+                            <td className="px-3 py-1 text-right">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  mutateActiveNotes((notes) => notes.filter((x) => x.id !== n.id));
+                                }}
+                                title="Excluir nota"
+                                className="rounded p-0.5 text-slate-400 hover:text-rose-500"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

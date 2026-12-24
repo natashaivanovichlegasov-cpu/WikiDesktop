@@ -21,6 +21,8 @@ import {
   Library,
   Activity,
   AtSign,
+  Eye,
+  Music,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -190,6 +192,14 @@ export function DesktopMenus({
             >
               <ImageIcon className="h-4 w-4 text-sky-500" />
               <span>Editor de Imagens (JSON)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('midi')}
+              className={itemClass}
+            >
+              <Music className="h-4 w-4 text-emerald-500" />
+              <span>Editor MIDI (.mid)</span>
             </button>
             <button
               type="button"
@@ -473,6 +483,14 @@ export function DesktopMenus({
             </button>
             <button
               type="button"
+              onClick={() => launch('midi')}
+              className={itemClass}
+            >
+              <Music className="h-4 w-4 text-emerald-500" />
+              <span>Editor MIDI (.mid)</span>
+            </button>
+            <button
+              type="button"
               onClick={() => launch('news')}
               className={itemClass}
             >
@@ -638,7 +656,8 @@ export function DesktopMenus({
             <div>
               <p className="text-sm font-semibold">Notificações</p>
               <p className="text-xs text-slate-500 tabular-nums dark:text-slate-400">
-                {notifications.filter((n) => !n.read).length} não lidas
+                {notifications.filter((n) => !n.read).length} não vistas ·{' '}
+                {notifications.filter((n) => n.read).length} vistas
               </p>
             </div>
           </div>
@@ -652,12 +671,21 @@ export function DesktopMenus({
               <ul className="divide-y divide-slate-200/80 dark:divide-slate-800">
                 {notifications.map((n) => {
                   const isMention = isMentionNotification(n.title);
+                  const readAtLabel =
+                    n.read && n.readAt && typeof n.readAt.toDate === 'function'
+                      ? n.readAt.toDate().toLocaleString('pt-BR', {
+                          day: '2-digit',
+                          month: '2-digit',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })
+                      : null;
                   return (
                     <li
                       key={n.id}
                       className={`p-3.5 transition-colors ${
                         n.read
-                          ? 'opacity-70'
+                          ? 'bg-slate-50/40 opacity-85 dark:bg-slate-900/20'
                           : isMention
                             ? 'bg-sky-500/10'
                             : 'bg-sky-500/5'
@@ -686,30 +714,42 @@ export function DesktopMenus({
                           <p className="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                             {n.message}
                           </p>
-                          <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                            {n.actorName}
-                          </p>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                            <span>{n.actorName}</span>
+                            {n.read ? (
+                              <span className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
+                                <Check className="h-3 w-3" />
+                                {readAtLabel ? `Visto em ${readAtLabel}` : 'Visto'}
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 font-medium text-amber-600 dark:text-amber-400">
+                                <Eye className="h-3 w-3" />
+                                Não visto
+                              </span>
+                            )}
+                          </div>
                         </button>
-                      <div className="flex shrink-0 items-center gap-1">
-                        {!n.read && (
+                        <div className="flex shrink-0 items-center gap-1">
+                          {!n.read && (
+                            <button
+                              type="button"
+                              title="Marcar como visto"
+                              onClick={() => onMarkNotifRead(n.id)}
+                              className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                            >
+                              <Check className="h-3 w-3" />
+                              Visto
+                            </button>
+                          )}
                           <button
                             type="button"
-                            title="Marcar como lida"
-                            onClick={() => onMarkNotifRead(n.id)}
-                            className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-emerald-600 dark:hover:bg-slate-800 dark:hover:text-emerald-400"
+                            title="Excluir notificação"
+                            onClick={() => onDeleteNotif(n.id)}
+                            className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-rose-600 dark:hover:bg-slate-800 dark:hover:text-rose-400"
                           >
-                            <Check className="h-3.5 w-3.5" />
+                            <Trash2 className="h-3.5 w-3.5" />
                           </button>
-                        )}
-                        <button
-                          type="button"
-                          title="Excluir notificação"
-                          onClick={() => onDeleteNotif(n.id)}
-                          className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-rose-600 dark:hover:bg-slate-800 dark:hover:text-rose-400"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
+                        </div>
                       </div>
                     </li>
                   );

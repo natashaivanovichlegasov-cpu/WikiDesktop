@@ -2779,12 +2779,22 @@ export function UnifiedFileExplorerWindow({
               <ul className="divide-y divide-slate-200/80 dark:divide-slate-800">
                 {notifications.map((n) => {
                   const isMention = isMentionNotification(n.title);
+                  const readAtLabel =
+                    n.read && n.readAt && typeof n.readAt.toDate === 'function'
+                      ? n.readAt.toDate().toLocaleString('pt-BR', {
+                          day: '2-digit',
+                          month: '2-digit',
+                          year: 'numeric',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })
+                      : null;
                   return (
                     <li
                       key={n.id}
                       className={`flex items-start justify-between gap-3 px-4 py-3 ${
                         n.read
-                          ? 'opacity-65'
+                          ? 'bg-slate-50/40 opacity-85 dark:bg-slate-900/20'
                           : isMention
                             ? 'bg-sky-500/10'
                             : 'bg-sky-500/5'
@@ -2814,17 +2824,31 @@ export function UnifiedFileExplorerWindow({
                         <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
                           {n.message}
                         </p>
-                        <p className="mt-0.5 text-[11px] text-slate-500">{n.actorName}</p>
+                        <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-slate-500">
+                          <span>{n.actorName}</span>
+                          {n.read ? (
+                            <span className="inline-flex items-center gap-1 font-medium text-emerald-600 dark:text-emerald-400">
+                              <Check className="h-3 w-3" />
+                              {readAtLabel ? `Visto em ${readAtLabel}` : 'Visto'}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 font-medium text-amber-600 dark:text-amber-400">
+                              <Eye className="h-3 w-3" />
+                              Não visto
+                            </span>
+                          )}
+                        </div>
                       </button>
-                      <div className="flex shrink-0 items-center gap-1">
+                      <div className="flex shrink-0 items-center gap-1.5">
                         {!n.read && (
                           <button
                             type="button"
-                            title="Marcar como lida"
+                            title="Marcar como visto"
                             onClick={() => onMarkNotifRead(n.id)}
-                            className="rounded p-1 text-slate-400 hover:bg-slate-200 hover:text-emerald-600 dark:hover:bg-slate-800"
+                            className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
                           >
-                            <Check className="h-3.5 w-3.5" />
+                            <Check className="h-3 w-3" />
+                            Visto
                           </button>
                         )}
                         <button

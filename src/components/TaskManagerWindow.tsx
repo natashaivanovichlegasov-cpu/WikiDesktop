@@ -29,6 +29,7 @@ import {
   ShieldCheck,
   ShieldAlert,
   ArrowUpDown,
+  Music,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -94,6 +95,7 @@ const WINDOW_KIND_LABELS: Record<WindowKind, string> = {
   contributors: 'Contribuidores',
   sandbox: 'Laboratório Wikitext',
   paint: 'Editor de Imagens',
+  midi: 'Editor MIDI',
   news: 'Importador de Notícias',
   repos: 'Explorador Científico',
   settings: 'Configurações',
@@ -108,6 +110,7 @@ const WINDOW_KIND_LABELS: Record<WindowKind, string> = {
 
 const WINDOW_BASE_WEIGHT_MB: Record<WindowKind, number> = {
   paint: 10.5,
+  midi: 9.8,
   repos: 7.2,
   wiki: 6.4,
   news: 5.8,
@@ -139,6 +142,8 @@ function renderWindowKindIcon(kind: WindowKind) {
       return <Code2 className="h-3.5 w-3.5 text-cyan-500" />;
     case 'paint':
       return <ImageIcon className="h-3.5 w-3.5 text-sky-400" />;
+    case 'midi':
+      return <Music className="h-3.5 w-3.5 text-emerald-500" />;
     case 'news':
       return <Newspaper className="h-3.5 w-3.5 text-rose-500" />;
     case 'repos':

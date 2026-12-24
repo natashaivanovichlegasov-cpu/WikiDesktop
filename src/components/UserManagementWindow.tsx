@@ -22,11 +22,18 @@ import {
   Puzzle,
   Bot,
   FileCode2,
+  Bell,
+  Eye,
+  ExternalLink,
 } from 'lucide-react';
 import { doc, getDoc } from 'firebase/firestore';
 import { ADMIN_EMAIL, db } from '../lib/firebase';
-import { isUserAdminEmail } from '../services/wikiService';
+import {
+  isUserAdminEmail,
+  subscribeAllNotificationsForAdmin,
+} from '../services/wikiService';
 import type {
+  AppNotification,
   ExtensionApp,
   PublicUser,
   RecentChange,
@@ -77,12 +84,14 @@ interface UserManagementWindowProps {
 type ActiveTab =
   | 'users'
   | 'verification'
+  | 'notifications'
   | 'extensions'
   | 'bots'
   | 'templates'
   | 'audit'
   | 'rbac';
 type UserFilter = 'all' | UserFunctionPreset;
+type NotificationFilter = 'all' | 'unseen' | 'seen';
 
 function formatTimestamp(ts?: { toDate?: () => Date } | null): string {
   if (!ts || typeof ts.toDate !== 'function') return '—';
@@ -183,6 +192,12 @@ export function UserManagementWindow({
   const [deleting, setDeleting] = useState(false);
   const [copiedUid, setCopiedUid] = useState<string | null>(null);
 
+  const [allNotifications, setAllNotifications] = useState<AppNotification[]>([]);
+  const [notifLoading, setNotifLoading] = useState(false);
+  const [notifError, setNotifError] = useState<string | null>(null);
+  const [notifFilter, setNotifFilter] = useState<NotificationFilter>('all');
+  const [notifSearch, setNotifSearch] = useState('');
+
   const loadData = useCallback(async () => {
     if (!canManageUsers) return;
     setLoading(true);
@@ -227,6 +242,35 @@ export function UserManagementWindow({
     void loadData();
     void loadLogs();
   }, [loadData, loadLogs]);
+
+  // Real-time monitor of all users' notifications (scoped to admins while tab is active)
+  useEffect(() => {
+    if (!isAdmin || tab !== 'notifications') return;
+    setNotifLoading(true);
+    setNotifError(null);
+    let active = true;
+    let unsub: (() => void) | undefined;
+    try {
+      unsub = subscribeAllNotificationsForAdmin((items) => {
+        if (!active) return;
+        setAllNotifications(items);
+        setNotifLoading(false);
+      });
+    } catch (err) {
+      if (active) {
+        setNotifError(
+          err instanceof Error
+            ? err.message
+            : 'Não foi possível monitorar as notificações.'
+        );
+        setNotifLoading(false);
+      }
+    }
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, [isAdmin, tab]);
 
   const selectedUser = useMemo(
     () => users.find((u) => u.uid === selectedUid) ?? null,
@@ -277,6 +321,38 @@ export function UserManagementWindow({
     if (auditFilter === 'all') return logs;
     return logs.filter((l) => l.action === auditFilter);
   }, [logs, auditFilter]);
+
+  const userByUid = useMemo(() => {
+    const map = new Map<string, ManagedUser>();
+    for (const u of users) map.set(u.uid, u);
+    return map;
+  }, [users]);
+
+  const notifCounts = useMemo(() => {
+    const seen = allNotifications.filter((n) => n.read).length;
+    return {
+      total: allNotifications.length,
+      seen,
+      unseen: allNotifications.length - seen,
+    };
+  }, [allNotifications]);
+
+  const filteredNotifications = useMemo(() => {
+    const q = notifSearch.trim().toLowerCase();
+    return allNotifications.filter((n) => {
+      if (notifFilter === 'seen' && !n.read) return false;
+      if (notifFilter === 'unseen' && n.read) return false;
+      if (!q) return true;
+      const recipientName = userByUid.get(n.recipientId)?.displayName || '';
+      return (
+        recipientName.toLowerCase().includes(q) ||
+        n.recipientId.toLowerCase().includes(q) ||
+        n.title.toLowerCase().includes(q) ||
+        n.message.toLowerCase().includes(q) ||
+        n.actorName.toLowerCase().includes(q)
+      );
+    });
+  }, [allNotifications, notifFilter, notifSearch, userByUid]);
 
   const flash = (kind: 'ok' | 'err', text: string) => {
     setFeedback({ kind, text });
@@ -553,6 +629,18 @@ export function UserManagementWindow({
                   : 'Verificação',
               icon: ShieldCheck,
             },
+            ...(isAdmin
+              ? [
+                  {
+                    id: 'notifications' as const,
+                    label:
+                      notifCounts.unseen > 0
+                        ? `Notificações (${notifCounts.unseen})`
+                        : 'Notificações',
+                    icon: Bell,
+                  },
+                ]
+              : []),
             { id: 'extensions' as const, label: 'Extensões', icon: Puzzle },
             { id: 'bots' as const, label: 'Bots', icon: Bot },
             { id: 'templates' as const, label: 'Predefinições', icon: FileCode2 },
@@ -1176,6 +1264,174 @@ export function UserManagementWindow({
           </div>
         )}
 
+        {tab === 'notifications' && isAdmin && (
+          <div className="flex h-full flex-col">
+            <div className="shrink-0 space-y-2.5 border-b border-slate-200 bg-slate-50/80 p-3.5 dark:border-slate-800 dark:bg-slate-950/30">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  Acompanhamento em tempo real das notificações enviadas aos usuários. Quando o destinatário pressiona{' '}
+                  <strong>Visto</strong>, o status atualiza automaticamente aqui.
+                </p>
+                <div className="flex items-center gap-3 font-mono-wiki text-[11px] tabular-nums">
+                  <span className="text-slate-600 dark:text-slate-300">
+                    Total: <strong>{notifCounts.total}</strong>
+                  </span>
+                  <span className="text-amber-600 dark:text-amber-400">
+                    Não vistas: <strong>{notifCounts.unseen}</strong>
+                  </span>
+                  <span className="text-emerald-600 dark:text-emerald-400">
+                    Vistas: <strong>{notifCounts.seen}</strong>
+                  </span>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex min-w-[200px] flex-1 items-center gap-2 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 dark:border-slate-700 dark:bg-slate-900">
+                  <Search className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  <input
+                    type="search"
+                    value={notifSearch}
+                    onChange={(e) => setNotifSearch(e.target.value)}
+                    placeholder="Filtrar por destinatário, título, mensagem ou origem..."
+                    className="min-w-0 flex-1 bg-transparent text-xs focus:outline-none"
+                  />
+                </div>
+                <div className="flex gap-1">
+                  {(
+                    [
+                      ['all', 'Todas'],
+                      ['unseen', 'Não vistas'],
+                      ['seen', 'Vistas'],
+                    ] as Array<[NotificationFilter, string]>
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => setNotifFilter(id)}
+                      className={`rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                        notifFilter === id
+                          ? 'bg-sky-600 text-white'
+                          : 'text-slate-600 hover:bg-slate-200/80 dark:text-slate-400 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              {notifLoading ? (
+                <div className="flex h-40 items-center justify-center gap-2 text-xs text-slate-500">
+                  <RefreshCw className="h-4 w-4 animate-spin text-sky-500" />
+                  Carregando notificações...
+                </div>
+              ) : notifError ? (
+                <div className="p-6 text-center text-xs text-rose-600 dark:text-rose-400">
+                  {notifError}
+                </div>
+              ) : filteredNotifications.length === 0 ? (
+                <div className="p-8 text-center text-xs text-slate-500">
+                  Nenhuma notificação encontrada com os filtros atuais.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead className="border-b border-slate-200 bg-slate-100/80 text-[11px] font-medium text-slate-500 dark:border-slate-800 dark:bg-slate-950/50 dark:text-slate-400">
+                      <tr>
+                        <th className="px-4 py-2.5">Destinatário</th>
+                        <th className="px-3 py-2.5">Notificação</th>
+                        <th className="px-3 py-2.5">Origem</th>
+                        <th className="px-3 py-2.5">Enviada em</th>
+                        <th className="px-4 py-2.5">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800">
+                      {filteredNotifications.map((n) => {
+                        const recipient = userByUid.get(n.recipientId);
+                        return (
+                          <tr
+                            key={n.id}
+                            className={
+                              n.read
+                                ? 'bg-white/60 dark:bg-slate-900/20'
+                                : 'bg-amber-500/5'
+                            }
+                          >
+                            <td className="px-4 py-2.5 align-top whitespace-nowrap">
+                              <div className="flex items-center gap-2">
+                                <UserAvatar
+                                  uid={n.recipientId}
+                                  fallbackUrl={recipient?.photoURL}
+                                  displayName={recipient?.displayName || 'Usuário'}
+                                  className="h-6 w-6 shrink-0"
+                                  textClassName="text-[10px]"
+                                />
+                                <div className="min-w-0">
+                                  <p className="font-medium text-slate-900 dark:text-slate-100">
+                                    {recipient?.displayName || 'Usuário'}
+                                  </p>
+                                  <p className="font-mono-wiki text-[10px] text-slate-400">
+                                    {n.recipientId.slice(0, 12)}…
+                                  </p>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="max-w-[340px] px-3 py-2.5 align-top">
+                              <p className="font-semibold text-slate-900 dark:text-slate-100">
+                                {n.title}
+                              </p>
+                              <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                                {n.message}
+                              </p>
+                              {n.pageId && onOpenPage && (
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenPage(n.pageId, 'read')}
+                                  className="mt-1 inline-flex items-center gap-1 text-[11px] font-medium text-sky-600 hover:underline dark:text-sky-400"
+                                >
+                                  <ExternalLink className="h-3 w-3" />
+                                  Abrir artigo
+                                </button>
+                              )}
+                            </td>
+                            <td className="px-3 py-2.5 align-top whitespace-nowrap text-slate-600 dark:text-slate-300">
+                              {n.actorName}
+                            </td>
+                            <td className="px-3 py-2.5 align-top font-mono-wiki text-[11px] whitespace-nowrap text-slate-500">
+                              {formatTimestamp(n.createdAt)}
+                            </td>
+                            <td className="px-4 py-2.5 align-top whitespace-nowrap">
+                              {n.read ? (
+                                <div className="inline-flex flex-col gap-0.5">
+                                  <span className="inline-flex w-fit items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                    <Check className="h-3 w-3" />
+                                    Visto
+                                  </span>
+                                  {n.readAt && (
+                                    <span className="font-mono-wiki text-[10px] text-slate-500">
+                                      {formatTimestamp(n.readAt)}
+                                    </span>
+                                  )}
+                                </div>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                                  <Eye className="h-3 w-3" />
+                                  Não visto
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
         {tab === 'rbac' && (
           <div className="h-full space-y-4 overflow-y-auto p-5 text-xs">
             <p className="leading-relaxed text-slate-600 dark:text-slate-300">
@@ -1211,6 +1467,7 @@ export function UserManagementWindow({
                     ['Criar, editar e publicar predefinições globais ({{...}})', 'Não', 'Sim', 'Sim'],
                     ['Verificar páginas e patrulhar alterações recentes', 'Não', 'Sim', 'Sim'],
                     ['Enviar avisos e consultar Logs de Auditoria unificados', 'Não', 'Sim', 'Sim'],
+                    ['Acompanhar status "Visto" das notificações dos usuários', 'Não', 'Não', 'Sim'],
                     ['Remover perfis públicos definitivamente', 'Não', 'Não', 'Sim'],
                   ].map(([label, ed, bu, ad]) => (
                     <tr key={label}>

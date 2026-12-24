@@ -286,7 +286,7 @@ service cloud.firestore {
 
     function isValidNotification(data) {
       return data.keys().hasAll(['recipientId', 'actorName', 'title', 'message', 'pageId', 'read', 'createdAt'])
-        && data.keys().hasOnly(['recipientId', 'actorId', 'actorName', 'title', 'message', 'pageId', 'read', 'createdAt'])
+        && data.keys().hasOnly(['recipientId', 'actorId', 'actorName', 'title', 'message', 'pageId', 'read', 'readAt', 'createdAt'])
         && isValidId(data.recipientId)
         && (!('actorId' in data) || isValidId(data.actorId))
         && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100
@@ -294,6 +294,7 @@ service cloud.firestore {
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 400
         && data.pageId is string && (data.pageId == '' || isValidId(data.pageId))
         && data.read is bool
+        && (!('readAt' in data) || data.readAt == null || data.readAt is timestamp)
         && data.createdAt is timestamp;
     }
 
@@ -750,10 +751,10 @@ service cloud.firestore {
     // ------------------------------------------------------------------
     match /notifications/{notificationId} {
       allow get: if isValidId(notificationId) && isSignedIn() && (
-        existing().recipientId == request.auth.uid || isAdmin()
+        existing().recipientId == request.auth.uid || isAdmin() || isPromotedAdmin()
       );
       allow list: if isSignedIn() && (
-        resource.data.recipientId == request.auth.uid || isAdmin()
+        resource.data.recipientId == request.auth.uid || isAdmin() || isPromotedAdmin()
       );
       allow create: if isValidId(notificationId) && isActiveEditor()
         && isValidNotification(incoming())
@@ -761,6 +762,7 @@ service cloud.firestore {
         && incoming().actorId == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().read == false
+        && (!('readAt' in incoming()) || incoming().readAt == null)
         && (
           // Self-notification (e.g., welcome bootstrap)
           incoming().recipientId == request.auth.uid ||
@@ -776,7 +778,11 @@ service cloud.firestore {
         && (existing().recipientId == request.auth.uid || isAdmin())
         && incoming().recipientId == existing().recipientId
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAt'])
+        && (
+          (incoming().read == true && (!('readAt' in incoming()) || incoming().readAt == request.time)) ||
+          (incoming().read == false && (!('readAt' in incoming()) || incoming().readAt == null))
+        );
       allow delete: if isValidId(notificationId) && isVerified() && (
         existing().recipientId == request.auth.uid || isAdmin()
       );

@@ -828,11 +828,11 @@ export function RichWikiEditor({
 
   const containerCls = expanded
     ? 'fixed inset-3 z-[980] flex flex-col overflow-hidden rounded-2xl border border-slate-300 bg-white shadow-2xl dark:border-slate-700 dark:bg-[#0f1724]'
-    : 'flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-950';
+    : 'flex flex-col rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-950';
 
   return (
     <div className={containerCls}>
-      {/* Formatting Toolbar */}
+      {/* Formatting Toolbar (sticky so it stays visible while scrolling during editing) */}
       <div
         ref={toolbarRef}
         onMouseDown={(e) => {
@@ -842,7 +842,11 @@ export function RichWikiEditor({
             visualRef.current?.saveSelection();
           }
         }}
-        className="relative flex flex-wrap items-center gap-0.5 border-b border-slate-200 bg-slate-50 px-2 py-1.5 dark:border-slate-800 dark:bg-slate-900"
+        className={`flex shrink-0 flex-wrap items-center gap-0.5 border-b border-slate-200 bg-slate-50/95 px-2 py-1.5 backdrop-blur-sm dark:border-slate-800 dark:bg-slate-900/95 ${
+          expanded
+            ? 'relative z-40 rounded-t-2xl'
+            : 'sticky top-0 z-40 rounded-t-xl shadow-sm'
+        }`}
       >
         {/* History */}
         <button
@@ -2517,7 +2521,11 @@ export function RichWikiEditor({
       </div>
 
       {/* Bottom Status Bar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/90 px-3 py-1.5 text-[11px] text-slate-500 tabular-nums dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400">
+      <div
+        className={`flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-slate-200 bg-slate-50/90 px-3 py-1.5 text-[11px] text-slate-500 tabular-nums dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400 ${
+          expanded ? 'rounded-b-2xl' : 'rounded-b-xl'
+        }`}
+      >
         <div className="flex flex-wrap items-center gap-3">
           <span className="font-medium text-sky-700 dark:text-sky-400">
             {viewMode === 'visual'

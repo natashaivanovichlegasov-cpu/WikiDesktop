@@ -409,6 +409,16 @@ export function GlobalSearchPopup({
         onSelect: () => launch('paint'),
       },
       {
+        id: 'sys-midi',
+        title: 'Editor MIDI (.mid)',
+        subtitle: 'Piano Roll multifixas, síntese Web Audio e exportação/importação .mid',
+        typeLabel: 'Ferramenta',
+        category: 'sistema',
+        keywords: 'midi mid musica audio piano roll sintetizador faixa partitura compositor bateria',
+        icon: 'tool',
+        onSelect: () => launch('midi'),
+      },
+      {
         id: 'sys-news',
         title: 'Importar Notícias Recentes',
         subtitle: 'Buscar e importar notícias atuais e recentes para a wiki',

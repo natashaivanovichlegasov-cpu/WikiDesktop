@@ -168,11 +168,13 @@ export interface RecentChange {
 export interface AppNotification {
   id: string;
   recipientId: string;
+  actorId?: string;
   actorName: string;
   title: string;
   message: string;
   pageId: string;
   read: boolean;
+  readAt?: Timestamp | null;
   createdAt?: Timestamp | null;
 }
 
@@ -275,6 +277,7 @@ export type WindowKind =
   | 'contributors'
   | 'sandbox'
   | 'paint'
+  | 'midi'
   | 'news'
   | 'repos'
   | 'settings'
@@ -317,6 +320,7 @@ export interface DesktopShortcutDef {
     | 'filePlus'
     | 'code'
     | 'image'
+    | 'music'
     | 'newspaper'
     | 'library'
     | 'users'

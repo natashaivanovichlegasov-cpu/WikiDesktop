@@ -170,4 +170,12 @@ export const DEFAULT_DESKTOP_SHORTCUTS: DesktopShortcutDef[] = [
     defaultX: 346,
     defaultY: 28,
   },
+  {
+    id: 'midi-editor',
+    label: 'Editor MIDI',
+    icon: 'music',
+    actionKind: 'midi',
+    defaultX: 346,
+    defaultY: 132,
+  },
 ];
