@@ -4,9 +4,49 @@ function midiToFreq(pitch: number): number {
   return 440 * Math.pow(2, (pitch - 69) / 12);
 }
 
+function createImpulseResponse(ctx: BaseAudioContext, durationSec = 1.65, decay = 2.6): AudioBuffer {
+  const rate = ctx.sampleRate;
+  const length = Math.max(1, Math.floor(rate * durationSec));
+  const buffer = ctx.createBuffer(2, length, rate);
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buffer.getChannelData(ch);
+    let lp = 0;
+    for (let i = 0; i < length; i++) {
+      const t = i / length;
+      const env = Math.pow(1 - t, decay);
+      // Gentle one-pole low-pass filtering for warm acoustic tail instead of harsh white noise
+      const white = Math.random() * 2 - 1;
+      lp = lp + 0.35 * (white - lp);
+      data[i] = lp * env;
+    }
+  }
+  return buffer;
+}
+
+function createNoiseBuffer(ctx: BaseAudioContext): AudioBuffer {
+  const len = Math.max(1, Math.floor(ctx.sampleRate * 1.0));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) {
+    data[i] = Math.random() * 2 - 1;
+  }
+  return buf;
+}
+
+export interface OfflineRenderOptions {
+  sampleRate?: number;
+  loopOnly?: boolean;
+  includeReverb?: boolean;
+  reverbMix?: number;
+  masterVolume?: number;
+  tailSec?: number;
+}
+
 class MidiSynthEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private dryGain: GainNode | null = null;
+  private wetGain: GainNode | null = null;
   private sessionBus: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private activeSources = new Set<AudioScheduledSourceNode>();
@@ -35,6 +75,7 @@ class MidiSynthEngine {
   private nextMetronomeTick = 0;
   private onEnded: (() => void) | null = null;
   private masterVolume = 0.8;
+  private reverbMix = 0.16;
   private trackCursors = new Map<string, number>();
 
   private ensureContext(): AudioContext {
@@ -42,25 +83,35 @@ class MidiSynthEngine {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtx();
       const compressor = this.ctx.createDynamicsCompressor();
-      compressor.threshold.value = -14;
+      compressor.threshold.value = -12;
       compressor.knee.value = 18;
       compressor.ratio.value = 4;
       compressor.attack.value = 0.005;
-      compressor.release.value = 0.12;
+      compressor.release.value = 0.14;
 
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = this.masterVolume;
-      this.masterGain.connect(compressor);
+
+      // Subtle studio stereo reverb parallel send
+      this.dryGain = this.ctx.createGain();
+      this.dryGain.gain.value = 1 - this.reverbMix * 0.22;
+
+      this.wetGain = this.ctx.createGain();
+      this.wetGain.gain.value = this.reverbMix;
+
+      const convolver = this.ctx.createConvolver();
+      convolver.buffer = createImpulseResponse(this.ctx, 1.6, 2.7);
+
+      this.masterGain.connect(this.dryGain);
+      this.dryGain.connect(compressor);
+
+      this.masterGain.connect(convolver);
+      convolver.connect(this.wetGain);
+      this.wetGain.connect(compressor);
+
       compressor.connect(this.ctx.destination);
 
-      // Build reusable white noise buffer for drums / breath
-      const len = this.ctx.sampleRate * 1.0;
-      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-      const data = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) {
-        data[i] = Math.random() * 2 - 1;
-      }
-      this.noiseBuffer = buf;
+      this.noiseBuffer = createNoiseBuffer(this.ctx);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -83,6 +134,134 @@ class MidiSynthEngine {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(this.masterVolume, this.ctx.currentTime, 0.015);
     }
+  }
+
+  public setReverbMix(mix: number): void {
+    this.reverbMix = Math.max(0, Math.min(0.65, mix));
+    if (this.wetGain && this.dryGain && this.ctx) {
+      this.wetGain.gain.setTargetAtTime(this.reverbMix, this.ctx.currentTime, 0.02);
+      this.dryGain.gain.setTargetAtTime(1 - this.reverbMix * 0.22, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  public getReverbMix(): number {
+    return this.reverbMix;
+  }
+
+  /**
+   * Renders the full project (or active loop region) into a stereo AudioBuffer
+   * using OfflineAudioContext with the exact same synthesizer & stereo reverb.
+   */
+  public async renderProjectToAudioBuffer(
+    project: MidiProject,
+    options: OfflineRenderOptions = {}
+  ): Promise<AudioBuffer> {
+    const sampleRate = options.sampleRate ?? 44100;
+    const includeReverb = options.includeReverb ?? true;
+    const reverbMix = Math.max(0, Math.min(0.65, options.reverbMix ?? this.reverbMix));
+    const masterVol = Math.max(0.05, Math.min(1, options.masterVolume ?? this.masterVolume));
+    const tailSec = Math.max(0.4, Math.min(4.0, options.tailSec ?? (includeReverb ? 1.8 : 0.85)));
+
+    const barTicks = ticksPerBar(project);
+    const ticksPerSec = (Math.max(20, project.bpm) / 60) * Math.max(1, project.ppq);
+
+    const loopActive =
+      Boolean(options.loopOnly) && project.loopEnabled && project.loopEndBar > project.loopStartBar;
+    const startTick = loopActive ? project.loopStartBar * barTicks : 0;
+    let endTick = loopActive
+      ? project.loopEndBar * barTicks
+      : Math.max(barTicks, project.totalBars * barTicks);
+
+    const anySolo = project.tracks.some((t) => t.solo);
+
+    if (!loopActive) {
+      for (const trk of project.tracks) {
+        const audible = anySolo ? trk.solo : !trk.mute;
+        if (!audible) continue;
+        for (const n of trk.notes) {
+          const nEnd = n.startTick + n.durationTicks;
+          if (nEnd > endTick) endTick = nEnd;
+        }
+      }
+    }
+
+    const durationSec = Math.min(600, Math.max(0.5, (endTick - startTick) / ticksPerSec + tailSec));
+    const totalFrames = Math.ceil(durationSec * sampleRate);
+
+    const OfflineCtx =
+      window.OfflineAudioContext ||
+      (window as unknown as { webkitOfflineAudioContext: typeof OfflineAudioContext }).webkitOfflineAudioContext;
+    if (!OfflineCtx) {
+      throw new Error('Seu navegador não suporta renderização offline de áudio (OfflineAudioContext).');
+    }
+
+    const offlineCtx = new OfflineCtx(2, totalFrames, sampleRate);
+    const offlineNoise = createNoiseBuffer(offlineCtx);
+
+    const compressor = offlineCtx.createDynamicsCompressor();
+    compressor.threshold.value = -10;
+    compressor.knee.value = 16;
+    compressor.ratio.value = 4;
+    compressor.attack.value = 0.004;
+    compressor.release.value = 0.14;
+
+    const bus = offlineCtx.createGain();
+    bus.gain.value = masterVol;
+
+    const dry = offlineCtx.createGain();
+    dry.gain.value = includeReverb ? 1 - reverbMix * 0.22 : 1;
+    bus.connect(dry);
+    dry.connect(compressor);
+
+    if (includeReverb && reverbMix > 0.005) {
+      const convolver = offlineCtx.createConvolver();
+      convolver.buffer = createImpulseResponse(offlineCtx, 1.6, 2.7);
+      const wet = offlineCtx.createGain();
+      wet.gain.value = reverbMix;
+      bus.connect(convolver);
+      convolver.connect(wet);
+      wet.connect(compressor);
+    }
+
+    compressor.connect(offlineCtx.destination);
+
+    // Schedule all audible notes onto the offline context (guard against huge degenerate files)
+    const maxOfflineNotes = 18000;
+    let scheduled = 0;
+
+    for (const trk of project.tracks) {
+      const audible = anySolo ? trk.solo : !trk.mute;
+      if (!audible) continue;
+      const tVol = trk.volume / 127;
+      const tPan = (trk.pan - 64) / 64;
+
+      for (const n of trk.notes) {
+        if (scheduled >= maxOfflineNotes) break;
+        if (n.velocity <= 0) continue;
+        if (n.startTick < startTick || n.startTick >= endTick) continue;
+        const relTime = 0.02 + (n.startTick - startTick) / ticksPerSec;
+        if (relTime >= durationSec - 0.02) continue;
+        const durSec = Math.min(12, Math.max(0.04, n.durationTicks / ticksPerSec));
+        this.triggerVoice(
+          offlineCtx,
+          bus,
+          relTime,
+          trk.channel,
+          trk.program,
+          n.pitch,
+          n.velocity,
+          durSec,
+          tVol,
+          tPan,
+          false,
+          offlineNoise
+        );
+        scheduled++;
+      }
+      if (scheduled >= maxOfflineNotes) break;
+    }
+
+    return await offlineCtx.startRendering();
   }
 
   public setMetronome(enabled: boolean): void {
@@ -404,7 +583,7 @@ class MidiSynthEngine {
   }
 
   private triggerVoice(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     targetBus: AudioNode,
     time: number,
     channel: number,
@@ -414,14 +593,15 @@ class MidiSynthEngine {
     durationSec: number,
     trackVol: number,
     trackPan: number,
-    isPlayback: boolean
+    isPlayback: boolean,
+    noiseBuf?: AudioBuffer | null
   ): void {
     if (isPlayback && this.activeVoicesCount >= this.maxConcurrentVoices) return;
 
     const vel = Math.max(0.05, Math.min(1, velocity / 127));
     const gainLevel = vel * trackVol * 0.34;
 
-    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    const pan = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
     if (pan) {
       pan.pan.value = Math.max(-1, Math.min(1, trackPan));
       pan.connect(targetBus);
@@ -430,7 +610,7 @@ class MidiSynthEngine {
     const tracker = this.createVoiceTracker(isPlayback, pan ? [pan] : []);
 
     if (channel === 9) {
-      this.triggerDrum(ctx, time, pitch, gainLevel * 1.45, outNode, tracker);
+      this.triggerDrum(ctx, time, pitch, gainLevel * 1.45, outNode, tracker, noiseBuf ?? this.noiseBuffer);
       tracker.cleanupIfEmpty();
       return;
     }
@@ -463,7 +643,7 @@ class MidiSynthEngine {
   }
 
   private synthPiano(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     time: number,
     freq: number,
     amp: number,
@@ -511,7 +691,7 @@ class MidiSynthEngine {
   }
 
   private synthBell(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     time: number,
     freq: number,
     amp: number,
@@ -549,7 +729,7 @@ class MidiSynthEngine {
   }
 
   private synthOrgan(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     time: number,
     freq: number,
     amp: number,
@@ -581,7 +761,7 @@ class MidiSynthEngine {
   }
 
   private synthPluck(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     time: number,
     freq: number,
     amp: number,
@@ -612,7 +792,7 @@ class MidiSynthEngine {
   }
 
   private synthBass(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     time: number,
     freq: number,
     amp: number,
@@ -654,7 +834,7 @@ class MidiSynthEngine {
   }
 
   private synthStrings(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     time: number,
     freq: number,
     amp: number,
@@ -690,7 +870,7 @@ class MidiSynthEngine {
   }
 
   private synthBrass(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     time: number,
     freq: number,
     amp: number,
@@ -723,7 +903,7 @@ class MidiSynthEngine {
   }
 
   private synthFlute(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     time: number,
     freq: number,
     amp: number,
@@ -750,7 +930,7 @@ class MidiSynthEngine {
   }
 
   private synthLead(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     time: number,
     freq: number,
     amp: number,
@@ -787,7 +967,7 @@ class MidiSynthEngine {
   }
 
   private synthPad(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     time: number,
     freq: number,
     amp: number,
@@ -823,12 +1003,13 @@ class MidiSynthEngine {
   }
 
   private triggerDrum(
-    ctx: AudioContext,
+    ctx: BaseAudioContext,
     time: number,
     pitch: number,
     amp: number,
     out: AudioNode,
-    tracker: ReturnType<MidiSynthEngine['createVoiceTracker']>
+    tracker: ReturnType<MidiSynthEngine['createVoiceTracker']>,
+    noiseBuffer: AudioBuffer | null
   ): void {
     if (pitch === 35 || pitch === 36) {
       const osc = ctx.createOscillator();
@@ -847,9 +1028,9 @@ class MidiSynthEngine {
     }
 
     if (pitch === 38 || pitch === 40 || pitch === 39) {
-      if (this.noiseBuffer) {
+      if (noiseBuffer) {
         const noise = ctx.createBufferSource();
-        noise.buffer = this.noiseBuffer;
+        noise.buffer = noiseBuffer;
         const filter = tracker.trackNode(ctx.createBiquadFilter());
         filter.type = 'bandpass';
         filter.frequency.value = pitch === 39 ? 1600 : 2200;
@@ -882,11 +1063,11 @@ class MidiSynthEngine {
     }
 
     if (pitch === 42 || pitch === 44 || pitch === 46 || pitch === 49 || pitch === 51 || pitch === 55 || pitch === 57 || pitch === 59) {
-      if (!this.noiseBuffer) return;
+      if (!noiseBuffer) return;
       const isCymbal = pitch === 49 || pitch === 51 || pitch === 55 || pitch === 57 || pitch === 59;
       const isOpen = pitch === 46 || isCymbal;
       const noise = ctx.createBufferSource();
-      noise.buffer = this.noiseBuffer;
+      noise.buffer = noiseBuffer;
       const hp = tracker.trackNode(ctx.createBiquadFilter());
       hp.type = 'highpass';
       hp.frequency.value = isCymbal ? 5200 : 7600;
