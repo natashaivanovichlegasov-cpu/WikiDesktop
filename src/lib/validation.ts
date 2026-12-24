@@ -105,8 +105,12 @@ export function parseCsvList(
 
 export function formatSafeBannerUrl(url: string): string {
   const trimmed = url.trim().slice(0, BLUEPRINT_LIMITS.infoboxBannerMax);
-  if (!trimmed) return '';
-  if (trimmed.startsWith('/src/assets/') || trimmed.startsWith('https://')) {
+  if (!trimmed || /\s/.test(trimmed)) return '';
+  if (
+    trimmed.startsWith('/src/assets/') ||
+    trimmed.startsWith('/assets/') ||
+    trimmed.startsWith('https://')
+  ) {
     return trimmed;
   }
   return '';
@@ -115,6 +119,7 @@ export function formatSafeBannerUrl(url: string): string {
 export function formatSafePhotoUrl(url: string | null | undefined): string {
   if (!url) return '';
   const trimmed = url.trim().slice(0, BLUEPRINT_LIMITS.photoUrlMax);
+  if (!trimmed || /\s/.test(trimmed)) return '';
   if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
     return trimmed;
   }

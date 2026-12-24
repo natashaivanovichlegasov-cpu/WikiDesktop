@@ -23,6 +23,12 @@ import {
   truncate,
 } from '../lib/validation';
 import { extractWikiLinks } from '../lib/wikitext';
+import {
+  scanCommercialSpam,
+  scanContentQualityAndDuplicates,
+  scanFloodAndRepetition,
+  scanLinksAndPhishing,
+} from '../lib/spamCheck';
 import type {
   BotCategory,
   BotStatus,
@@ -269,6 +275,98 @@ export const DEFAULT_BOTS_SEED: Array<{
     ),
   },
   {
+    botId: 'antiespam-links-bot',
+    name: 'Sentinela de Links & Phishing Bot',
+    handle: '@antiespam-links-bot',
+    category: 'moderacao',
+    status: 'active',
+    description:
+      'Verifica encurtadores de URL, domínios suspeitos, excesso de links externos e conexões HTTP inseguras ao criar ou editar artigos.',
+    rateLimitPerMin: 30,
+    scopeNamespaces: ['artigo', 'arquivo', 'lore', 'guia', 'sistema', 'rascunho'],
+    autoApproveEdits: false,
+    scheduleLabel: 'Tempo real + Manual',
+    configJson: JSON.stringify(
+      {
+        blockShorteners: true,
+        flagSuspiciousTlds: true,
+        maxExternalLinks: 5,
+        maxSameDomainRepeats: 3,
+      },
+      null,
+      2
+    ),
+  },
+  {
+    botId: 'antiespam-comercial-bot',
+    name: 'Detector de Propaganda & Golpes Bot',
+    handle: '@antiespam-comercial-bot',
+    category: 'moderacao',
+    status: 'active',
+    description:
+      'Identifica promessas de lucro fácil, golpes financeiros (Pix), apostas/cassinos, links de WhatsApp/Telegram e linguagem promocional agressiva.',
+    rateLimitPerMin: 30,
+    scopeNamespaces: ['artigo', 'arquivo', 'lore', 'guia', 'sistema', 'rascunho'],
+    autoApproveEdits: false,
+    scheduleLabel: 'Tempo real + Manual',
+    configJson: JSON.stringify(
+      {
+        detectFinancialScams: true,
+        detectGamblingPromos: true,
+        detectCommercialMessaging: true,
+        maxPhoneNumbers: 1,
+      },
+      null,
+      2
+    ),
+  },
+  {
+    botId: 'antiespam-flood-bot',
+    name: 'Guardião Anti-Flood & Repetição Bot',
+    handle: '@antiespam-flood-bot',
+    category: 'moderacao',
+    status: 'active',
+    description:
+      'Detecta repetição abusiva de caracteres, excesso de símbolos, linhas duplicadas (flood) e saturação de palavras-chave.',
+    rateLimitPerMin: 30,
+    scopeNamespaces: ['artigo', 'arquivo', 'lore', 'guia', 'sistema', 'rascunho'],
+    autoApproveEdits: false,
+    scheduleLabel: 'Tempo real + Manual',
+    configJson: JSON.stringify(
+      {
+        maxRepeatedChars: 6,
+        maxPunctuationBurst: 3,
+        maxRepeatedLineCount: 2,
+        maxKeywordDensity: 0.22,
+      },
+      null,
+      2
+    ),
+  },
+  {
+    botId: 'antiespam-conteudo-bot',
+    name: 'Validador de Qualidade & Duplicidade Bot',
+    handle: '@antiespam-conteudo-bot',
+    category: 'moderacao',
+    status: 'active',
+    description:
+      'Identifica textos aleatórios de teste, artigos curtos focados apenas em links externos (link-drop), títulos duplicados e abuso de tags.',
+    rateLimitPerMin: 25,
+    scopeNamespaces: ['artigo', 'arquivo', 'lore', 'guia', 'sistema', 'rascunho'],
+    autoApproveEdits: false,
+    scheduleLabel: 'Tempo real + Manual',
+    configJson: JSON.stringify(
+      {
+        detectKeyboardSmash: true,
+        flagShortWithLinks: true,
+        detectDuplicateTitles: true,
+        checkTagStuffing: true,
+      },
+      null,
+      2
+    ),
+  },
+  {
     botId: 'orfaos-grafo-bot',
     name: 'Caçador de Órfãos Bot',
     handle: '@orfaos-bot',
@@ -421,6 +519,24 @@ Este verbete está sob verificação da equipe de **Administradores e Burocratas
 - [ ] Confirmar fontes primárias e referências externas
 - [ ] Padronizar categorias e tags do verbete
 - [ ] Revisar links internos quebrados`,
+  },
+  {
+    templateId: 'aviso-possivel-spam',
+    name: 'Aviso: Possível Spam (Verificação Automática)',
+    syntaxTag: '{{PossivelSpam}}',
+    category: 'aviso',
+    description:
+      'Predefinição inserida automaticamente quando um editor ignora alertas dos robôs anti-spam, sinalizando o verbete para análise da Administração e Burocracia.',
+    defaultNamespace: 'sistema',
+    defaultTags: ['possivel-spam', 'moderacao', 'verificacao-automatica'],
+    defaultCategories: ['Administração', 'Moderação'],
+    enabled: true,
+    content: `[[warning]]
+**Aviso Automático — Possível Conteúdo de Spam ({{PossivelSpam}})**
+Este artigo foi sinalizado pelos robôs de verificação automática durante uma publicação ou edição após o editor optar por **ignorar o alerta**.
+- **Motivos detectados:** Inserir irregularidades reportadas pelos robôs anti-spam.
+- **Situação:** Aguardando análise da **Administração / Burocracia**. Não remova este aviso antes da avaliação da moderação.
+[[/warning]]`,
   },
   {
     templateId: 'artigo-enciclopedico',
@@ -3211,6 +3327,52 @@ export async function executeBotCycle(params: {
       }
     }
     summary = `Sentinela em ${scoped.length} página(s): ${flagged} página(s) sinalizada(s).`;
+  } else if (bot.botId === 'antiespam-links-bot') {
+    let flagged = 0;
+    for (const p of scoped) {
+      const hits = scanLinksAndPhishing(`${p.subtitle}\n${p.summary}\n${p.content}`);
+      if (hits.length > 0) {
+        flagged += 1;
+        findings.push(`${p.title}: ${hits.map((h) => h.rule).join('; ')}.`);
+      }
+    }
+    summary = `Verificação de links/phishing em ${scoped.length} página(s): ${flagged} alerta(s).`;
+  } else if (bot.botId === 'antiespam-comercial-bot') {
+    let flagged = 0;
+    for (const p of scoped) {
+      const hits = scanCommercialSpam(p.title, `${p.subtitle}\n${p.summary}\n${p.content}`);
+      if (hits.length > 0) {
+        flagged += 1;
+        findings.push(`${p.title}: ${hits.map((h) => h.detail).join(' ')}`);
+      }
+    }
+    summary = `Detector comercial/golpes em ${scoped.length} página(s): ${flagged} alerta(s).`;
+  } else if (bot.botId === 'antiespam-flood-bot') {
+    let flagged = 0;
+    for (const p of scoped) {
+      const hits = scanFloodAndRepetition(p.title, `${p.subtitle}\n${p.summary}\n${p.content}`);
+      if (hits.length > 0) {
+        flagged += 1;
+        findings.push(`${p.title}: ${hits.map((h) => h.rule).join('; ')}.`);
+      }
+    }
+    summary = `Anti-flood em ${scoped.length} página(s): ${flagged} página(s) com repetição anormal.`;
+  } else if (bot.botId === 'antiespam-conteudo-bot') {
+    let flagged = 0;
+    for (const p of scoped) {
+      const hits = scanContentQualityAndDuplicates({
+        title: p.title,
+        content: p.content,
+        tags: p.tags,
+        existingPages: pages,
+        currentPageId: p.id,
+      });
+      if (hits.length > 0) {
+        flagged += 1;
+        findings.push(`${p.title}: ${hits.map((h) => h.rule).join('; ')}.`);
+      }
+    }
+    summary = `Qualidade e duplicidade em ${scoped.length} página(s): ${flagged} alerta(s).`;
   } else if (bot.botId === 'taxonomia-tags-bot') {
     const tagCount = new Map<string, number>();
     const tagVariants = new Map<string, Set<string>>();

@@ -43,6 +43,7 @@ import type {
   PageDiscussion,
   PageRevision,
   PublicUser,
+  WikiBot,
   WikiNamespace,
   WikiPage,
   WikiPageStatus,
@@ -77,6 +78,14 @@ import {
 import { WikiRenderer } from './WikiRenderer';
 import { RichWikiEditor } from './RichWikiEditor';
 import { WikiCategoryPicker } from './WikiCategoryPicker';
+import { SpamAlertModal } from './SpamAlertModal';
+import {
+  appendPossibleSpamTag,
+  prependPossibleSpamNotice,
+  runSpamBotsCheck,
+  toSpamFlagPayload,
+  type SpamScanReport,
+} from '../lib/spamCheck';
 import {
   getWikiCategoryBadgeClass,
   getWikiCategoryExplorerPath,
@@ -103,6 +112,7 @@ interface WikiBrowserWindowProps {
   page: WikiPage | undefined;
   allPages: WikiPage[];
   templates?: WikiTemplate[];
+  bots?: WikiBot[];
   watchlistIds: string[];
   initialTab?: 'read' | 'talk' | 'edit' | 'history' | 'source';
   initialDiffRev?: number;
@@ -127,6 +137,7 @@ export function WikiBrowserWindow({
   page,
   allPages,
   templates = [],
+  bots = [],
   watchlistIds,
   initialTab = 'read',
   initialDiffRev,
@@ -186,6 +197,7 @@ export function WikiBrowserWindow({
   const [editInfoboxCode, setEditInfoboxCode] = useState('');
   const [editInfoboxBanner, setEditInfoboxBanner] = useState('');
   const [saving, setSaving] = useState(false);
+  const [pendingSpamReport, setPendingSpamReport] = useState<SpamScanReport | null>(null);
 
   const viewedIdsRef = useRef<Set<string>>(new Set());
   const articleScrollRef = useRef<HTMLDivElement | null>(null);
@@ -217,6 +229,7 @@ export function WikiBrowserWindow({
     setImgFailed(false);
     setConfirmDelete(false);
     setFeedback(null);
+    setPendingSpamReport(null);
     setDirtySuspendedForSave(false);
     if (!page) {
       editBaselineRef.current = '';
@@ -486,6 +499,79 @@ export function WikiBrowserWindow({
     );
   }
 
+  const executeSaveEdit = async (ignoredSpamReport: SpamScanReport | null) => {
+    if (!canEdit || !editTitle.trim()) return;
+    const sanitizedNextCats = sanitizeWikiCategories(editCategoriesList);
+    const rawTags = parseCsvList(editTags, 10);
+    const finalTags = ignoredSpamReport ? appendPossibleSpamTag(rawTags) : rawTags;
+    const finalContent = ignoredSpamReport
+      ? prependPossibleSpamNotice(editContent, ignoredSpamReport)
+      : editContent;
+    const baseSummary = editSummary.trim() || 'Revisão editorial';
+    const finalSummary = ignoredSpamReport
+      ? truncate(`${baseSummary} (alerta de possível spam ignorado)`, BLUEPRINT_LIMITS.summaryMax)
+      : baseSummary;
+
+    setSaving(true);
+    try {
+      await updateWikiPage(
+        user,
+        page,
+        {
+          namespace: editNamespace,
+          title: editTitle.trim(),
+          subtitle: editSubtitle.trim(),
+          summary: finalSummary,
+          content: finalContent,
+          infoboxTitle: editInfoboxTitle.trim(),
+          infoboxType: editInfoboxType.trim(),
+          infoboxStatus: editInfoboxStatus.trim(),
+          infoboxOrigin: editInfoboxOrigin.trim(),
+          infoboxEra: editInfoboxEra.trim(),
+          infoboxCode: editInfoboxCode.trim(),
+          infoboxBanner: editInfoboxBanner.trim(),
+          tags: finalTags,
+          categories: sanitizedNextCats,
+          status:
+            isAdmin || (page.status === 'draft' && editStatus === 'published')
+              ? editStatus
+              : page.status,
+        },
+        editStatus !== page.status ? 'status' : 'edit',
+        ignoredSpamReport ? toSpamFlagPayload(ignoredSpamReport) : undefined
+      );
+      editBaselineRef.current = makeEditSnapshot({
+        title: editTitle,
+        subtitle: editSubtitle,
+        namespace: editNamespace,
+        content: finalContent,
+        tags: finalTags.join(', '),
+        categories: sanitizeWikiCategories(editCategoriesList).join(', '),
+        status: editStatus,
+        infoboxTitle: editInfoboxTitle,
+        infoboxType: editInfoboxType,
+        infoboxStatus: editInfoboxStatus,
+        infoboxOrigin: editInfoboxOrigin,
+        infoboxEra: editInfoboxEra,
+        infoboxCode: editInfoboxCode,
+        infoboxBanner: editInfoboxBanner,
+      });
+      setPendingSpamReport(null);
+      setDirtySuspendedForSave(true);
+      onDirtyChange?.(false);
+      setEditSummary('');
+      setTab('read');
+      showToast(
+        ignoredSpamReport
+          ? 'Revisão publicada com aviso {{PossivelSpam}}. Administração, burocratas e você foram notificados.'
+          : 'Revisão publicada com sucesso.'
+      );
+      window.setTimeout(() => setDirtySuspendedForSave(false), 300);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSaveEdit = async () => {
     if (!canEdit || !editTitle.trim()) return;
     const sanitizedNextCats = sanitizeWikiCategories(editCategoriesList);
@@ -503,58 +589,21 @@ export function WikiBrowserWindow({
         return;
       }
     }
-    setSaving(true);
-    try {
-      await updateWikiPage(
-        user,
-        page,
-        {
-          namespace: editNamespace,
-          title: editTitle.trim(),
-          subtitle: editSubtitle.trim(),
-          summary: editSummary.trim() || 'Revisão editorial',
-          content: editContent,
-          infoboxTitle: editInfoboxTitle.trim(),
-          infoboxType: editInfoboxType.trim(),
-          infoboxStatus: editInfoboxStatus.trim(),
-          infoboxOrigin: editInfoboxOrigin.trim(),
-          infoboxEra: editInfoboxEra.trim(),
-          infoboxCode: editInfoboxCode.trim(),
-          infoboxBanner: editInfoboxBanner.trim(),
-          tags: parseCsvList(editTags, 10),
-          categories: sanitizedNextCats,
-          status:
-            isAdmin || (page.status === 'draft' && editStatus === 'published')
-              ? editStatus
-              : page.status,
-        },
-        editStatus !== page.status ? 'status' : 'edit'
-      );
-      editBaselineRef.current = makeEditSnapshot({
-        title: editTitle,
-        subtitle: editSubtitle,
-        namespace: editNamespace,
-        content: editContent,
-        tags: editTags,
-        categories: sanitizeWikiCategories(editCategoriesList).join(', '),
-        status: editStatus,
-        infoboxTitle: editInfoboxTitle,
-        infoboxType: editInfoboxType,
-        infoboxStatus: editInfoboxStatus,
-        infoboxOrigin: editInfoboxOrigin,
-        infoboxEra: editInfoboxEra,
-        infoboxCode: editInfoboxCode,
-        infoboxBanner: editInfoboxBanner,
-      });
-      setDirtySuspendedForSave(true);
-      onDirtyChange?.(false);
-      setEditSummary('');
-      setTab('read');
-      showToast('Revisão publicada com sucesso.');
-      window.setTimeout(() => setDirtySuspendedForSave(false), 300);
-    } finally {
-      setSaving(false);
+    const spamReport = runSpamBotsCheck({
+      title: editTitle.trim(),
+      subtitle: editSubtitle.trim(),
+      summary: editSummary.trim(),
+      content: editContent,
+      tags: parseCsvList(editTags, 10),
+      existingPages: allPages,
+      currentPageId: page.id,
+      activeBots: bots,
+    });
+    if (spamReport.hasIssues) {
+      setPendingSpamReport(spamReport);
+      return;
     }
+    await executeSaveEdit(null);
   };
 
   const handleRestoreRevision = async (rev: PageRevision) => {
@@ -2389,6 +2438,17 @@ export function WikiBrowserWindow({
           </div>
         )}
       </div>
+      {pendingSpamReport && (
+        <SpamAlertModal
+          open={Boolean(pendingSpamReport)}
+          actionLabel="editar"
+          pageTitle={editTitle.trim() || page.title}
+          report={pendingSpamReport}
+          busy={saving}
+          onCancel={() => setPendingSpamReport(null)}
+          onIgnoreAndProceed={() => void executeSaveEdit(pendingSpamReport)}
+        />
+      )}
     </div>
   );
 }

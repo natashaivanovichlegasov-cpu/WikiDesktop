@@ -23,7 +23,9 @@ import {
   Bot,
   FileCode2,
 } from 'lucide-react';
-import { ADMIN_EMAIL } from '../lib/firebase';
+import { doc, getDoc } from 'firebase/firestore';
+import { ADMIN_EMAIL, db } from '../lib/firebase';
+import { isUserAdminEmail } from '../services/wikiService';
 import type {
   ExtensionApp,
   PublicUser,
@@ -128,6 +130,28 @@ export function UserManagementWindow({
   onUseTemplate,
 }: UserManagementWindowProps) {
   const canManageUsers = isAdmin || isBureaucrat;
+  const isFounderActor = isUserAdminEmail(user);
+  const [hasAdminMarker, setHasAdminMarker] = useState(false);
+  const canManageAdmins = isFounderActor || hasAdminMarker;
+
+  useEffect(() => {
+    if (isFounderActor || !isAdmin) {
+      setHasAdminMarker(false);
+      return;
+    }
+    let cancelled = false;
+    void getDoc(doc(db, 'admins', user.uid))
+      .then((snap) => {
+        if (!cancelled) setHasAdminMarker(snap.exists());
+      })
+      .catch(() => {
+        if (!cancelled) setHasAdminMarker(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isFounderActor, isAdmin, user.uid]);
+
   const actorRole: 'admin' | 'bureaucrat' =
     publicUser?.role === 'bureaucrat' ? 'bureaucrat' : isAdmin ? 'admin' : 'bureaucrat';
   const actorName = publicUser?.displayName || user.displayName || 'Gestor';
@@ -292,10 +316,14 @@ export function UserManagementWindow({
   const isTargetBootstrapAdmin = selectedUser
     ? selectedUser.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()
     : false;
+  const isTargetAdmin = selectedUser ? selectedUser.role === 'admin' : false;
   const canEditSelectedGovernance =
-    selectedUser !== null && !isTargetSelf && !isTargetBootstrapAdmin;
+    selectedUser !== null &&
+    !isTargetSelf &&
+    !isTargetBootstrapAdmin &&
+    (canManageAdmins || !isTargetAdmin);
   const canDeleteSelected =
-    isAdmin && selectedUser !== null && !isTargetSelf && !isTargetBootstrapAdmin;
+    canManageAdmins && selectedUser !== null && !isTargetSelf && !isTargetBootstrapAdmin;
 
   const currentSelectedPreset: UserFunctionPreset | null = selectedUser
     ? userToFunctionPreset(selectedUser.role, selectedUser.status)
@@ -800,6 +828,15 @@ export function UserManagementWindow({
                     </div>
                   )}
 
+                  {isTargetAdmin && !canManageAdmins && !isTargetBootstrapAdmin && !isTargetSelf && (
+                    <div className="flex items-start gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-[11px] text-rose-900 dark:text-rose-200">
+                      <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-500" />
+                      <span>
+                        Somente o administrador principal pode alterar funções ou aplicar restrições a contas de Administrador.
+                      </span>
+                    </div>
+                  )}
+
                   {/* Governance Controls */}
                   <div className="space-y-3 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
                     <p className="font-semibold">Função e status da conta</p>
@@ -816,7 +853,9 @@ export function UserManagementWindow({
                         }
                         className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800"
                       >
-                        <option value="admin">Administrador</option>
+                        <option value="admin" disabled={!canManageAdmins}>
+                          Administrador{!canManageAdmins ? ' (somente admin principal)' : ''}
+                        </option>
                         <option value="bureaucrat">Burocrata</option>
                         <option value="editor">Editor</option>
                         <option value="blocked">Bloqueado (impede edições)</option>

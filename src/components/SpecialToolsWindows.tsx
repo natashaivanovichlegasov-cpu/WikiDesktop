@@ -34,6 +34,7 @@ import type {
   RecentChange,
   ThemeMode,
   WallpaperId,
+  WikiBot,
   WikiNamespace,
   WikiPage,
   WikiPageStatus,
@@ -59,6 +60,14 @@ import {
   isAdminOnlyWikiCategory,
   sanitizeWikiCategories,
 } from '../lib/wikiCategories';
+import { SpamAlertModal } from './SpamAlertModal';
+import {
+  appendPossibleSpamTag,
+  prependPossibleSpamNotice,
+  runSpamBotsCheck,
+  toSpamFlagPayload,
+  type SpamScanReport,
+} from '../lib/spamCheck';
 
 function useExplorerHistory(initialPath: string) {
   const [history, setHistory] = useState<string[]>([initialPath]);
@@ -1605,6 +1614,7 @@ interface NewPageWindowProps {
   canManageUsers?: boolean;
   allPages?: WikiPage[];
   templates?: WikiTemplate[];
+  bots?: WikiBot[];
   initialTemplate?: WikiTemplate | null;
   initialSlugHint?: string;
   initialCategory?: string;
@@ -1621,6 +1631,7 @@ export function NewPageWindow({
   canManageUsers = false,
   allPages = [],
   templates = [],
+  bots = [],
   initialTemplate = null,
   initialSlugHint = '',
   initialCategory = '',
@@ -1686,6 +1697,7 @@ export function NewPageWindow({
   const [infoboxBanner, setInfoboxBanner] = useState('');
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [pendingSpamReport, setPendingSpamReport] = useState<SpamScanReport | null>(null);
 
   const previewSlug = `${namespace}:${slugify(
     title.trim() || 'nova-pagina'
@@ -1782,6 +1794,54 @@ export function NewPageWindow({
     setContent(TEMPLATES[ns].body);
   };
 
+  const executeCreate = async (ignoredSpamReport: SpamScanReport | null) => {
+    if (!title.trim() || !canCreate) return;
+    const nextCats = sanitizeWikiCategories(categoriesList);
+    const rawTags = parseCsvList(tags, 10);
+    const finalTags = ignoredSpamReport ? appendPossibleSpamTag(rawTags) : rawTags;
+    const finalContent = ignoredSpamReport
+      ? prependPossibleSpamNotice(content, ignoredSpamReport)
+      : content;
+    const summaryText = ignoredSpamReport
+      ? `Criação do verbete ${previewSlug} (alerta de possível spam ignorado)`
+      : `Criação do verbete ${previewSlug}`;
+
+    setBusy(true);
+    try {
+      const id = await createWikiPage(
+        user,
+        {
+          title: title.trim(),
+          subtitle: subtitle.trim(),
+          namespace,
+          slugInput: previewSlug,
+          summary: summaryText,
+          content: finalContent,
+          infoboxTitle: infoboxTitle.trim() || title.trim(),
+          infoboxType: infoboxType.trim() || TEMPLATES[namespace].infoboxType,
+          infoboxStatus: infoboxStatus.trim() || (status === 'draft' ? 'Rascunho' : 'Ativo'),
+          infoboxOrigin: infoboxOrigin.trim() || 'Wiki Desktop',
+          infoboxEra: infoboxEra.trim() || 'Registro Atual',
+          infoboxCode:
+            infoboxCode.trim() ||
+            `${namespace.slice(0, 3).toUpperCase()}-${String(
+              Math.floor(Math.random() * 899) + 100
+            )}`,
+          infoboxBanner: infoboxBanner.trim(),
+          tags: finalTags,
+          categories: nextCats,
+          status,
+        },
+        ignoredSpamReport ? toSpamFlagPayload(ignoredSpamReport) : undefined
+      );
+      setPendingSpamReport(null);
+      onDirtyChange?.(false);
+      onCreated(id);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !canCreate) return;
@@ -1793,35 +1853,19 @@ export function NewPageWindow({
       );
       return;
     }
-    setBusy(true);
-    try {
-      const id = await createWikiPage(user, {
-        title: title.trim(),
-        subtitle: subtitle.trim(),
-        namespace,
-        slugInput: previewSlug,
-        summary: `Criação do verbete ${previewSlug}`,
-        content,
-        infoboxTitle: infoboxTitle.trim() || title.trim(),
-        infoboxType: infoboxType.trim() || TEMPLATES[namespace].infoboxType,
-        infoboxStatus: infoboxStatus.trim() || (status === 'draft' ? 'Rascunho' : 'Ativo'),
-        infoboxOrigin: infoboxOrigin.trim() || 'Wiki Desktop',
-        infoboxEra: infoboxEra.trim() || 'Registro Atual',
-        infoboxCode:
-          infoboxCode.trim() ||
-          `${namespace.slice(0, 3).toUpperCase()}-${String(
-            Math.floor(Math.random() * 899) + 100
-          )}`,
-        infoboxBanner: infoboxBanner.trim(),
-        tags: parseCsvList(tags, 10),
-        categories: nextCats,
-        status,
-      });
-      onDirtyChange?.(false);
-      onCreated(id);
-    } finally {
-      setBusy(false);
+    const spamReport = runSpamBotsCheck({
+      title: title.trim(),
+      subtitle: subtitle.trim(),
+      content,
+      tags: parseCsvList(tags, 10),
+      existingPages: allPages,
+      activeBots: bots,
+    });
+    if (spamReport.hasIssues) {
+      setPendingSpamReport(spamReport);
+      return;
     }
+    await executeCreate(null);
   };
 
   if (!canCreate) {
@@ -2081,6 +2125,17 @@ export function NewPageWindow({
           </select>
         </div>
       </div>
+      {pendingSpamReport && (
+        <SpamAlertModal
+          open={Boolean(pendingSpamReport)}
+          actionLabel="criar"
+          pageTitle={title.trim()}
+          report={pendingSpamReport}
+          busy={busy}
+          onCancel={() => setPendingSpamReport(null)}
+          onIgnoreAndProceed={() => void executeCreate(pendingSpamReport)}
+        />
+      )}
     </form>
   );
 }

@@ -1,7 +1,8 @@
 import express from 'express';
+import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
+import { createServer as createViteServer, type ViteDevServer } from 'vite';
 import { REPO_SOURCES, searchRepositories } from './server/repoExplorer';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -292,10 +293,50 @@ function parseRssOrAtom(
   return items;
 }
 
+const MAX_FEED_BYTES = 2 * 1024 * 1024;
+
+async function readTextWithLimit(response: Response, maxBytes: number): Promise<string> {
+  const contentLength = Number(response.headers.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new Error('Feed excedeu o limite de tamanho permitido.');
+  }
+  if (!response.body) {
+    const text = await response.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      throw new Error('Feed excedeu o limite de tamanho permitido.');
+    }
+    return text;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error('Feed excedeu o limite de tamanho permitido.');
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
+}
+
 async function fetchFeed(
   source: NewsSourceConfig,
   maxItemsPerFeed: number
 ): Promise<ParsedNewsItem[]> {
+  const parsedUrl = new URL(source.feedUrl);
+  if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+    throw new Error('Protocolo de feed não permitido.');
+  }
   const response = await fetch(source.feedUrl, {
     headers: {
       'User-Agent': 'WikiDesktop/1.0 (+https://wazzimagiygg.com)',
@@ -306,7 +347,7 @@ async function fetchFeed(
   if (!response.ok) {
     throw new Error(`HTTP ${response.status}`);
   }
-  const xml = await response.text();
+  const xml = await readTextWithLimit(response, MAX_FEED_BYTES);
   return parseRssOrAtom(xml, source, maxItemsPerFeed);
 }
 
@@ -520,9 +561,15 @@ async function startServer() {
     }
   });
 
+  const httpServer = http.createServer(app);
+  let vite: ViteDevServer | null = null;
+
   if (!IS_PROD) {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
+    vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        ws: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -534,7 +581,38 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  let shuttingDown = false;
+  const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    try {
+      await vite?.close();
+    } catch {
+      // Ignore close errors during shutdown
+    }
+    httpServer.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 2000).unref();
+  };
+
+  process.once('SIGTERM', () => {
+    void shutdown();
+  });
+  process.once('SIGINT', () => {
+    void shutdown();
+  });
+
+  httpServer.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`Port ${PORT} is already in use.`);
+    } else {
+      console.error('Server error:', err);
+    }
+    process.exit(1);
+  });
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Wiki Desktop server listening on http://0.0.0.0:${PORT}`);
   });
 }

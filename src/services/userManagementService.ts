@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   limit,
   query,
@@ -11,6 +12,7 @@ import {
 import type { User } from 'firebase/auth';
 import { ADMIN_EMAIL, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { BLUEPRINT_LIMITS, makeSafeDocId, truncate } from '../lib/validation';
+import { isUserAdminEmail } from './wikiService';
 import type {
   PrivateUser,
   PublicUser,
@@ -184,6 +186,15 @@ export async function updateUserGovernance(params: {
   // Automatically revoke elevated role if account is blocked or banned
   const effectiveRole: UserRole =
     nextStatus === 'blocked' || nextStatus === 'banned' ? 'editor' : nextRole;
+  // Match Firestore rules: only root founder or /admins/{uid} marker can grant 'admin' or modify 'admin' accounts
+  if (!isUserAdminEmail(actor) && (target.role === 'admin' || effectiveRole === 'admin')) {
+    const adminMarker = await getDoc(doc(db, 'admins', actor.uid)).catch(() => null);
+    if (!adminMarker?.exists()) {
+      throw new Error(
+        'Somente o administrador principal pode conceder o cargo de Administrador ou modificar contas de Administrador.'
+      );
+    }
+  }
   const roleChanged = effectiveRole !== target.role;
   const statusChanged = nextStatus !== target.status;
   const cleanReason = truncate(
@@ -264,6 +275,7 @@ export async function sendUserNotice(params: {
   const notifId = makeSafeDocId('notif');
   batch.set(doc(db, 'notifications', notifId), {
     recipientId: target.uid,
+    actorId: actor.uid,
     actorName: safeActorName,
     title: safeTitle,
     message: safeMessage,

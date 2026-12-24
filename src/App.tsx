@@ -1253,6 +1253,7 @@ function DesktopOSApp() {
                 page={allAccessiblePages.find((p) => p.id === win.pageId)}
                 allPages={allAccessiblePages}
                 templates={templates}
+                bots={bots}
                 watchlistIds={privateUser?.watchlist ?? []}
                 initialTab={win.initialTab}
                 initialDiffRev={win.initialDiffRev}
@@ -1337,6 +1338,7 @@ function DesktopOSApp() {
                 canManageUsers={canManageUsers}
                 allPages={allAccessiblePages}
                 templates={templates}
+                bots={bots}
                 initialTemplate={newPageTemplate}
                 initialSlugHint={newPageHint}
                 initialCategory={newPageCategory}

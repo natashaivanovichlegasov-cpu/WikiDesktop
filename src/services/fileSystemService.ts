@@ -421,12 +421,51 @@ function formatByteSize(bytes: number): string {
 
 export { formatByteSize };
 
+const SAFE_FIRESTORE_SEGMENT_RE = /^[a-zA-Z0-9_-]{1,128}$/;
+const ALLOWED_ROOT_COLLECTIONS = new Set([
+  ...ROOT_FIRESTORE_FOLDERS.map((f) => f.id),
+  'userAuditLogs',
+]);
+
+function assertValidDocId(docId: string): string {
+  const trimmed = docId.trim();
+  if (!SAFE_FIRESTORE_SEGMENT_RE.test(trimmed)) {
+    throw new Error('ID de documento inválido. Use apenas letras, números, hífen ou sublinhado.');
+  }
+  return trimmed;
+}
+
+function assertValidCollectionPath(collectionPath: string): string[] {
+  if (!collectionPath || collectionPath.includes('..') || collectionPath.startsWith('/') || collectionPath.endsWith('/')) {
+    throw new Error('Caminho de coleção inválido.');
+  }
+  const segments = collectionPath.split('/');
+  if (segments.length !== 1 && segments.length !== 3) {
+    throw new Error('Profundidade de coleção não permitida.');
+  }
+  for (const seg of segments) {
+    if (!SAFE_FIRESTORE_SEGMENT_RE.test(seg)) {
+      throw new Error('Segmento de coleção inválido.');
+    }
+  }
+  if (!ALLOWED_ROOT_COLLECTIONS.has(segments[0])) {
+    throw new Error('Coleção não permitida no explorador de banco.');
+  }
+  if (segments.length === 3) {
+    const rootDef = ROOT_FIRESTORE_FOLDERS.find((f) => f.id === segments[0]);
+    if (!rootDef?.subCollections?.includes(segments[2])) {
+      throw new Error('Subcoleção não permitida.');
+    }
+  }
+  return segments;
+}
+
 export async function listCollectionAsJsonFiles(
   collectionPath: string,
   user: User,
   isAdmin: boolean
 ): Promise<JsonDocItem[]> {
-  const segments = collectionPath.split('/').filter(Boolean);
+  const segments = assertValidCollectionPath(collectionPath);
   const rootCol = segments[0];
   const isSubCollection = segments.length === 3;
   const subColName = isSubCollection ? segments[2] : null;
@@ -565,6 +604,8 @@ export async function saveJsonDocumentFromEditor(
   rawJsonText: string,
   originalData: DocumentData | null
 ): Promise<void> {
+  assertValidCollectionPath(collectionPath);
+  const safeDocId = assertValidDocId(docId);
   const parsed = JSON.parse(rawJsonText) as Record<string, unknown>;
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('O conteúdo JSON deve ser um objeto válido ({ ... }).');
@@ -582,7 +623,7 @@ export async function saveJsonDocumentFromEditor(
     prepared.createdAt = serverTimestamp();
   }
 
-  const fullPath = `${collectionPath}/${docId}`;
+  const fullPath = `${collectionPath}/${safeDocId}`;
   try {
     await setDoc(doc(db, fullPath), prepared);
   } catch (error) {
@@ -594,7 +635,9 @@ export async function deleteDatabaseDocument(
   collectionPath: string,
   docId: string
 ): Promise<void> {
-  const fullPath = `${collectionPath}/${docId}`;
+  assertValidCollectionPath(collectionPath);
+  const safeDocId = assertValidDocId(docId);
+  const fullPath = `${collectionPath}/${safeDocId}`;
   try {
     await deleteDoc(doc(db, fullPath));
   } catch (error) {

@@ -37,6 +37,7 @@ import {
   isValidMentionUid,
   MENTION_NOTIFICATION_TITLE,
 } from '../lib/wikiMentions';
+import type { SpamFlagPayload } from '../lib/spamCheck';
 import { INITIAL_SEED_PAGES } from '../lib/seedData';
 import type {
   AppNotification,
@@ -202,7 +203,6 @@ export async function updatePrivatePreferences(
   try {
     const ref = doc(db, 'privateUsers', uid);
     await updateDoc(ref, {
-      email: truncate(current.email, BLUEPRINT_LIMITS.emailMax),
       wallpaper: updates.wallpaper ?? current.wallpaper,
       theme: updates.theme ?? current.theme,
       cookiesAccepted: updates.cookiesAccepted ?? current.cookiesAccepted,
@@ -371,9 +371,10 @@ export async function seedInitialWikiIfEmpty(user: User): Promise<boolean> {
   }
 
   // Welcome notification for the user
-  const welcomeNotifRef = doc(db, 'notifications', `welcome-${user.uid.slice(0, 20)}`);
+  const welcomeNotifRef = doc(db, 'notifications', `welcome-${user.uid.slice(0, 48)}`);
   batch.set(welcomeNotifRef, {
     recipientId: user.uid,
+    actorId: user.uid,
     actorName: 'Wiki Desktop',
     title: 'Bem-vindo ao Wiki Desktop',
     message: 'O acervo inicial foi carregado com sucesso. Clique em qualquer verbete ou crie uma nova página.',
@@ -579,9 +580,76 @@ export interface CreatePagePayload {
   status: WikiPageStatus;
 }
 
+async function queueSpamAlertNotifications(params: {
+  batch: ReturnType<typeof writeBatch>;
+  actor: User;
+  editorName: string;
+  pageId: string;
+  pageTitle: string;
+  spamFlag: SpamFlagPayload;
+  alreadyNotified: Set<string>;
+}): Promise<void> {
+  const { batch, actor, editorName, pageId, pageTitle, spamFlag, alreadyNotified } = params;
+  const handlesLabel = spamFlag.botHandles.slice(0, 3).join(', ') || '@sentinela-bot';
+
+  // 1. Always notify the editor's own notifications page
+  if (!alreadyNotified.has(actor.uid)) {
+    alreadyNotified.add(actor.uid);
+    const selfNotifId = makeSafeDocId('notif');
+    batch.set(doc(db, 'notifications', selfNotifId), {
+      recipientId: actor.uid,
+      actorId: actor.uid,
+      actorName: 'Robôs Anti-Spam',
+      title: 'Artigo marcado como possível spam',
+      message: truncate(
+        `Você ignorou o alerta de ${handlesLabel} em "${pageTitle}". A predefinição {{PossivelSpam}} foi adicionada e a administração foi notificada.`,
+        BLUEPRINT_LIMITS.notificationMessageMax
+      ),
+      pageId,
+      read: false,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  // 2. Notify every active administrator and bureaucrat
+  let staffRecipients: PublicUser[] = [];
+  try {
+    const allUsers = await fetchMentionableUsers();
+    staffRecipients = allUsers.filter(
+      (u) =>
+        u.uid !== actor.uid &&
+        !alreadyNotified.has(u.uid) &&
+        (u.role === 'admin' || u.role === 'bureaucrat') &&
+        (u.status ?? 'active') === 'active'
+    );
+  } catch {
+    staffRecipients = [];
+  }
+
+  const MAX_STAFF_NOTIFS = 25;
+  for (const staff of staffRecipients.slice(0, MAX_STAFF_NOTIFS)) {
+    alreadyNotified.add(staff.uid);
+    const notifId = makeSafeDocId('notif');
+    batch.set(doc(db, 'notifications', notifId), {
+      recipientId: staff.uid,
+      actorId: actor.uid,
+      actorName: editorName,
+      title: 'Alerta de possível spam',
+      message: truncate(
+        `${editorName} ignorou o alerta (${handlesLabel}) em "${pageTitle}": ${spamFlag.summary}. Predefinição {{PossivelSpam}} aplicada.`,
+        BLUEPRINT_LIMITS.notificationMessageMax
+      ),
+      pageId,
+      read: false,
+      createdAt: serverTimestamp(),
+    });
+  }
+}
+
 export async function createWikiPage(
   user: User,
-  payload: CreatePagePayload
+  payload: CreatePagePayload,
+  spamFlag?: SpamFlagPayload
 ): Promise<string> {
   assertCanEdit(user);
   const pageId = makeSafeDocId('page');
@@ -672,6 +740,7 @@ export async function createWikiPage(
         const notifId = makeSafeDocId('notif');
         batch.set(doc(db, 'notifications', notifId), {
           recipientId: target.uid,
+          actorId: user.uid,
           actorName: editorName,
           title: MENTION_NOTIFICATION_TITLE,
           message: truncate(
@@ -684,6 +753,19 @@ export async function createWikiPage(
         });
       }
     }
+  }
+
+  const spamNotified = new Set<string>();
+  if (spamFlag) {
+    await queueSpamAlertNotifications({
+      batch,
+      actor: user,
+      editorName,
+      pageId,
+      pageTitle: safeTitle,
+      spamFlag,
+      alreadyNotified: spamNotified,
+    });
   }
 
   try {
@@ -716,7 +798,8 @@ export async function updateWikiPage(
   user: User,
   existingPage: WikiPage,
   payload: UpdatePagePayload,
-  actionType: RecentChangeAction = 'edit'
+  actionType: RecentChangeAction = 'edit',
+  spamFlag?: SpamFlagPayload
 ): Promise<void> {
   assertCanEdit(user);
   const pageId = existingPage.id;
@@ -807,6 +890,7 @@ export async function updateWikiPage(
         const notifId = makeSafeDocId('notif');
         batch.set(doc(db, 'notifications', notifId), {
           recipientId: target.uid,
+          actorId: user.uid,
           actorName: editorName,
           title: MENTION_NOTIFICATION_TITLE,
           message: truncate(
@@ -830,12 +914,25 @@ export async function updateWikiPage(
     const notifId = makeSafeDocId('notif');
     batch.set(doc(db, 'notifications', notifId), {
       recipientId: existingPage.authorId,
+      actorId: user.uid,
       actorName: editorName,
       title: 'Página editada',
       message: truncate(`${editorName} revisou "${safeTitle}": ${safeSummary}`, BLUEPRINT_LIMITS.notificationMessageMax),
       pageId,
       read: false,
       createdAt: serverTimestamp(),
+    });
+  }
+
+  if (spamFlag) {
+    await queueSpamAlertNotifications({
+      batch,
+      actor: user,
+      editorName,
+      pageId,
+      pageTitle: safeTitle,
+      spamFlag,
+      alreadyNotified: mentionedAuthor,
     });
   }
 
@@ -937,6 +1034,7 @@ export async function addDiscussionComment(
     const notifId = makeSafeDocId('notif');
     batch.set(doc(db, 'notifications', notifId), {
       recipientId: page.authorId,
+      actorId: user.uid,
       actorName: authorName,
       title: 'Nova discussão',
       message: truncate(`${authorName} comentou em "${page.title}": ${safeTopic}`, BLUEPRINT_LIMITS.notificationMessageMax),
@@ -1007,8 +1105,7 @@ export async function castWikiVote(
   }
 
   batch.update(pageRef, {
-    rating: page.rating + delta,
-    updatedAt: serverTimestamp(),
+    rating: increment(delta),
   });
 
   try {
@@ -1023,8 +1120,7 @@ export async function incrementPageView(page: WikiPage): Promise<void> {
   const path = `pages/${page.id}`;
   try {
     await updateDoc(doc(db, path), {
-      viewsCount: page.viewsCount + 1,
-      updatedAt: serverTimestamp(),
+      viewsCount: increment(1),
     });
   } catch {
     // Non-critical telemetry increment; swallow silently if throttled

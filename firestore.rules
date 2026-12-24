@@ -33,6 +33,16 @@ service cloud.firestore {
       return slug is string && slug.size() >= 1 && slug.size() <= 120 && slug.matches('^[a-zA-Z0-9_\\-:]+$');
     }
 
+    function isSafeHttpUrlOrEmpty(url, maxLen) {
+      return url is string && url.size() <= maxLen
+        && (url == '' || url.matches('^https?://[^\\s]+$'));
+    }
+
+    function isSafeBannerUrlOrEmpty(url, maxLen) {
+      return url is string && url.size() <= maxLen
+        && (url == '' || url.matches('^(https://|/src/assets/|/assets/)[^\\s]*$'));
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -41,6 +51,7 @@ service cloud.firestore {
       return resource.data;
     }
 
+    // Root/Founder admin or explicit server-managed /admins/{uid} marker
     function isAdmin() {
       return isVerified() && (
         request.auth.token.email == 'natashaivanovichlegasov@gmail.com' ||
@@ -70,10 +81,17 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
-    function isValidStringList(listVal, maxLen) {
+    // Checks list size and guards both first and last entries against type/length poisoning
+    function isValidStringListBounded(listVal, maxLen, maxItemLen) {
       return listVal is list
         && listVal.size() <= maxLen
-        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 60));
+        && (listVal.size() == 0
+          || (listVal[0] is string && listVal[0].size() <= maxItemLen
+            && listVal[listVal.size() - 1] is string && listVal[listVal.size() - 1].size() <= maxItemLen));
+    }
+
+    function isValidStringList(listVal, maxLen) {
+      return isValidStringListBounded(listVal, maxLen, 60);
     }
 
     function isValidNamespace(ns) {
@@ -82,6 +100,30 @@ service cloud.firestore {
 
     function isValidPageStatus(st) {
       return st in ['published', 'draft', 'protected', 'archived'];
+    }
+
+    function isValidPageRatingDelta(pageId) {
+      let votePath = /databases/$(database)/documents/pages/$(pageId)/votes/$(request.auth.uid);
+      return (
+        // New vote created atomically
+        (!exists(votePath) && existsAfter(votePath)
+          && incoming().rating == existing().rating + getAfter(votePath).data.value) ||
+        // Existing vote switched (+1 <-> -1) atomically
+        (exists(votePath) && existsAfter(votePath)
+          && incoming().rating == existing().rating + (getAfter(votePath).data.value - get(votePath).data.value)) ||
+        // Existing vote deleted atomically
+        (exists(votePath) && !existsAfter(votePath)
+          && incoming().rating == existing().rating - get(votePath).data.value)
+      );
+    }
+
+    function pageExistsAndReadableForSub(pageId) {
+      let pagePath = /databases/$(database)/documents/pages/$(pageId);
+      return exists(pagePath) && (
+        get(pagePath).data.status in ['published', 'protected', 'archived'] ||
+        get(pagePath).data.authorId == request.auth.uid ||
+        isAdmin()
+      );
     }
 
     // ------------------------------------------------------------------
@@ -93,12 +135,13 @@ service cloud.firestore {
         && data.uid == uid
         && isValidId(data.uid)
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100
-        && data.photoURL is string && data.photoURL.size() <= 500
+        && isSafeHttpUrlOrEmpty(data.photoURL, 500)
         && data.role in ['editor', 'bureaucrat', 'admin']
         && data.bio is string && data.bio.size() <= 300
         && data.editsCount is int && data.editsCount >= 0 && data.editsCount <= 1000000
         && (!('status' in data) || data.status in ['active', 'blocked', 'banned'])
         && (!('statusReason' in data) || (data.statusReason is string && data.statusReason.size() <= 240))
+        && (data.get('status', 'active') == 'active' || data.role == 'editor')
         && data.updatedAt is timestamp && data.updatedAt == request.time;
     }
 
@@ -111,7 +154,7 @@ service cloud.firestore {
         && data.wallpaper in ['horizon', 'archive', 'slate', 'midnight']
         && data.theme in ['dark', 'light']
         && data.cookiesAccepted is bool
-        && isValidStringList(data.watchlist, 50)
+        && isValidStringListBounded(data.watchlist, 50, 128)
         && data.updatedAt is timestamp && data.updatedAt == request.time;
     }
 
@@ -155,7 +198,7 @@ service cloud.firestore {
         && data.infoboxOrigin is string && data.infoboxOrigin.size() <= 120
         && data.infoboxEra is string && data.infoboxEra.size() <= 80
         && data.infoboxCode is string && data.infoboxCode.size() <= 40
-        && data.infoboxBanner is string && data.infoboxBanner.size() <= 240
+        && isSafeBannerUrlOrEmpty(data.infoboxBanner, 240)
         && isValidStringList(data.tags, 10)
         && isValidStringList(data.categories, 8)
         && isValidPageStatus(data.status)
@@ -172,7 +215,7 @@ service cloud.firestore {
         && (!('verifiedAt' in data) || data.verifiedAt == null || data.verifiedAt is timestamp)
         && (!('verificationNote' in data) || (data.verificationNote is string && data.verificationNote.size() <= 240))
         && data.createdAt is timestamp
-        && data.updatedAt is timestamp && data.updatedAt == request.time;
+        && data.updatedAt is timestamp;
     }
 
     function isValidPageRevision(data, pageId) {
@@ -197,7 +240,7 @@ service cloud.firestore {
         && isValidId(data.pageId)
         && isValidId(data.authorId)
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
-        && data.authorPhoto is string && data.authorPhoto.size() <= 500
+        && isSafeHttpUrlOrEmpty(data.authorPhoto, 500)
         && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 140
         && data.body is string && data.body.size() >= 1 && data.body.size() <= 4000
         && data.createdAt is timestamp
@@ -226,7 +269,7 @@ service cloud.firestore {
           'createdAt'
         ])
         && isValidId(data.pageId)
-        && data.pageSlug is string && data.pageSlug.size() >= 1 && data.pageSlug.size() <= 120
+        && isValidSlug(data.pageSlug)
         && data.pageTitle is string && data.pageTitle.size() >= 1 && data.pageTitle.size() <= 160
         && isValidNamespace(data.namespace)
         && data.action in ['create', 'edit', 'comment', 'vote', 'status']
@@ -243,12 +286,13 @@ service cloud.firestore {
 
     function isValidNotification(data) {
       return data.keys().hasAll(['recipientId', 'actorName', 'title', 'message', 'pageId', 'read', 'createdAt'])
-        && data.keys().hasOnly(['recipientId', 'actorName', 'title', 'message', 'pageId', 'read', 'createdAt'])
+        && data.keys().hasOnly(['recipientId', 'actorId', 'actorName', 'title', 'message', 'pageId', 'read', 'createdAt'])
         && isValidId(data.recipientId)
+        && (!('actorId' in data) || isValidId(data.actorId))
         && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 100
         && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
         && data.message is string && data.message.size() >= 1 && data.message.size() <= 400
-        && data.pageId is string && data.pageId.size() <= 128
+        && data.pageId is string && (data.pageId == '' || isValidId(data.pageId))
         && data.read is bool
         && data.createdAt is timestamp;
     }
@@ -334,7 +378,9 @@ service cloud.firestore {
         && data.status in ['active', 'paused', 'disabled']
         && data.description is string && data.description.size() <= 400
         && data.rateLimitPerMin is int && data.rateLimitPerMin >= 1 && data.rateLimitPerMin <= 120
-        && isValidStringList(data.scopeNamespaces, 6)
+        && data.scopeNamespaces is list
+        && data.scopeNamespaces.size() <= 6
+        && data.scopeNamespaces.hasOnly(['artigo', 'arquivo', 'lore', 'guia', 'sistema', 'rascunho'])
         && data.autoApproveEdits is bool
         && data.scheduleLabel is string && data.scheduleLabel.size() <= 80
         && data.configJson is string && data.configJson.size() <= 20000
@@ -393,6 +439,7 @@ service cloud.firestore {
         && data.width is int && data.width >= 32 && data.width <= 2400
         && data.height is int && data.height >= 32 && data.height <= 1800
         && data.sizeBytes is int && data.sizeBytes >= 1 && data.sizeBytes <= 750000
+        && data.sizeBytes >= data.payloadJson.size()
         && data.published is bool
         && data.payloadJson is string && data.payloadJson.size() >= 2 && data.payloadJson.size() <= 700000
         && isValidId(data.authorId)
@@ -425,18 +472,30 @@ service cloud.firestore {
         && isValidPublicUser(incoming(), uid)
         && incoming().uid == existing().uid
         && (
+          // Root/marker Admin can manage any other user
           (isAdmin() && request.auth.uid != uid) ||
-          ((isBureaucrat() || isPromotedAdmin())
+          // Promoted Admin can manage editors and bureaucrats (cannot touch other admins or grant admin)
+          (isPromotedAdmin()
             && request.auth.uid != uid
-            && incoming().role in ['editor', 'bureaucrat', 'admin']
+            && existing().role != 'admin'
+            && incoming().role in ['editor', 'bureaucrat']
             && incoming().get('status', 'active') in ['active', 'blocked', 'banned']
             && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'statusReason', 'updatedAt'])) ||
+          // Bureaucrat can manage editors and bureaucrats (cannot touch admins or grant admin)
+          (isBureaucrat()
+            && request.auth.uid != uid
+            && existing().role != 'admin'
+            && incoming().role in ['editor', 'bureaucrat']
+            && incoming().get('status', 'active') in ['active', 'blocked', 'banned']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'statusReason', 'updatedAt'])) ||
+          // Founder self-recovery guard (cannot lock self out)
           (isOwner(uid)
             && isVerified()
             && request.auth.token.email == 'natashaivanovichlegasov@gmail.com'
             && incoming().role in ['bureaucrat', 'admin']
             && incoming().get('status', 'active') == 'active'
             && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'statusReason', 'updatedAt'])) ||
+          // Active owner updating own profile metadata
           (isOwner(uid)
             && isActiveEditor()
             && incoming().role == existing().role
@@ -455,11 +514,13 @@ service cloud.firestore {
       allow get: if isValidId(uid) && (isOwner(uid) || isAdminOrBureaucrat());
       allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdminOrBureaucrat());
       allow create: if isValidId(uid) && isVerified() && isOwner(uid)
-        && isValidPrivateUser(incoming(), uid);
+        && isValidPrivateUser(incoming(), uid)
+        && incoming().email == request.auth.token.get('email', '');
       allow update: if isValidId(uid) && isVerified() && (isOwner(uid) || isAdmin())
         && isValidPrivateUser(incoming(), uid)
         && incoming().uid == existing().uid
-        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'wallpaper', 'theme', 'cookiesAccepted', 'watchlist', 'updatedAt']);
+        && incoming().email == existing().email
+        && incoming().diff(existing()).affectedKeys().hasOnly(['wallpaper', 'theme', 'cookiesAccepted', 'watchlist', 'updatedAt']);
       allow delete: if isValidId(uid) && isAdmin();
 
       match /desktopIcons/{iconId} {
@@ -494,6 +555,7 @@ service cloud.firestore {
         && incoming().authorId == request.auth.uid
         && incoming().lastEditorId == request.auth.uid
         && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
         && incoming().rating == 0
         && incoming().revisionCount == 1
         && incoming().viewsCount == 0
@@ -505,10 +567,21 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().slug == existing().slug
         && (
-          // Tier 1: Admin can modify any non-immutable field including status
-          isAdmin() ||
+          // Tier 1: Root/marker Admin can modify any non-immutable field including status
+          (isAdmin()
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'namespace', 'title', 'subtitle', 'summary', 'content',
+              'infoboxTitle', 'infoboxType', 'infoboxStatus', 'infoboxOrigin',
+              'infoboxEra', 'infoboxCode', 'infoboxBanner',
+              'tags', 'categories', 'status', 'rating', 'revisionCount', 'viewsCount',
+              'lastEditorId', 'lastEditorName',
+              'verified', 'verifiedBy', 'verifiedByName', 'verifiedAt', 'verificationNote',
+              'updatedAt'
+            ])) ||
           // Tier 1b: Admin or Bureaucrat verifying / un-verifying a page
           (isAdminOrBureaucrat()
+            && incoming().updatedAt == request.time
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'verified', 'verifiedBy', 'verifiedByName', 'verifiedAt', 'verificationNote', 'updatedAt'
             ])
@@ -522,6 +595,7 @@ service cloud.firestore {
           (existing().status == 'draft'
             && existing().authorId == request.auth.uid
             && incoming().lastEditorId == request.auth.uid
+            && incoming().updatedAt == request.time
             && incoming().status in ['draft', 'published']
             && incoming().revisionCount == existing().revisionCount + 1
             && incoming().rating == existing().rating
@@ -533,10 +607,11 @@ service cloud.firestore {
               'tags', 'categories', 'status', 'revisionCount',
               'lastEditorId', 'lastEditorName', 'updatedAt'
             ])) ||
-          // Tier 3: Any verified editor updating a published page (cannot lock/archive)
+          // Tier 3: Any active verified editor updating a published page (cannot lock/archive)
           (existing().status == 'published'
             && incoming().status == 'published'
             && incoming().lastEditorId == request.auth.uid
+            && incoming().updatedAt == request.time
             && incoming().revisionCount == existing().revisionCount + 1
             && incoming().rating == existing().rating
             && incoming().viewsCount == existing().viewsCount
@@ -547,17 +622,15 @@ service cloud.firestore {
               'tags', 'categories', 'revisionCount',
               'lastEditorId', 'lastEditorName', 'updatedAt'
             ])) ||
-          // Tier 4: Wikidot vote score sync (delta <= 2) backed by voter document
+          // Tier 4: Atomic vote score sync tied strictly to voter's vote doc mutation (preserves updatedAt)
           (existing().status in ['published', 'protected']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['rating', 'updatedAt'])
-            && math.abs(incoming().rating - existing().rating) <= 2
-            && (
-              existsAfter(/databases/$(database)/documents/pages/$(pageId)/votes/$(request.auth.uid)) ||
-              exists(/databases/$(database)/documents/pages/$(pageId)/votes/$(request.auth.uid))
-            )) ||
-          // Tier 5: View counter increment (+1)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['rating'])
+            && incoming().updatedAt == existing().updatedAt
+            && isValidPageRatingDelta(pageId)) ||
+          // Tier 5: View counter increment (+1) (preserves updatedAt so verified state stays accurate)
           (existing().status in ['published', 'protected', 'archived']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount', 'updatedAt'])
+            && incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount'])
+            && incoming().updatedAt == existing().updatedAt
             && incoming().viewsCount == existing().viewsCount + 1)
         );
       allow delete: if isValidId(pageId) && isActiveEditor() && (
@@ -565,40 +638,30 @@ service cloud.firestore {
         (existing().status == 'draft' && existing().authorId == request.auth.uid)
       );
 
-      // Revisions (Immutable History)
+      // Revisions (Immutable History; Master Gate + revisionCount sync)
       match /revisions/{revisionId} {
-        allow get: if isValidId(pageId) && isValidId(revisionId) && isSignedIn() && (
-          get(/databases/$(database)/documents/pages/$(pageId)).data.status in ['published', 'protected', 'archived'] ||
-          get(/databases/$(database)/documents/pages/$(pageId)).data.authorId == request.auth.uid ||
-          isAdmin()
-        );
-        allow list: if isSignedIn() && (
-          get(/databases/$(database)/documents/pages/$(pageId)).data.status in ['published', 'protected', 'archived'] ||
-          get(/databases/$(database)/documents/pages/$(pageId)).data.authorId == request.auth.uid ||
-          isAdmin()
-        );
+        allow get: if isValidId(pageId) && isValidId(revisionId) && isSignedIn()
+          && pageExistsAndReadableForSub(pageId);
+        allow list: if isSignedIn() && pageExistsAndReadableForSub(pageId);
         allow create: if isValidId(pageId) && isValidId(revisionId) && isActiveEditor()
           && isValidPageRevision(incoming(), pageId)
+          && existsAfter(/databases/$(database)/documents/pages/$(pageId))
+          && incoming().revisionNumber == getAfter(/databases/$(database)/documents/pages/$(pageId)).data.revisionCount
           && (
-            exists(/databases/$(database)/documents/pages/$(pageId)) ||
-            existsAfter(/databases/$(database)/documents/pages/$(pageId))
+            isAdmin() ||
+            getAfter(/databases/$(database)/documents/pages/$(pageId)).data.status == 'published' ||
+            (getAfter(/databases/$(database)/documents/pages/$(pageId)).data.status == 'draft'
+              && getAfter(/databases/$(database)/documents/pages/$(pageId)).data.authorId == request.auth.uid)
           );
         allow update: if false;
         allow delete: if isValidId(pageId) && isValidId(revisionId) && isAdmin();
       }
 
-      // Discussions (Talk Tab)
+      // Discussions (Talk Tab; Master Gate)
       match /discussions/{commentId} {
-        allow get: if isValidId(pageId) && isValidId(commentId) && isSignedIn() && (
-          get(/databases/$(database)/documents/pages/$(pageId)).data.status in ['published', 'protected', 'archived'] ||
-          get(/databases/$(database)/documents/pages/$(pageId)).data.authorId == request.auth.uid ||
-          isAdmin()
-        );
-        allow list: if isSignedIn() && (
-          get(/databases/$(database)/documents/pages/$(pageId)).data.status in ['published', 'protected', 'archived'] ||
-          get(/databases/$(database)/documents/pages/$(pageId)).data.authorId == request.auth.uid ||
-          isAdmin()
-        );
+        allow get: if isValidId(pageId) && isValidId(commentId) && isSignedIn()
+          && pageExistsAndReadableForSub(pageId);
+        allow list: if isSignedIn() && pageExistsAndReadableForSub(pageId);
         allow create: if isValidId(pageId) && isValidId(commentId) && isActiveEditor()
           && isValidDiscussion(incoming(), pageId)
           && incoming().authorId == request.auth.uid
@@ -616,15 +679,18 @@ service cloud.firestore {
           && (isOwner(existing().authorId) || isAdmin());
       }
 
-      // Votes (Wikidot +1 / -1)
+      // Votes (Wikidot +1 / -1; Master Gate)
       match /votes/{voterUid} {
         allow get: if isValidId(pageId) && isValidId(voterUid) && isSignedIn() && (isOwner(voterUid) || isAdmin());
         allow list: if isSignedIn() && (resource.data.voterId == request.auth.uid || isAdmin());
         allow create: if isValidId(pageId) && isValidId(voterUid) && isActiveEditor() && isOwner(voterUid)
           && isValidVote(incoming(), pageId, voterUid)
-          && exists(/databases/$(database)/documents/pages/$(pageId));
+          && exists(/databases/$(database)/documents/pages/$(pageId))
+          && get(/databases/$(database)/documents/pages/$(pageId)).data.status in ['published', 'protected'];
         allow update: if isValidId(pageId) && isValidId(voterUid) && isActiveEditor() && isOwner(voterUid)
           && isValidVote(incoming(), pageId, voterUid)
+          && exists(/databases/$(database)/documents/pages/$(pageId))
+          && get(/databases/$(database)/documents/pages/$(pageId)).data.status in ['published', 'protected']
           && incoming().diff(existing()).affectedKeys().hasOnly(['value', 'updatedAt']);
         allow delete: if isValidId(pageId) && isValidId(voterUid) && isActiveEditor() && (isOwner(voterUid) || isAdmin());
       }
@@ -648,7 +714,13 @@ service cloud.firestore {
         && isValidRecentChange(incoming())
         && incoming().editorId == request.auth.uid
         && incoming().createdAt == request.time
-        && incoming().get('patrolled', false) == false;
+        && incoming().get('patrolled', false) == false
+        && (!('patrolledBy' in incoming()) || incoming().patrolledBy == '')
+        && (!('patrolledAt' in incoming()) || incoming().patrolledAt == null)
+        && (
+          exists(/databases/$(database)/documents/pages/$(incoming().pageId)) ||
+          existsAfter(/databases/$(database)/documents/pages/$(incoming().pageId))
+        );
       allow update: if isValidId(changeId) && isAdminOrBureaucrat()
         && isValidRecentChange(incoming())
         && incoming().pageId == existing().pageId
@@ -674,7 +746,7 @@ service cloud.firestore {
     }
 
     // ------------------------------------------------------------------
-    // Notifications (Scoped to Recipient)
+    // Notifications (Scoped to Recipient; Anti-Spoofing & Anti-Spam)
     // ------------------------------------------------------------------
     match /notifications/{notificationId} {
       allow get: if isValidId(notificationId) && isSignedIn() && (
@@ -683,10 +755,22 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         resource.data.recipientId == request.auth.uid || isAdmin()
       );
-      allow create: if isValidId(notificationId) && isVerified()
+      allow create: if isValidId(notificationId) && isActiveEditor()
         && isValidNotification(incoming())
+        && 'actorId' in incoming()
+        && incoming().actorId == request.auth.uid
         && incoming().createdAt == request.time
-        && incoming().read == false;
+        && incoming().read == false
+        && (
+          // Self-notification (e.g., welcome bootstrap)
+          incoming().recipientId == request.auth.uid ||
+          // Cross-user notification requires valid existing recipient AND either staff role or real page context
+          (exists(/databases/$(database)/documents/publicUsers/$(incoming().recipientId))
+            && (isAdminOrBureaucrat()
+              || (incoming().pageId != ''
+                && (exists(/databases/$(database)/documents/pages/$(incoming().pageId))
+                  || existsAfter(/databases/$(database)/documents/pages/$(incoming().pageId))))))
+        );
       allow update: if isValidId(notificationId) && isVerified()
         && isValidNotification(incoming())
         && (existing().recipientId == request.auth.uid || isAdmin())
@@ -704,9 +788,13 @@ service cloud.firestore {
     match /seedMeta/{docId} {
       allow get: if isValidId(docId) && isSignedIn();
       allow list: if isAdminOrBureaucrat();
-      allow create: if isValidId(docId) && docId in ['bootstrap', 'extensions', 'bots', 'templates'] && isVerified()
+      allow create: if isValidId(docId)
         && isValidSeedMeta(incoming())
-        && !exists(/databases/$(database)/documents/seedMeta/$(docId));
+        && !exists(/databases/$(database)/documents/seedMeta/$(docId))
+        && (
+          (docId == 'bootstrap' && isActiveEditor()) ||
+          (docId in ['extensions', 'bots', 'templates'] && isAdminOrBureaucrat())
+        );
       allow update, delete: if false;
     }
 
@@ -781,7 +869,7 @@ service cloud.firestore {
     }
 
     // ------------------------------------------------------------------
-    // User Audit Logs (Restricted to Admins and Bureaucrats; Immutable)
+    // User Audit Logs (Restricted to Admins and Bureaucrats; Immutable; Role-Verified)
     // ------------------------------------------------------------------
     match /userAuditLogs/{logId} {
       allow get: if isValidId(logId) && isAdminOrBureaucrat();
@@ -789,7 +877,11 @@ service cloud.firestore {
       allow create: if isValidId(logId) && isAdminOrBureaucrat()
         && isValidUserAuditLog(incoming())
         && incoming().actorId == request.auth.uid
-        && incoming().createdAt == request.time;
+        && incoming().createdAt == request.time
+        && (
+          (incoming().actorRole == 'admin' && (isAdmin() || isPromotedAdmin())) ||
+          (incoming().actorRole == 'bureaucrat' && isBureaucrat())
+        );
       allow update, delete: if false;
     }
 
