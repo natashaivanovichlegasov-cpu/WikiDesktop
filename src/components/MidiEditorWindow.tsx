@@ -71,6 +71,8 @@ import {
   PianoKeyboardDock,
   type ChordMode,
 } from './PianoKeyboardDock';
+import { SynthRackPanel } from './SynthRackPanel';
+import { type DrumKitId, type MasterFxState, type SynthPatch } from '../lib/synthPresets';
 
 interface MidiEditorWindowProps {
   onDirtyChange?: (dirty: boolean) => void;
@@ -146,7 +148,8 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
   const [showGhostNotes, setShowGhostNotes] = useState<boolean>(true);
   const [metronome, setMetronome] = useState<boolean>(false);
   const [masterVolume, setMasterVolume] = useState<number>(0.8);
-  const [reverbMix, setReverbMix] = useState<number>(() => midiSynth.getReverbMix());
+  const [masterFx, setMasterFx] = useState<MasterFxState>(() => midiSynth.getMasterFx());
+  const [synthRackOpen, setSynthRackOpen] = useState<boolean>(false);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [playheadTick, setPlayheadTick] = useState<number>(0);
   const [soundingPitches, setSoundingPitches] = useState<Set<number>>(() => new Set());
@@ -342,8 +345,8 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
   }, [masterVolume]);
 
   useEffect(() => {
-    midiSynth.setReverbMix(reverbMix);
-  }, [reverbMix]);
+    midiSynth.setMasterFx(masterFx, project.bpm);
+  }, [masterFx, project.bpm]);
 
   // Scroll to middle C (C4) on initial mount
   useEffect(() => {
@@ -646,7 +649,9 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
           p,
           velocity,
           trk.volume,
-          trk.pan
+          trk.pan,
+          trk.synthPatch,
+          trk.drumKit
         );
       }
       const startTick = midiSynth.getPlaying() ? midiSynth.getCurrentTick() : playheadRef.current;
@@ -2073,7 +2078,9 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
         hit.note.velocity,
         0.22,
         activeTrack.volume,
-        activeTrack.pan
+        activeTrack.pan,
+        activeTrack.synthPatch,
+        activeTrack.drumKit
       );
 
       const initialNotes = new Map<string, MidiNote>();
@@ -2137,7 +2144,9 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
         96,
         0.26,
         activeTrack.volume,
-        activeTrack.pan
+        activeTrack.pan,
+        activeTrack.synthPatch,
+        activeTrack.drumKit
       );
     }
     setProject((prev) => ({
@@ -2254,7 +2263,9 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
             leader.velocity,
             0.16,
             activeTrack.volume,
-            activeTrack.pan
+            activeTrack.pan,
+            activeTrack.synthPatch,
+            activeTrack.drumKit
           );
         }
       }
@@ -2662,6 +2673,20 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
 
           <button
             type="button"
+            onClick={() => setSynthRackOpen((v) => !v)}
+            title="Abrir Sintetizador Pro, Kits de Bateria e Efeitos Master FX"
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1.5 text-xs font-semibold transition-colors ${
+              synthRackOpen
+                ? 'border-indigo-500 bg-indigo-600 text-white shadow-sm'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+            }`}
+          >
+            <Sliders className="h-3.5 w-3.5" />
+            <span className="hidden md:inline">Synth/FX</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => commitProject((p) => ({ ...p, loopEnabled: !p.loopEnabled }), false)}
             title="Alternar repetição (Loop)"
             className={`rounded-md border p-1.5 transition-colors ${
@@ -2774,10 +2799,10 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
               <input
                 type="range"
                 min={0}
-                max={0.6}
+                max={0.75}
                 step={0.02}
-                value={reverbMix}
-                onChange={(e) => setReverbMix(Number(e.target.value))}
+                value={masterFx.reverbMix}
+                onChange={(e) => setMasterFx((prev) => ({ ...prev, reverbMix: Number(e.target.value) }))}
                 aria-label="Reverb estéreo"
                 className="h-1.5 w-12 cursor-pointer accent-indigo-500"
               />
@@ -3292,7 +3317,7 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
                     <div className="mt-1.5 flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
                       {isDrum ? (
                         <span className="flex-1 truncate font-mono-wiki text-[10px] text-slate-500">
-                          Kit Bateria GM · Ch 10
+                          Kit {(trk.drumKit ?? 'acoustic').toUpperCase()} · Ch 10
                         </span>
                       ) : (
                         <select
@@ -3300,7 +3325,7 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
                           value={trk.program}
                           onChange={(e) => {
                             const prog = Number(e.target.value);
-                            updateTrack(trk.id, { program: prog }, true);
+                            updateTrack(trk.id, { program: prog, synthPatch: undefined }, true);
                             midiSynth.previewNote(trk.channel, prog, 60, 92, 0.25, trk.volume, trk.pan);
                           }}
                           className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px] focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
@@ -3496,7 +3521,9 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
                             104,
                             0.32,
                             activeTrack.volume,
-                            activeTrack.pan
+                            activeTrack.pan,
+                            activeTrack.synthPatch,
+                            activeTrack.drumKit
                           );
                         }}
                         onMouseEnter={() => {
@@ -3508,7 +3535,9 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
                             96,
                             0.24,
                             activeTrack.volume,
-                            activeTrack.pan
+                            activeTrack.pan,
+                            activeTrack.synthPatch,
+                            activeTrack.drumKit
                           );
                         }}
                         className={`flex w-full items-center justify-between border-b px-1.5 text-left font-mono-wiki text-[10px] leading-none transition-colors hover:bg-sky-500/20 ${
@@ -3601,6 +3630,39 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
               )}
             </div>
           </div>
+
+          {/* Collapsible Pro Synth, Drum Kits & Master FX Rack */}
+          {synthRackOpen && (
+            <SynthRackPanel
+              activeTrack={activeTrack}
+              bpm={project.bpm}
+              masterFx={masterFx}
+              onUpdateTrackPatch={(patch: SynthPatch | undefined) => {
+                if (!activeTrack) return;
+                updateTrack(activeTrack.id, { synthPatch: patch }, false);
+              }}
+              onUpdateTrackDrumKit={(kit: DrumKitId) => {
+                if (!activeTrack) return;
+                updateTrack(activeTrack.id, { drumKit: kit }, false);
+              }}
+              onUpdateMasterFx={setMasterFx}
+              onAuditionNote={(pitch) => {
+                if (!activeTrack) return;
+                midiSynth.previewNote(
+                  activeTrack.channel,
+                  activeTrack.program,
+                  pitch,
+                  106,
+                  activeTrack.channel === 9 ? 0.35 : 0.65,
+                  activeTrack.volume,
+                  activeTrack.pan,
+                  activeTrack.synthPatch,
+                  activeTrack.drumKit
+                );
+              }}
+              onClose={() => setSynthRackOpen(false)}
+            />
+          )}
 
           {/* Collapsible Interactive Computer-Keyboard Piano Dock */}
           {pianoModeEnabled && (
@@ -3773,7 +3835,9 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
                           singleSelectedNote.velocity,
                           0.35,
                           activeTrack.volume,
-                          activeTrack.pan
+                          activeTrack.pan,
+                          activeTrack.synthPatch,
+                          activeTrack.drumKit
                         )
                       }
                       className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2.5 py-1 text-xs font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
@@ -3884,7 +3948,8 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
         open={exportDialogOpen}
         project={project}
         masterVolume={masterVolume}
-        reverbMix={reverbMix}
+        reverbMix={masterFx.reverbMix}
+        masterFx={masterFx}
         onClose={() => setExportDialogOpen(false)}
         onExported={(msg) => flash('ok', msg)}
       />

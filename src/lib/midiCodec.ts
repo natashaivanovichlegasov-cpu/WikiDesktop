@@ -1,3 +1,5 @@
+import type { DrumKitId, SynthPatch } from './synthPresets';
+
 export interface MidiNote {
   id: string;
   pitch: number; // 0..127
@@ -17,6 +19,8 @@ export interface MidiTrack {
   solo: boolean;
   color: string;
   notes: MidiNote[];
+  synthPatch?: SynthPatch;
+  drumKit?: DrumKitId;
 }
 
 export interface MidiProject {

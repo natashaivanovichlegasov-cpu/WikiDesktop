@@ -12,11 +12,14 @@ import {
   type Mp3BitrateKbps,
 } from '../lib/audioExport';
 
+import { type MasterFxState } from '../lib/synthPresets';
+
 interface MidiExportDialogProps {
   open: boolean;
   project: MidiProject;
   masterVolume: number;
   reverbMix: number;
+  masterFx?: MasterFxState;
   onClose: () => void;
   onExported: (message: string) => void;
 }
@@ -33,6 +36,7 @@ export function MidiExportDialog({
   project,
   masterVolume,
   reverbMix,
+  masterFx,
   onClose,
   onExported,
 }: MidiExportDialogProps) {
@@ -123,6 +127,7 @@ export function MidiExportDialog({
         includeReverb,
         reverbMix,
         masterVolume,
+        masterFx,
       });
 
       if (ac.signal.aborted) {
