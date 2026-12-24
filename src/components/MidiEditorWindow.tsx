@@ -72,7 +72,14 @@ import {
   type ChordMode,
 } from './PianoKeyboardDock';
 import { SynthRackPanel } from './SynthRackPanel';
-import { type DrumKitId, type MasterFxState, type SynthPatch } from '../lib/synthPresets';
+import {
+  ARP_RATE_BEATS,
+  DEFAULT_ARP_STATE,
+  type ArpState,
+  type DrumKitId,
+  type MasterFxState,
+  type SynthPatch,
+} from '../lib/synthPresets';
 
 interface MidiEditorWindowProps {
   onDirtyChange?: (dirty: boolean) => void;
@@ -150,6 +157,7 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
   const [masterVolume, setMasterVolume] = useState<number>(0.8);
   const [masterFx, setMasterFx] = useState<MasterFxState>(() => midiSynth.getMasterFx());
   const [synthRackOpen, setSynthRackOpen] = useState<boolean>(false);
+  const [arpState, setArpState] = useState<ArpState>({ ...DEFAULT_ARP_STATE });
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [playheadTick, setPlayheadTick] = useState<number>(0);
   const [soundingPitches, setSoundingPitches] = useState<Set<number>>(() => new Set());
@@ -209,6 +217,10 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     Map<string, { pitches: number[]; startTick: number; velocity: number }>
   >(new Map());
   const sustainedKeysRef = useRef<Set<string>>(new Set());
+  const arpStateRef = useRef<ArpState>(arpState);
+  arpStateRef.current = arpState;
+  const arpStepRef = useRef<number>(0);
+  const arpDirRef = useRef<1 | -1>(1);
   const countInTimerRef = useRef<number | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -641,18 +653,21 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
         new Set(intervals.map((iv) => Math.max(0, Math.min(127, rootPitch + iv))))
       );
       const velocity = pianoVelocityRef.current;
-      for (const p of pitches) {
-        midiSynth.startLiveNote(
-          `${sourceKey}:${p}`,
-          trk.channel,
-          trk.program,
-          p,
-          velocity,
-          trk.volume,
-          trk.pan,
-          trk.synthPatch,
-          trk.drumKit
-        );
+      const useArp = arpStateRef.current.enabled && trk.channel !== 9;
+      if (!useArp) {
+        for (const p of pitches) {
+          midiSynth.startLiveNote(
+            `${sourceKey}:${p}`,
+            trk.channel,
+            trk.program,
+            p,
+            velocity,
+            trk.volume,
+            trk.pan,
+            trk.synthPatch,
+            trk.drumKit
+          );
+        }
       }
       const startTick = midiSynth.getPlaying() ? midiSynth.getCurrentTick() : playheadRef.current;
       liveHeldMapRef.current.set(sourceKey, { pitches, startTick, velocity });
@@ -661,6 +676,88 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
     },
     [recomputeHeldPitches, releaseSourceKeyNow]
   );
+
+  // Live BPM-synced Arpeggiator engine (cycles across all held keyboard/dock notes)
+  useEffect(() => {
+    if (!arpState.enabled) {
+      arpStepRef.current = 0;
+      arpDirRef.current = 1;
+      return;
+    }
+    const beats = ARP_RATE_BEATS[arpState.rate].beats;
+    const stepMs = Math.max(40, Math.round((60 / Math.max(20, project.bpm)) * beats * 1000));
+    const gateSec = Math.max(0.035, (stepMs / 1000) * arpState.gate);
+
+    const id = window.setInterval(() => {
+      if (liveHeldMapRef.current.size === 0) {
+        arpStepRef.current = 0;
+        arpDirRef.current = 1;
+        return;
+      }
+      const trk =
+        projectRef.current.tracks.find((t) => t.id === activeTrackIdRef.current) ??
+        projectRef.current.tracks[0];
+      if (!trk || trk.channel === 9) return;
+
+      const baseSet = new Set<number>();
+      let vel = pianoVelocityRef.current;
+      for (const entry of liveHeldMapRef.current.values()) {
+        vel = entry.velocity;
+        for (const p of entry.pitches) baseSet.add(p);
+      }
+      const sorted = Array.from(baseSet).sort((a, b) => a - b);
+      if (sorted.length === 0) return;
+
+      const seq: number[] = [];
+      for (let oct = 0; oct < arpState.octaves; oct++) {
+        for (const p of sorted) {
+          const np = p + oct * 12;
+          if (np <= 127) seq.push(np);
+        }
+      }
+      if (seq.length === 0) return;
+
+      let pitch = seq[0];
+      if (arpState.mode === 'up') {
+        pitch = seq[arpStepRef.current % seq.length];
+        arpStepRef.current = (arpStepRef.current + 1) % seq.length;
+      } else if (arpState.mode === 'down') {
+        const idx = seq.length - 1 - (arpStepRef.current % seq.length);
+        pitch = seq[Math.max(0, idx)];
+        arpStepRef.current = (arpStepRef.current + 1) % seq.length;
+      } else if (arpState.mode === 'updown') {
+        const idx = Math.max(0, Math.min(seq.length - 1, arpStepRef.current));
+        pitch = seq[idx];
+        if (seq.length > 1) {
+          let next = idx + arpDirRef.current;
+          if (next >= seq.length) {
+            arpDirRef.current = -1;
+            next = seq.length - 2;
+          } else if (next < 0) {
+            arpDirRef.current = 1;
+            next = 1;
+          }
+          arpStepRef.current = next;
+        }
+      } else {
+        pitch = seq[Math.floor(Math.random() * seq.length)];
+      }
+
+      midiSynth.previewNote(
+        trk.channel,
+        trk.program,
+        pitch,
+        vel,
+        gateSec,
+        trk.volume,
+        trk.pan,
+        trk.synthPatch,
+        trk.drumKit
+      );
+    }, stepMs);
+
+    return () => window.clearInterval(id);
+  }, [arpState.enabled, arpState.gate, arpState.mode, arpState.octaves, arpState.rate, project.bpm]);
 
   const triggerPianoOff = useCallback(
     (sourceKey: string) => {
@@ -3320,22 +3417,38 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
                           Kit {(trk.drumKit ?? 'acoustic').toUpperCase()} · Ch 10
                         </span>
                       ) : (
-                        <select
-                          aria-label={`Instrumento de ${trk.name}`}
-                          value={trk.program}
-                          onChange={(e) => {
-                            const prog = Number(e.target.value);
-                            updateTrack(trk.id, { program: prog, synthPatch: undefined }, true);
-                            midiSynth.previewNote(trk.channel, prog, 60, 92, 0.25, trk.volume, trk.pan);
-                          }}
-                          className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px] focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                        >
-                          {GM_INSTRUMENTS.map((inst) => (
-                            <option key={inst.program} value={inst.program}>
-                              {String(inst.program + 1).padStart(3, '0')} · {inst.name}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="flex min-w-0 flex-1 flex-col gap-1">
+                          {trk.synthPatch && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setActiveTrackId(trk.id);
+                                setSynthRackOpen(true);
+                              }}
+                              title="Abrir este timbre no Sintetizador Pro"
+                              className="inline-flex w-fit max-w-full items-center gap-1 truncate rounded bg-indigo-500/15 px-1.5 py-0.5 text-[9px] font-bold text-indigo-700 hover:bg-indigo-500/25 dark:bg-indigo-500/20 dark:text-indigo-300"
+                            >
+                              <span>⚡</span>
+                              <span className="truncate">{trk.synthPatch.name}</span>
+                            </button>
+                          )}
+                          <select
+                            aria-label={`Instrumento de ${trk.name}`}
+                            value={trk.program}
+                            onChange={(e) => {
+                              const prog = Number(e.target.value);
+                              updateTrack(trk.id, { program: prog, synthPatch: undefined }, true);
+                              midiSynth.previewNote(trk.channel, prog, 60, 92, 0.25, trk.volume, trk.pan);
+                            }}
+                            className="min-w-0 flex-1 rounded border border-slate-200 bg-white px-1 py-0.5 text-[10px] focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                          >
+                            {GM_INSTRUMENTS.map((inst) => (
+                              <option key={inst.program} value={inst.program}>
+                                {String(inst.program + 1).padStart(3, '0')} · {inst.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
                       )}
 
                       <select
@@ -3637,6 +3750,7 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
               activeTrack={activeTrack}
               bpm={project.bpm}
               masterFx={masterFx}
+              arpState={arpState}
               onUpdateTrackPatch={(patch: SynthPatch | undefined) => {
                 if (!activeTrack) return;
                 updateTrack(activeTrack.id, { synthPatch: patch }, false);
@@ -3646,6 +3760,43 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
                 updateTrack(activeTrack.id, { drumKit: kit }, false);
               }}
               onUpdateMasterFx={setMasterFx}
+              onUpdateArp={setArpState}
+              onCommitStepSequence={({ kind, steps, swing }) => {
+                if (!activeTrack) return;
+                const proj = projectRef.current;
+                const barT = ticksPerBar(proj);
+                const startBar = Math.floor(Math.max(0, playheadTick) / Math.max(1, barT));
+                const baseTick = startBar * barT;
+                const stepTicks = Math.max(30, Math.round(proj.ppq / 4));
+                const swingOffset = Math.round(stepTicks * swing * 0.42);
+                const noteDur = kind === 'drum' ? Math.max(60, Math.round(stepTicks * 0.65)) : Math.max(60, Math.round(stepTicks * 0.85));
+
+                const newNotes: MidiNote[] = steps.map((st) => {
+                  const isOffbeat = st.stepIndex % 2 === 1;
+                  return {
+                    id: makeMidiId('note'),
+                    pitch: st.pitch,
+                    startTick: baseTick + st.stepIndex * stepTicks + (isOffbeat ? swingOffset : 0),
+                    durationTicks: noteDur,
+                    velocity: st.velocity,
+                  };
+                });
+
+                pushHistorySnapshot(proj);
+                const minEndBar = startBar + 2;
+                setProject((prev) => ({
+                  ...prev,
+                  totalBars: Math.max(prev.totalBars, minEndBar),
+                  tracks: prev.tracks.map((t) =>
+                    t.id === activeTrack.id ? { ...t, notes: [...t.notes, ...newNotes] } : t
+                  ),
+                }));
+                setDirty(true);
+                flash(
+                  'ok',
+                  `${newNotes.length} nota(s) do Sequenciador adicionadas no compasso ${startBar + 1}!`
+                );
+              }}
               onAuditionNote={(pitch) => {
                 if (!activeTrack) return;
                 midiSynth.previewNote(
@@ -3660,6 +3811,7 @@ export function MidiEditorWindow({ onDirtyChange }: MidiEditorWindowProps) {
                   activeTrack.drumKit
                 );
               }}
+              onFlash={flash}
               onClose={() => setSynthRackOpen(false)}
             />
           )}

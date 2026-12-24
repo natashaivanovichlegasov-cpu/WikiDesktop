@@ -47,12 +47,65 @@ function createImpulseResponse(
   return buffer;
 }
 
+function createBitcrushCurve(amount: number): Float32Array<ArrayBuffer> {
+  const n = 1024;
+  const buffer = new ArrayBuffer(n * 4);
+  const curve = new Float32Array(buffer);
+  const clamped = Math.max(0, Math.min(1, amount));
+  if (clamped < 0.01) {
+    for (let i = 0; i < n; i++) {
+      curve[i] = (i * 2) / n - 1;
+    }
+    return curve;
+  }
+  const steps = Math.max(3, Math.round(48 * Math.pow(0.08, clamped)));
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / n - 1;
+    const quantized = Math.round(x * steps) / steps;
+    curve[i] = x * (1 - clamped) + quantized * clamped;
+  }
+  return curve;
+}
+
 function createNoiseBuffer(ctx: BaseAudioContext): AudioBuffer {
   const len = Math.max(1, Math.floor(ctx.sampleRate * 1.2));
   const buf = ctx.createBuffer(1, len, ctx.sampleRate);
   const data = buf.getChannelData(0);
   for (let i = 0; i < len; i++) {
     data[i] = Math.random() * 2 - 1;
+  }
+  return buf;
+}
+
+function createPinkNoiseBuffer(ctx: BaseAudioContext): AudioBuffer {
+  const len = Math.max(1, Math.floor(ctx.sampleRate * 1.5));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+  for (let i = 0; i < len; i++) {
+    const white = Math.random() * 2 - 1;
+    b0 = 0.99886 * b0 + white * 0.0555179;
+    b1 = 0.99332 * b1 + white * 0.0750759;
+    b2 = 0.969 * b2 + white * 0.153852;
+    b3 = 0.8665 * b3 + white * 0.3104856;
+    b4 = 0.55 * b4 + white * 0.5329522;
+    b5 = -0.7616 * b5 - white * 0.016898;
+    data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.12;
+    b6 = white * 0.115926;
+  }
+  return buf;
+}
+
+function createVinylCrackleBuffer(ctx: BaseAudioContext): AudioBuffer {
+  const len = Math.max(1, Math.floor(ctx.sampleRate * 2.0));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  let lp = 0;
+  for (let i = 0; i < len; i++) {
+    const hiss = (Math.random() * 2 - 1) * 0.09;
+    lp += 0.25 * (hiss - lp);
+    const pop = Math.random() < 0.0007 ? (Math.random() * 2 - 1) * 0.85 : 0;
+    data[i] = lp + pop;
   }
   return buf;
 }
@@ -96,6 +149,12 @@ interface MasterBusNodes {
   chorusDepthL: GainNode;
   chorusDepthR: GainNode;
   chorusWet: GainNode;
+  phaserLfo: OscillatorNode;
+  phaserWet: GainNode;
+  crushShaper: WaveShaperNode;
+  sidechainGain: GainNode;
+  widthMidGain: GainNode;
+  widthSideGain: GainNode;
   compressor: DynamicsCompressorNode;
   analyser: AnalyserNode | null;
 }
@@ -106,7 +165,10 @@ class MidiSynthEngine {
   private currentReverbSpace: ReverbSpace = DEFAULT_MASTER_FX.reverbSize;
   private sessionBus: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private pinkNoiseBuffer: AudioBuffer | null = null;
+  private vinylNoiseBuffer: AudioBuffer | null = null;
   private driveCurveCache = new Map<number, Float32Array<ArrayBuffer>>();
+  private crushCurveCache = new Map<number, Float32Array<ArrayBuffer>>();
   private activeSources = new Set<AudioScheduledSourceNode>();
   private activeVoicesCount = 0;
   private readonly maxConcurrentVoices = 96;
@@ -134,12 +196,20 @@ class MidiSynthEngine {
   private onEnded: (() => void) | null = null;
   private masterVolume = 0.82;
   private masterFx: MasterFxState = { ...DEFAULT_MASTER_FX };
+  private pitchBendSemis = 0;
+  private modWheel = 0;
+  private nextSidechainTick = 0;
   private trackCursors = new Map<string, number>();
   private lastLiveFreq: number | null = null;
   private liveVoices = new Map<
     string,
     {
       sources: AudioScheduledSourceNode[];
+      oscs: OscillatorNode[];
+      baseDetunes: number[];
+      filterNode?: BiquadFilterNode;
+      modFilterGain?: GainNode;
+      modBaseCutoff?: number;
       env: GainNode;
       nodes: AudioNode[];
       releaseSec: number;
@@ -156,6 +226,25 @@ class MidiSynthEngine {
     return curve;
   }
 
+  private getCrushCurve(amount: number): Float32Array<ArrayBuffer> {
+    const bucket = Math.round(Math.max(0, Math.min(1, amount)) * 20);
+    let curve = this.crushCurveCache.get(bucket);
+    if (!curve) {
+      curve = createBitcrushCurve(bucket / 20);
+      this.crushCurveCache.set(bucket, curve);
+    }
+    return curve;
+  }
+
+  private pickNoiseBuffer(
+    type: SynthPatch['noiseType'] | undefined,
+    fallback: AudioBuffer | null
+  ): AudioBuffer | null {
+    if (type === 'pink') return this.pinkNoiseBuffer ?? fallback;
+    if (type === 'vinyl') return this.vinylNoiseBuffer ?? fallback;
+    return fallback ?? this.noiseBuffer;
+  }
+
   private buildMasterBus(
     ctx: BaseAudioContext,
     fx: MasterFxState,
@@ -169,6 +258,9 @@ class MidiSynthEngine {
     const driveShaper = ctx.createWaveShaper();
     driveShaper.curve = this.getDriveCurve(fx.driveAmount);
     driveShaper.oversample = '2x';
+
+    const crushShaper = ctx.createWaveShaper();
+    crushShaper.curve = this.getCrushCurve(fx.bitcrushAmount ?? 0);
 
     const eqLow = ctx.createBiquadFilter();
     eqLow.type = 'lowshelf';
@@ -186,7 +278,8 @@ class MidiSynthEngine {
     eqHigh.frequency.value = 6500;
     eqHigh.gain.value = fx.eqHighDb;
 
-    input.connect(driveShaper);
+    input.connect(crushShaper);
+    crushShaper.connect(driveShaper);
     driveShaper.connect(eqLow);
     eqLow.connect(eqMid);
     eqMid.connect(eqHigh);
@@ -228,12 +321,50 @@ class MidiSynthEngine {
     chorusWet.gain.value = fx.chorusMix;
     const chorusMerger = ctx.createChannelMerger(2);
 
+    // 4-Stage Allpass Stereo Phaser
+    const phaserFreqs = [320, 740, 1480, 2900];
+    const phaserFilters = phaserFreqs.map((f) => {
+      const ap = ctx.createBiquadFilter();
+      ap.type = 'allpass';
+      ap.frequency.value = f;
+      ap.Q.value = 2.8;
+      return ap;
+    });
+    const phaserLfo = ctx.createOscillator();
+    phaserLfo.type = 'sine';
+    phaserLfo.frequency.value = Math.max(0.1, Math.min(4, fx.phaserRate ?? 0.55));
+    const phaserDepth = ctx.createGain();
+    phaserDepth.gain.value = 520;
+    const phaserWet = ctx.createGain();
+    phaserWet.gain.value = Math.max(0, Math.min(0.75, fx.phaserMix ?? 0));
+
     const compressor = ctx.createDynamicsCompressor();
     compressor.threshold.value = fx.limiterEnabled ? -9 : -2;
     compressor.knee.value = fx.limiterEnabled ? 12 : 24;
     compressor.ratio.value = fx.limiterEnabled ? 6 : 2;
     compressor.attack.value = 0.004;
     compressor.release.value = 0.12;
+
+    // Master sidechain ducking bus (BPM-synced pump)
+    const sidechainGain = ctx.createGain();
+    sidechainGain.gain.value = 1;
+
+    // Mid-Side Stereo Width Processor
+    const widthVal = Math.max(0, Math.min(1.8, fx.stereoWidth ?? 1));
+    const widthSplitter = ctx.createChannelSplitter(2);
+    const widthMerger = ctx.createChannelMerger(2);
+    const midSum = ctx.createGain();
+    midSum.gain.value = 0.5;
+    const widthMidGain = ctx.createGain();
+    widthMidGain.gain.value = 1;
+    const sideL = ctx.createGain();
+    sideL.gain.value = 0.5;
+    const sideR = ctx.createGain();
+    sideR.gain.value = -0.5;
+    const widthSideGain = ctx.createGain();
+    widthSideGain.gain.value = widthVal;
+    const widthSideNeg = ctx.createGain();
+    widthSideNeg.gain.value = -1;
 
     const analyser =
       withAnalyser && typeof ctx.createAnalyser === 'function' ? ctx.createAnalyser() : null;
@@ -242,20 +373,20 @@ class MidiSynthEngine {
       analyser.smoothingTimeConstant = 0.72;
     }
 
-    // Wire parallel FX sends from EQ output
+    // Wire parallel FX sends from EQ output -> sidechainGain -> Mid/Side width -> compressor
     eqHigh.connect(dryGain);
-    dryGain.connect(compressor);
+    dryGain.connect(sidechainGain);
 
     eqHigh.connect(reverbConvolver);
     reverbConvolver.connect(reverbWet);
-    reverbWet.connect(compressor);
+    reverbWet.connect(sidechainGain);
 
     eqHigh.connect(delayNode);
     delayNode.connect(delayFilter);
     delayFilter.connect(delayFeedback);
     delayFeedback.connect(delayNode);
     delayFilter.connect(delayWet);
-    delayWet.connect(compressor);
+    delayWet.connect(sidechainGain);
 
     eqHigh.connect(chorusDelayL);
     eqHigh.connect(chorusDelayR);
@@ -266,8 +397,37 @@ class MidiSynthEngine {
     chorusDelayL.connect(chorusMerger, 0, 0);
     chorusDelayR.connect(chorusMerger, 0, 1);
     chorusMerger.connect(chorusWet);
-    chorusWet.connect(compressor);
+    chorusWet.connect(sidechainGain);
     chorusLfo.start(0);
+
+    // Wire 4-stage allpass phaser send
+    eqHigh.connect(phaserFilters[0]);
+    for (let i = 0; i < phaserFilters.length - 1; i++) {
+      phaserFilters[i].connect(phaserFilters[i + 1]);
+    }
+    phaserLfo.connect(phaserDepth);
+    phaserFilters.forEach((ap) => phaserDepth.connect(ap.frequency));
+    phaserFilters[phaserFilters.length - 1].connect(phaserWet);
+    phaserWet.connect(sidechainGain);
+    phaserLfo.start(0);
+
+    // Mid/Side routing
+    sidechainGain.connect(widthSplitter);
+    widthSplitter.connect(midSum, 0);
+    widthSplitter.connect(midSum, 1);
+    midSum.connect(widthMidGain);
+
+    widthSplitter.connect(sideL, 0);
+    widthSplitter.connect(sideR, 1);
+    sideL.connect(widthSideGain);
+    sideR.connect(widthSideGain);
+    widthSideGain.connect(widthSideNeg);
+
+    widthMidGain.connect(widthMerger, 0, 0);
+    widthSideGain.connect(widthMerger, 0, 0);
+    widthMidGain.connect(widthMerger, 0, 1);
+    widthSideNeg.connect(widthMerger, 0, 1);
+    widthMerger.connect(compressor);
 
     if (analyser) {
       compressor.connect(analyser);
@@ -295,6 +455,12 @@ class MidiSynthEngine {
       chorusDepthL,
       chorusDepthR,
       chorusWet,
+      phaserLfo,
+      phaserWet,
+      crushShaper,
+      sidechainGain,
+      widthMidGain,
+      widthSideGain,
       compressor,
       analyser,
     };
@@ -315,6 +481,8 @@ class MidiSynthEngine {
         true
       );
       this.noiseBuffer = createNoiseBuffer(this.ctx);
+      this.pinkNoiseBuffer = createPinkNoiseBuffer(this.ctx);
+      this.vinylNoiseBuffer = createVinylCrackleBuffer(this.ctx);
     }
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
@@ -358,6 +526,7 @@ class MidiSynthEngine {
     const bus = this.fxBus;
 
     bus.driveShaper.curve = this.getDriveCurve(next.driveAmount);
+    bus.crushShaper.curve = this.getCrushCurve(next.bitcrushAmount ?? 0);
     bus.eqLow.gain.setTargetAtTime(next.eqLowDb, now, 0.02);
     bus.eqMid.gain.setTargetAtTime(next.eqMidDb, now, 0.02);
     bus.eqHigh.gain.setTargetAtTime(next.eqHighDb, now, 0.02);
@@ -393,8 +562,82 @@ class MidiSynthEngine {
     );
     bus.chorusWet.gain.setTargetAtTime(Math.max(0, Math.min(0.75, next.chorusMix)), now, 0.02);
 
+    bus.phaserLfo.frequency.setTargetAtTime(
+      Math.max(0.1, Math.min(4, next.phaserRate ?? 0.55)),
+      now,
+      0.03
+    );
+    bus.phaserWet.gain.setTargetAtTime(
+      Math.max(0, Math.min(0.75, next.phaserMix ?? 0)),
+      now,
+      0.02
+    );
+
+    bus.widthSideGain.gain.setTargetAtTime(
+      Math.max(0, Math.min(1.8, next.stereoWidth ?? 1)),
+      now,
+      0.02
+    );
     bus.compressor.threshold.setTargetAtTime(next.limiterEnabled ? -9 : -2, now, 0.02);
     bus.compressor.ratio.setTargetAtTime(next.limiterEnabled ? 6 : 2, now, 0.02);
+  }
+
+  public setPitchBend(semitones: number): void {
+    this.pitchBendSemis = Math.max(-12, Math.min(12, semitones));
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const bendCents = this.pitchBendSemis * 100;
+    for (const voice of this.liveVoices.values()) {
+      voice.oscs.forEach((osc, i) => {
+        try {
+          osc.detune.setTargetAtTime((voice.baseDetunes[i] ?? 0) + bendCents, now, 0.015);
+        } catch {
+          // ignore
+        }
+      });
+    }
+  }
+
+  public setModWheel(val: number): void {
+    this.modWheel = Math.max(0, Math.min(1, val));
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    for (const voice of this.liveVoices.values()) {
+      if (voice.modFilterGain) {
+        try {
+          const base = voice.modBaseCutoff ?? 1200;
+          voice.modFilterGain.gain.setTargetAtTime(
+            Math.max(0, Math.min(1, this.modWheel)) * Math.max(400, base * 0.9),
+            now,
+            0.02
+          );
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  /**
+   * Modulates filter cutoff & resonance on ALL currently held live notes smoothly in real time
+   * (used by the interactive Filter Curve SVG and XY Expression Pad).
+   */
+  public setLiveFilterXY(cutoffHz: number, resonanceQ: number): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const cut = Math.max(80, Math.min(16000, cutoffHz));
+    const q = Math.max(0.3, Math.min(16, resonanceQ));
+    for (const voice of this.liveVoices.values()) {
+      if (voice.filterNode) {
+        try {
+          voice.filterNode.frequency.setTargetAtTime(cut, now, 0.015);
+          voice.filterNode.Q.setTargetAtTime(q, now, 0.015);
+          voice.modBaseCutoff = cut;
+        } catch {
+          // ignore
+        }
+      }
+    }
   }
 
   /**
@@ -406,6 +649,36 @@ class MidiSynthEngine {
     if (!analyser || !this.ctx || this.ctx.state !== 'running') return false;
     analyser.getFloatTimeDomainData(target);
     return true;
+  }
+
+  /**
+   * Copies FFT frequency-domain spectrum magnitudes (0..255) into `target`.
+   */
+  public readSpectrumData(target: Uint8Array<ArrayBuffer>): boolean {
+    const analyser = this.fxBus?.analyser;
+    if (!analyser || !this.ctx || this.ctx.state !== 'running') return false;
+    analyser.getByteFrequencyData(target);
+    return true;
+  }
+
+  /**
+   * Returns live RMS and Peak amplitude (0..1) from the master bus analyser for LED level meters.
+   */
+  public readLevelMeter(scratch: Float32Array<ArrayBuffer>): { rms: number; peak: number } {
+    const analyser = this.fxBus?.analyser;
+    if (!analyser || !this.ctx || this.ctx.state !== 'running') {
+      return { rms: 0, peak: 0 };
+    }
+    analyser.getFloatTimeDomainData(scratch);
+    let sumSq = 0;
+    let peak = 0;
+    for (let i = 0; i < scratch.length; i++) {
+      const a = Math.abs(scratch[i]);
+      if (a > peak) peak = a;
+      sumSq += a * a;
+    }
+    const rms = Math.sqrt(sumSq / scratch.length);
+    return { rms: Math.min(1, rms * 1.8), peak: Math.min(1, peak * 1.15) };
   }
 
   /**
@@ -471,7 +744,30 @@ class MidiSynthEngine {
 
     const offlineCtx = new OfflineCtx(2, totalFrames, sampleRate);
     const offlineNoise = createNoiseBuffer(offlineCtx);
+    if (!this.pinkNoiseBuffer) this.pinkNoiseBuffer = createPinkNoiseBuffer(offlineCtx);
+    if (!this.vinylNoiseBuffer) this.vinylNoiseBuffer = createVinylCrackleBuffer(offlineCtx);
     const offlineBus = this.buildMasterBus(offlineCtx, fx, masterVol, project.bpm, false);
+
+    // Schedule BPM-synced sidechain pump across the rendered timeline
+    const offlinePump = Math.max(0, Math.min(0.85, fx.sidechainAmount ?? 0));
+    if (offlinePump > 0.01) {
+      const beatTicks = Math.max(
+        1,
+        Math.round(project.ppq * (4 / Math.max(1, project.timeSigDenom)))
+      );
+      const beatDurSec = beatTicks / ticksPerSec;
+      const duck = Math.max(0.12, 1 - offlinePump);
+      const g = offlineBus.sidechainGain.gain;
+      const firstBeatTick = Math.ceil(startTick / beatTicks) * beatTicks;
+      const maxPumpTime = Math.max(0.02, durationSec - tailSec);
+      for (let t = firstBeatTick; t < endTick; t += beatTicks) {
+        const pTime = 0.02 + (t - startTick) / ticksPerSec;
+        if (pTime >= maxPumpTime) break;
+        g.setValueAtTime(1, pTime);
+        g.linearRampToValueAtTime(duck, pTime + 0.012);
+        g.exponentialRampToValueAtTime(1, pTime + Math.min(0.45, beatDurSec * 0.72));
+      }
+    }
 
     const maxOfflineNotes = 18000;
     let scheduled = 0;
@@ -630,6 +926,14 @@ class MidiSynthEngine {
     this.lastLiveFreq = targetFreq;
 
     if (synthPatch) {
+      // True Mono / Legato mode (808 slides, Acid TB-303, Moog solos)
+      if (synthPatch.monoMode && this.liveVoices.size > 0) {
+        const existingKeys = Array.from(this.liveVoices.keys());
+        for (const k of existingKeys) {
+          this.stopLiveNote(k);
+        }
+      }
+
       const nodes: AudioNode[] = [];
       const sources: AudioScheduledSourceNode[] = [];
       const pan = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
@@ -656,33 +960,84 @@ class MidiSynthEngine {
       const filter = ctx.createBiquadFilter();
       filter.type = synthPatch.filterType;
       filter.Q.value = Math.max(0.3, Math.min(16, synthPatch.filterResonance));
-      const baseCut = Math.max(60, Math.min(18000, synthPatch.filterCutoff));
+      const keyTrack = Math.max(0, Math.min(1, synthPatch.filterKeyTrack ?? 0));
+      const keyMult = keyTrack > 0 ? Math.pow(2, ((pitch - 60) / 12) * keyTrack * 0.75) : 1;
+      const velTrack = Math.max(0, Math.min(1, synthPatch.velToFilter ?? 0));
+      const velMult = 1 + (Math.max(0, velocity - 64) / 63) * velTrack * 0.65;
+      const baseCut = Math.max(60, Math.min(18000, synthPatch.filterCutoff * keyMult * velMult));
       const peakCut = Math.max(60, Math.min(18000, baseCut + synthPatch.filterEnvAmount));
-      filter.frequency.setValueAtTime(peakCut, now);
-      filter.frequency.exponentialRampToValueAtTime(
-        baseCut,
-        now + Math.max(0.03, synthPatch.decay)
-      );
+      const fAtk = Math.max(0.002, synthPatch.filterAttack ?? 0.004);
+      const fDec = Math.max(0.025, synthPatch.filterDecay ?? synthPatch.decay);
+      filter.frequency.setValueAtTime(fAtk > 0.015 ? baseCut : peakCut, now);
+      if (fAtk > 0.015) {
+        filter.frequency.exponentialRampToValueAtTime(peakCut, now + fAtk);
+      }
+      filter.frequency.exponentialRampToValueAtTime(baseCut, now + fAtk + fDec);
       filter.connect(postFilterTarget);
       nodes.push(filter);
 
       const detunes = buildUnisonDetunes(synthPatch.unisonVoices, synthPatch.unisonSpread);
       const voiceGainScale = 1 / Math.sqrt(detunes.length);
+      const width = Math.max(0, Math.min(1, synthPatch.unisonWidth ?? 0.65));
+      const fmAmt = Math.max(0, Math.min(1, synthPatch.fmAmount ?? 0));
+      const fmRatio = Math.max(0.5, Math.min(8, synthPatch.fmRatio ?? 2));
+      const oscs: OscillatorNode[] = [];
+      const baseDetunes: number[] = [];
+      const bendCents = this.pitchBendSemis * 100;
 
       detunes.forEach((det, idx) => {
+        const stereoPos =
+          detunes.length <= 1 ? 0 : ((idx / (detunes.length - 1)) * 2 - 1) * width;
+        const vPan =
+          detunes.length > 1 && typeof ctx.createStereoPanner === 'function'
+            ? ctx.createStereoPanner()
+            : null;
+        if (vPan) {
+          vPan.pan.value = stereoPos;
+          vPan.connect(filter);
+          nodes.push(vPan);
+        }
+        const voiceTarget: AudioNode = vPan ?? filter;
+
         const o1 = ctx.createOscillator();
         o1.type = synthPatch.osc1Wave;
         o1.frequency.setValueAtTime(startFreq, now);
         if (synthPatch.glideSec > 0.005 && startFreq !== targetFreq) {
           o1.frequency.exponentialRampToValueAtTime(targetFreq, now + synthPatch.glideSec);
         }
-        o1.detune.setValueAtTime(det, now);
+        o1.detune.setValueAtTime(det + bendCents, now);
         const g1 = ctx.createGain();
         g1.gain.value = voiceGainScale * 0.72;
         o1.connect(g1);
-        g1.connect(filter);
+        g1.connect(voiceTarget);
         nodes.push(g1);
         sources.push(o1);
+        oscs.push(o1);
+        baseDetunes.push(det);
+
+        // Authentic FM Operator modulating Osc 1 frequency
+        if (fmAmt > 0.01) {
+          const fmMod = ctx.createOscillator();
+          fmMod.type = 'sine';
+          fmMod.frequency.setValueAtTime(startFreq * fmRatio, now);
+          if (synthPatch.glideSec > 0.005 && startFreq !== targetFreq) {
+            fmMod.frequency.exponentialRampToValueAtTime(
+              targetFreq * fmRatio,
+              now + synthPatch.glideSec
+            );
+          }
+          const fmGain = ctx.createGain();
+          const modHz = startFreq * fmAmt * 3.8;
+          fmGain.gain.setValueAtTime(modHz, now);
+          fmGain.gain.exponentialRampToValueAtTime(
+            Math.max(1, modHz * Math.max(0.15, synthPatch.sustain)),
+            now + Math.max(0.05, synthPatch.decay)
+          );
+          fmMod.connect(fmGain);
+          fmGain.connect(o1.frequency);
+          nodes.push(fmGain);
+          sources.push(fmMod);
+        }
 
         if (synthPatch.osc2Mix > 0.02) {
           const o2 = ctx.createOscillator();
@@ -695,60 +1050,76 @@ class MidiSynthEngine {
               now + synthPatch.glideSec
             );
           }
-          o2.detune.setValueAtTime(det + synthPatch.osc2Detune, now);
+          const d2 = det + synthPatch.osc2Detune;
+          o2.detune.setValueAtTime(d2 + bendCents, now);
           const g2 = ctx.createGain();
           g2.gain.value = voiceGainScale * synthPatch.osc2Mix * 0.55;
           o2.connect(g2);
-          g2.connect(filter);
+          g2.connect(voiceTarget);
           nodes.push(g2);
           sources.push(o2);
+          oscs.push(o2);
+          baseDetunes.push(d2);
         }
-        void idx;
       });
 
       if (synthPatch.subLevel > 0.02) {
+        const subMult = synthPatch.subOctave === -2 ? 0.25 : 0.5;
         const sub = ctx.createOscillator();
         sub.type = 'sine';
-        sub.frequency.setValueAtTime(startFreq * 0.5, now);
+        sub.frequency.setValueAtTime(startFreq * subMult, now);
         if (synthPatch.glideSec > 0.005 && startFreq !== targetFreq) {
-          sub.frequency.exponentialRampToValueAtTime(targetFreq * 0.5, now + synthPatch.glideSec);
+          sub.frequency.exponentialRampToValueAtTime(
+            targetFreq * subMult,
+            now + synthPatch.glideSec
+          );
         }
+        sub.detune.setValueAtTime(bendCents, now);
         const subG = ctx.createGain();
         subG.gain.value = synthPatch.subLevel * 0.55;
         sub.connect(subG);
         subG.connect(filter);
         nodes.push(subG);
         sources.push(sub);
+        oscs.push(sub);
+        baseDetunes.push(0);
       }
 
-      if (synthPatch.noiseLevel > 0.005 && this.noiseBuffer) {
+      const liveNoiseBuf = this.pickNoiseBuffer(synthPatch.noiseType, this.noiseBuffer);
+      if (synthPatch.noiseLevel > 0.005 && liveNoiseBuf) {
         const nSrc = ctx.createBufferSource();
-        nSrc.buffer = this.noiseBuffer;
+        nSrc.buffer = liveNoiseBuf;
         nSrc.loop = true;
         const nG = ctx.createGain();
-        nG.gain.value = synthPatch.noiseLevel * 0.35;
+        nG.gain.value =
+          synthPatch.noiseLevel * (synthPatch.noiseType === 'vinyl' ? 0.72 : 0.35);
         nSrc.connect(nG);
         nG.connect(filter);
         nodes.push(nG);
         sources.push(nSrc);
       }
 
-      if (synthPatch.lfoTarget !== 'off' && synthPatch.lfoDepth > 0.01) {
+      let modFilterGain: GainNode | undefined;
+      if ((synthPatch.lfoTarget !== 'off' && synthPatch.lfoDepth > 0.01) || this.modWheel > 0.01) {
         const lfo = ctx.createOscillator();
-        lfo.type = 'sine';
+        lfo.type = synthPatch.lfoWave ?? 'sine';
         lfo.frequency.setValueAtTime(Math.max(0.1, synthPatch.lfoRate), now);
         const lfoG = ctx.createGain();
         if (synthPatch.lfoTarget === 'pitch') {
-          lfoG.gain.value = synthPatch.lfoDepth * 42; // cents vibrato
-          sources.forEach((s) => {
-            if (s instanceof OscillatorNode) lfoG.connect(s.detune);
-          });
+          lfoG.gain.value = synthPatch.lfoDepth * 42;
+          oscs.forEach((o) => lfoG.connect(o.detune));
         } else if (synthPatch.lfoTarget === 'filter') {
-          lfoG.gain.value = synthPatch.lfoDepth * Math.max(300, baseCut * 0.7);
+          lfoG.gain.value =
+            (synthPatch.lfoDepth + this.modWheel * 0.8) * Math.max(300, baseCut * 0.7);
           lfoG.connect(filter.frequency);
+          modFilterGain = lfoG;
         } else if (synthPatch.lfoTarget === 'amp') {
           lfoG.gain.value = synthPatch.lfoDepth * amp * 0.42;
           lfoG.connect(env.gain);
+        } else if (this.modWheel > 0.01) {
+          lfoG.gain.value = this.modWheel * Math.max(400, baseCut * 0.9);
+          lfoG.connect(filter.frequency);
+          modFilterGain = lfoG;
         }
         lfo.connect(lfoG);
         nodes.push(lfoG);
@@ -765,6 +1136,11 @@ class MidiSynthEngine {
       sources.forEach((s) => s.start(now));
       this.liveVoices.set(noteKey, {
         sources,
+        oscs,
+        baseDetunes,
+        filterNode: filter,
+        modFilterGain,
+        modBaseCutoff: baseCut,
         env,
         nodes,
         releaseSec: Math.max(0.03, synthPatch.release),
@@ -875,11 +1251,16 @@ class MidiSynthEngine {
     filter.connect(env);
     nodes.push(filter);
 
+    const oscs: OscillatorNode[] = [];
+    const baseDetunes: number[] = [];
+
     const o1 = ctx.createOscillator();
     o1.type = wave;
     o1.frequency.setValueAtTime(freq, now);
     o1.connect(filter);
     sources.push(o1);
+    oscs.push(o1);
+    baseDetunes.push(0);
 
     if (wave2) {
       const o2 = ctx.createOscillator();
@@ -892,6 +1273,8 @@ class MidiSynthEngine {
       g2.connect(filter);
       nodes.push(g2);
       sources.push(o2);
+      oscs.push(o2);
+      baseDetunes.push(detune2);
     }
 
     env.gain.setValueAtTime(0.0001, now);
@@ -899,7 +1282,7 @@ class MidiSynthEngine {
     env.gain.exponentialRampToValueAtTime(Math.max(0.0005, amp * sustainFrac), now + attack + 0.35);
 
     sources.forEach((s) => s.start(now));
-    this.liveVoices.set(noteKey, { sources, env, nodes, releaseSec });
+    this.liveVoices.set(noteKey, { sources, oscs, baseDetunes, env, nodes, releaseSec });
   }
 
   public stopLiveNote(noteKey: string): void {
@@ -977,6 +1360,7 @@ class MidiSynthEngine {
       Math.round(project.ppq * (4 / Math.max(1, project.timeSigDenom)))
     );
     this.nextMetronomeTick = Math.ceil(this.startTick / beatTicks) * beatTicks;
+    this.nextSidechainTick = Math.ceil(this.startTick / beatTicks) * beatTicks;
 
     this.timerId = window.setInterval(() => this.schedulerTick(), 25);
     this.schedulerTick();
@@ -1006,6 +1390,15 @@ class MidiSynthEngine {
     }
     this.activeVoicesCount = 0;
     this.trackCursors.clear();
+    if (this.fxBus && this.ctx) {
+      try {
+        const now = this.ctx.currentTime;
+        this.fxBus.sidechainGain.gain.cancelScheduledValues(now);
+        this.fxBus.sidechainGain.gain.setValueAtTime(1, now);
+      } catch {
+        // ignore
+      }
+    }
     if (this.sessionBus) {
       try {
         this.sessionBus.disconnect();
@@ -1102,6 +1495,30 @@ class MidiSynthEngine {
         }
       }
 
+      // BPM-synced Sidechain Pump envelope (house / EDM ducking on every beat)
+      const pumpAmt = Math.max(0, Math.min(0.85, this.masterFx.sidechainAmount ?? 0));
+      if (pumpAmt > 0.01 && this.fxBus) {
+        const beatDurSec = beatTicks / ticksPerSec;
+        let st = this.nextSidechainTick;
+        while (st < toT) {
+          if (st >= fromT) {
+            const pTime = Math.max(
+              ctx.currentTime + 0.004,
+              this.startCtxTime + (st - this.startTick) / ticksPerSec + timeOffsetSec
+            );
+            const g = this.fxBus.sidechainGain.gain;
+            const duck = Math.max(0.12, 1 - pumpAmt);
+            g.setValueAtTime(1, pTime);
+            g.linearRampToValueAtTime(duck, pTime + 0.012);
+            g.exponentialRampToValueAtTime(1, pTime + Math.min(0.45, beatDurSec * 0.72));
+          }
+          st += beatTicks;
+        }
+        this.nextSidechainTick = st;
+      } else {
+        this.nextSidechainTick = Math.ceil(toT / beatTicks) * beatTicks;
+      }
+
       if (this.metronomeEnabled) {
         let mt = this.nextMetronomeTick;
         while (mt < toT) {
@@ -1129,6 +1546,7 @@ class MidiSynthEngine {
         this.startCtxTime = nextAnchorTime;
         this.nextScheduleTick = loopStartTick;
         this.nextMetronomeTick = Math.ceil(loopStartTick / beatTicks) * beatTicks;
+        this.nextSidechainTick = Math.ceil(loopStartTick / beatTicks) * beatTicks;
         this.trackCursors.clear();
         const newHorizon =
           this.startTick + Math.min(loopDurTicks, (horizonTime - this.startCtxTime) * ticksPerSec);
@@ -1390,23 +1808,45 @@ class MidiSynthEngine {
     const filter = tracker.trackNode(ctx.createBiquadFilter());
     filter.type = patch.filterType;
     filter.Q.value = Math.max(0.3, Math.min(16, patch.filterResonance));
-    const baseCut = Math.max(60, Math.min(18000, patch.filterCutoff));
+    const keyTrack = Math.max(0, Math.min(1, patch.filterKeyTrack ?? 0));
+    const keyMult = keyTrack > 0 ? Math.pow(freq / 261.63, keyTrack * 0.75) : 1;
+    const baseCut = Math.max(60, Math.min(18000, patch.filterCutoff * keyMult));
     const peakCut = Math.max(60, Math.min(18000, baseCut + patch.filterEnvAmount));
     const decay = Math.max(0.02, patch.decay);
+    const fAtk = Math.max(0.002, patch.filterAttack ?? 0.004);
+    const fDec = Math.max(0.025, patch.filterDecay ?? decay);
     const attack = Math.max(0.002, patch.attack);
     const release = Math.max(0.03, patch.release);
     const sustain = Math.max(0.04, Math.min(1, patch.sustain));
     const stopTime = time + dur + release + 0.05;
 
-    filter.frequency.setValueAtTime(peakCut, time);
-    filter.frequency.exponentialRampToValueAtTime(baseCut, time + decay);
+    filter.frequency.setValueAtTime(fAtk > 0.015 ? baseCut : peakCut, time);
+    if (fAtk > 0.015) {
+      filter.frequency.exponentialRampToValueAtTime(peakCut, time + fAtk);
+    }
+    filter.frequency.exponentialRampToValueAtTime(baseCut, time + fAtk + fDec);
     filter.connect(postFilterTarget);
 
     const detunes = buildUnisonDetunes(patch.unisonVoices, patch.unisonSpread);
     const voiceScale = 1 / Math.sqrt(detunes.length);
+    const width = Math.max(0, Math.min(1, patch.unisonWidth ?? 0.65));
+    const fmAmt = Math.max(0, Math.min(1, patch.fmAmount ?? 0));
+    const fmRatio = Math.max(0.5, Math.min(8, patch.fmRatio ?? 2));
     const oscList: OscillatorNode[] = [];
 
-    detunes.forEach((det) => {
+    detunes.forEach((det, idx) => {
+      const stereoPos =
+        detunes.length <= 1 ? 0 : ((idx / (detunes.length - 1)) * 2 - 1) * width;
+      const vPan =
+        detunes.length > 1 && typeof ctx.createStereoPanner === 'function'
+          ? tracker.trackNode(ctx.createStereoPanner())
+          : null;
+      if (vPan) {
+        vPan.pan.value = stereoPos;
+        vPan.connect(filter);
+      }
+      const voiceTarget: AudioNode = vPan ?? filter;
+
       const o1 = ctx.createOscillator();
       o1.type = patch.osc1Wave;
       o1.frequency.setValueAtTime(freq, time);
@@ -1414,11 +1854,29 @@ class MidiSynthEngine {
       const g1 = tracker.trackNode(ctx.createGain());
       g1.gain.value = voiceScale * 0.72;
       o1.connect(g1);
-      g1.connect(filter);
+      g1.connect(voiceTarget);
       tracker.registerSource(o1);
       o1.start(time);
       o1.stop(stopTime);
       oscList.push(o1);
+
+      if (fmAmt > 0.01) {
+        const fmMod = ctx.createOscillator();
+        fmMod.type = 'sine';
+        fmMod.frequency.setValueAtTime(freq * fmRatio, time);
+        const fmGain = tracker.trackNode(ctx.createGain());
+        const modHz = freq * fmAmt * 3.8;
+        fmGain.gain.setValueAtTime(modHz, time);
+        fmGain.gain.exponentialRampToValueAtTime(
+          Math.max(1, modHz * sustain),
+          time + Math.max(0.05, decay)
+        );
+        fmMod.connect(fmGain);
+        fmGain.connect(o1.frequency);
+        tracker.registerSource(fmMod);
+        fmMod.start(time);
+        fmMod.stop(stopTime);
+      }
 
       if (patch.osc2Mix > 0.02) {
         const o2 = ctx.createOscillator();
@@ -1428,7 +1886,7 @@ class MidiSynthEngine {
         const g2 = tracker.trackNode(ctx.createGain());
         g2.gain.value = voiceScale * patch.osc2Mix * 0.55;
         o2.connect(g2);
-        g2.connect(filter);
+        g2.connect(voiceTarget);
         tracker.registerSource(o2);
         o2.start(time);
         o2.stop(stopTime);
@@ -1437,9 +1895,10 @@ class MidiSynthEngine {
     });
 
     if (patch.subLevel > 0.02) {
+      const subMult = patch.subOctave === -2 ? 0.25 : 0.5;
       const sub = ctx.createOscillator();
       sub.type = 'sine';
-      sub.frequency.setValueAtTime(freq * 0.5, time);
+      sub.frequency.setValueAtTime(freq * subMult, time);
       const subG = tracker.trackNode(ctx.createGain());
       subG.gain.value = patch.subLevel * 0.55;
       sub.connect(subG);
@@ -1450,12 +1909,13 @@ class MidiSynthEngine {
       oscList.push(sub);
     }
 
-    if (patch.noiseLevel > 0.005 && noiseBuffer) {
+    const playNoiseBuf = this.pickNoiseBuffer(patch.noiseType, noiseBuffer);
+    if (patch.noiseLevel > 0.005 && playNoiseBuf) {
       const nSrc = ctx.createBufferSource();
-      nSrc.buffer = noiseBuffer;
+      nSrc.buffer = playNoiseBuf;
       nSrc.loop = true;
       const nG = tracker.trackNode(ctx.createGain());
-      nG.gain.value = patch.noiseLevel * 0.32;
+      nG.gain.value = patch.noiseLevel * (patch.noiseType === 'vinyl' ? 0.68 : 0.32);
       nSrc.connect(nG);
       nG.connect(filter);
       tracker.registerSource(nSrc);
@@ -1465,7 +1925,7 @@ class MidiSynthEngine {
 
     if (patch.lfoTarget !== 'off' && patch.lfoDepth > 0.01) {
       const lfo = ctx.createOscillator();
-      lfo.type = 'sine';
+      lfo.type = patch.lfoWave ?? 'sine';
       lfo.frequency.setValueAtTime(Math.max(0.1, patch.lfoRate), time);
       const lfoG = tracker.trackNode(ctx.createGain());
       if (patch.lfoTarget === 'pitch') {
