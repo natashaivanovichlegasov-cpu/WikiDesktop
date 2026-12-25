@@ -1,4 +1,5 @@
-import express from 'express';
+import express, { type NextFunction, type Request, type Response as ExpressResponse } from 'express';
+import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -7,6 +8,14 @@ import { REPO_SOURCES, searchRepositories } from './server/repoExplorer';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const APP_ROOT = path.resolve(__dirname);
+const REAL_APP_ROOT = (() => {
+  try {
+    return fs.realpathSync(APP_ROOT);
+  } catch {
+    return APP_ROOT;
+  }
+})();
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -179,12 +188,56 @@ function toSafeText(raw: string, maxLen: number): string {
   return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1).trim()}…` : cleaned;
 }
 
+function isBlockedHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return true;
+  if (
+    h === 'localhost' ||
+    h.endsWith('.localhost') ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal') ||
+    h === 'metadata.google.internal'
+  ) {
+    return true;
+  }
+  const ipv4Match = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  if (h.includes(':')) {
+    if (
+      h === '::1' ||
+      h === '::' ||
+      h === '0:0:0:0:0:0:0:1' ||
+      h.startsWith('fe80:') ||
+      h.startsWith('fc') ||
+      h.startsWith('fd') ||
+      h.startsWith('::ffff:127.') ||
+      h.startsWith('::ffff:10.') ||
+      h.startsWith('::ffff:169.254.') ||
+      h.startsWith('::ffff:192.168.') ||
+      /^::ffff:172\.(?:1[6-9]|2\d|3[01])\./.test(h)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function toSafeHttpUrl(raw: string): string {
   const cleaned = decodeHtmlEntities(stripCdata(raw)).trim();
-  if (!cleaned) return '';
+  if (!cleaned || cleaned.length > 2048) return '';
   try {
     const parsed = new URL(cleaned);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    if (parsed.username || parsed.password) {
       return '';
     }
     return parsed.toString();
@@ -329,23 +382,43 @@ async function readTextWithLimit(response: Response, maxBytes: number): Promise<
   return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
 }
 
+const MAX_FEED_REDIRECTS = 3;
+
 async function fetchFeed(
   source: NewsSourceConfig,
   maxItemsPerFeed: number
 ): Promise<ParsedNewsItem[]> {
-  const parsedUrl = new URL(source.feedUrl);
-  if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-    throw new Error('Protocolo de feed não permitido.');
+  let currentUrl = source.feedUrl;
+  let response: Response | null = null;
+  for (let hop = 0; hop <= MAX_FEED_REDIRECTS; hop += 1) {
+    const parsedUrl = new URL(currentUrl);
+    if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
+      throw new Error('Protocolo de feed não permitido.');
+    }
+    if (parsedUrl.username || parsedUrl.password || isBlockedHost(parsedUrl.hostname)) {
+      throw new Error('Destino de feed não permitido.');
+    }
+    const res = await fetch(parsedUrl.toString(), {
+      headers: {
+        'User-Agent': 'WikiDesktop/1.0 (+https://wazzimagiygg.com)',
+        Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9',
+      },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(7000),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location || hop === MAX_FEED_REDIRECTS) {
+        throw new Error('Redirecionamento de feed inválido.');
+      }
+      currentUrl = new URL(location, parsedUrl).toString();
+      continue;
+    }
+    response = res;
+    break;
   }
-  const response = await fetch(source.feedUrl, {
-    headers: {
-      'User-Agent': 'WikiDesktop/1.0 (+https://wazzimagiygg.com)',
-      Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9',
-    },
-    signal: AbortSignal.timeout(7000),
-  });
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
+  if (!response || !response.ok) {
+    throw new Error(`HTTP ${response?.status ?? 0}`);
   }
   const xml = await readTextWithLimit(response, MAX_FEED_BYTES);
   return parseRssOrAtom(xml, source, maxItemsPerFeed);
@@ -361,9 +434,77 @@ function normalizeDedupTitle(title: string): string {
     .slice(0, 72);
 }
 
+function decodePathSafely(rawPath: string): string | null {
+  let current = rawPath;
+  for (let pass = 0; pass < 3; pass += 1) {
+    try {
+      const next = decodeURIComponent(current);
+      if (next === current) return current;
+      current = next;
+    } catch {
+      return null;
+    }
+  }
+  // Reject suspiciously deeply encoded paths
+  try {
+    return decodeURIComponent(current) === current ? current : null;
+  } catch {
+    return null;
+  }
+}
+
+function isInsideRoot(candidatePath: string, rootDir: string): boolean {
+  const resolved = path.resolve(candidatePath);
+  const normalizedRoot = path.resolve(rootDir);
+  return resolved === normalizedRoot || resolved.startsWith(normalizedRoot + path.sep);
+}
+
+interface RateBucket {
+  count: number;
+  resetAt: number;
+}
+
+const API_RATE_WINDOW_MS = 60 * 1000;
+const API_RATE_LIMIT = 90;
+const API_FRESH_LIMIT = 12;
+const apiRateMap = new Map<string, RateBucket>();
+const apiFreshRateMap = new Map<string, RateBucket>();
+
+function checkRateLimit(store: Map<string, RateBucket>, key: string, maxRequests: number): boolean {
+  const now = Date.now();
+  if (store.size > 500) {
+    for (const [k, v] of store.entries()) {
+      if (v.resetAt <= now) store.delete(k);
+    }
+    if (store.size > 500) {
+      const oldest = store.keys().next().value;
+      if (oldest) store.delete(oldest);
+    }
+  }
+  const existing = store.get(key);
+  if (!existing || existing.resetAt <= now) {
+    store.set(key, { count: 1, resetAt: now + API_RATE_WINDOW_MS });
+    return true;
+  }
+  if (existing.count >= maxRequests) {
+    return false;
+  }
+  existing.count += 1;
+  return true;
+}
+
+function hasControlChars(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 async function startServer() {
   const app = express();
   app.disable('x-powered-by');
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '100kb' }));
 
   // Minimal security headers without blocking AI Studio iframe embedding
@@ -378,40 +519,109 @@ async function startServer() {
     next();
   });
 
-  // Hide security rules, blueprints, config, env, and server source from public HTTP access
-  const BLOCKED_PATH_RE =
-    /(?:^|\/)(?:firestore\.rules|draft_firestore\.rules|firebase-blueprint\.json|firebase-applet-config\.json|security_spec\.md|package\.json|package-lock\.json|bun\.lockb?|tsconfig\.json|eslint\.config\.mjs|vite\.config\.ts|metadata\.json|server\.ts|server(?:\/|$)|\.env(?:\.[^/]*)?|\.git(?:\/|$)|\.aistudio(?:\/|$))$/i;
-  const BLOCKED_PREFIX_RE =
-    /^\/(?:server\/|\.git\/|\.aistudio\/)/i;
+  // Hide security rules, blueprints, config, env, keys, and server source from public HTTP access
+  const SENSITIVE_SEGMENT_RE =
+    /(?:^|\/)(?:\.env(?:\.[^/]*)?|\.git|\.aistudio|\.npmrc|\.htpasswd|server|firestore\.rules|draft_firestore\.rules|firebase-blueprint\.json|firebase-applet-config\.json|security_spec\.md|package\.json|package-lock\.json|bun\.lockb?|tsconfig\.json|eslint\.config\.[^/]+|vite\.config\.[^/]+|metadata\.json|server\.ts)(?:\/|$)/i;
+  const SENSITIVE_EXT_RE = /\.(?:rules|pem|key|p12|pfx|crt|cer|bak|swp|log|sql|sqlite3?)$/i;
+
   app.use((req, res, next) => {
-    let decodedPath = req.path || '/';
-    try {
-      decodedPath = decodeURIComponent(decodedPath);
-    } catch {
-      res.status(400).end();
+    const rawUrl = req.originalUrl || req.url || '/';
+    const rawPathPart = rawUrl.split('?')[0].split('#')[0];
+    const decodedRawPath = decodePathSafely(rawPathPart);
+    const decodedExpressPath = decodePathSafely(req.path || '/');
+    if (decodedRawPath === null || decodedExpressPath === null) {
+      res.status(400).type('text/plain').send('Bad Request');
       return;
     }
-    const normalized = decodedPath.replace(/\\/g, '/').replace(/\/+/g, '/');
+
+    const slashRaw = decodedRawPath.replace(/\\/g, '/');
+    const slashPath = decodedExpressPath.replace(/\\/g, '/');
+    if (
+      slashRaw.includes('\0') ||
+      slashPath.includes('\0') ||
+      hasControlChars(slashRaw) ||
+      hasControlChars(slashPath)
+    ) {
+      res.status(400).type('text/plain').send('Bad Request');
+      return;
+    }
+
+    // Block raw traversal segments before normalization
+    const rawSegments = slashRaw.split('/');
+    if (rawSegments.includes('..')) {
+      res.status(404).type('text/plain').send('Not Found');
+      return;
+    }
+
+    const normalized = path.posix.normalize(slashPath).replace(/\/+/g, '/');
+    const lowerNorm = normalized.toLowerCase();
 
     // In dev mode, Vite transforms `import firebaseConfig from '../../firebase-applet-config.json'`
-    // into `/firebase-applet-config.json?import` (JS module). Keep direct downloads blocked.
+    // into `GET /firebase-applet-config.json?import` (JS module). Keep direct downloads & ?raw blocked.
     const isViteFirebaseClientImport =
       !IS_PROD &&
-      normalized.toLowerCase() === '/firebase-applet-config.json' &&
-      Object.prototype.hasOwnProperty.call(req.query, 'import');
+      (req.method === 'GET' || req.method === 'HEAD') &&
+      lowerNorm === '/firebase-applet-config.json' &&
+      Object.prototype.hasOwnProperty.call(req.query, 'import') &&
+      !Object.prototype.hasOwnProperty.call(req.query, 'raw') &&
+      !Object.prototype.hasOwnProperty.call(req.query, 'inline') &&
+      !Object.prototype.hasOwnProperty.call(req.query, 'url');
+
+    // Enforce directory confinement and sensitive-file checks on Vite /@fs/ requests
+    if (lowerNorm.startsWith('/@fs/')) {
+      const fsTarget = normalized.slice('/@fs'.length);
+      const resolvedFs = path.resolve(fsTarget);
+      if (
+        !isInsideRoot(resolvedFs, APP_ROOT) ||
+        SENSITIVE_SEGMENT_RE.test(resolvedFs.replace(/\\/g, '/')) ||
+        SENSITIVE_EXT_RE.test(resolvedFs)
+      ) {
+        res.status(404).type('text/plain').send('Not Found');
+        return;
+      }
+      try {
+        const realFs = fs.realpathSync(resolvedFs);
+        if (
+          !isInsideRoot(realFs, REAL_APP_ROOT) ||
+          SENSITIVE_SEGMENT_RE.test(realFs.replace(/\\/g, '/')) ||
+          SENSITIVE_EXT_RE.test(realFs)
+        ) {
+          res.status(404).type('text/plain').send('Not Found');
+          return;
+        }
+      } catch {
+        // Non-existent path under APP_ROOT; still safe to fall through to Vite 404
+      }
+      next();
+      return;
+    }
 
     if (
       !isViteFirebaseClientImport &&
-      (normalized.includes('\0') ||
-        BLOCKED_PREFIX_RE.test(normalized) ||
-        BLOCKED_PATH_RE.test(normalized) ||
-        (normalized.startsWith('/@fs/') &&
-          (BLOCKED_PATH_RE.test(normalized) ||
-            /\/(?:server|firestore\.rules|firebase-blueprint\.json|security_spec\.md|\.env)/i.test(
-              normalized
-            ))))
+      (SENSITIVE_SEGMENT_RE.test(normalized) || SENSITIVE_EXT_RE.test(normalized))
     ) {
       res.status(404).type('text/plain').send('Not Found');
+      return;
+    }
+    next();
+  });
+
+  // Strict method guard, no-store headers, and per-IP rate limiting for /api/* routes
+  app.use('/api', (req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'OPTIONS') {
+      res.setHeader('Allow', 'GET, HEAD, OPTIONS');
+      res.status(405).json({ error: 'Método não permitido neste endpoint.' });
+      return;
+    }
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    if (!checkRateLimit(apiRateMap, clientIp, API_RATE_LIMIT)) {
+      res.status(429).json({ error: 'Muitas solicitações. Tente novamente em instantes.' });
+      return;
+    }
+    const wantsFresh = req.query.fresh === '1' || req.query.fresh === 'true';
+    if (wantsFresh && !checkRateLimit(apiFreshRateMap, clientIp, API_FRESH_LIMIT)) {
+      res.status(429).json({ error: 'Limite de atualização imediata atingido. Aguarde um minuto.' });
       return;
     }
     next();
@@ -605,6 +815,11 @@ async function startServer() {
     }
   });
 
+  // Explicit JSON 404 for unknown /api/* routes (never fall through to SPA HTML)
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'Endpoint não encontrado.' });
+  });
+
   const httpServer = http.createServer(app);
   let vite: ViteDevServer | null = null;
 
@@ -618,12 +833,33 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    const distDir = path.resolve(APP_ROOT, 'dist');
+    const indexHtml = path.resolve(distDir, 'index.html');
+    app.use(express.static(distDir, { dotfiles: 'deny', index: 'index.html' }));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distDir, 'index.html'));
+      if (!isInsideRoot(indexHtml, distDir)) {
+        res.status(404).type('text/plain').send('Not Found');
+        return;
+      }
+      res.sendFile(indexHtml);
     });
   }
+
+  // Centralized error handler: never expose stack traces or internal paths
+  app.use((err: Error & { status?: number; type?: string }, req: Request, res: ExpressResponse, _next: NextFunction) => {
+    if (res.headersSent) return;
+    if (err.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'Corpo JSON inválido.' });
+      return;
+    }
+    if (req.path.startsWith('/api')) {
+      res.status(err.status && err.status >= 400 && err.status < 600 ? err.status : 500).json({
+        error: 'Erro interno ao processar a solicitação.',
+      });
+      return;
+    }
+    res.status(500).type('text/plain').send('Internal Server Error');
+  });
 
   let shuttingDown = false;
   const shutdown = async () => {

@@ -1457,10 +1457,12 @@ export function UserManagementWindow({
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {[
-                    ['Ler, criar e editar páginas publicadas', 'Sim', 'Sim', 'Sim'],
+                    ['Ler, criar e editar páginas publicadas (exceto sistema:)', 'Sim', 'Sim', 'Sim'],
+                    ['Criar, editar, mover e excluir páginas sistema:, protegidas ou arquivadas', 'Não', 'Sim', 'Sim'],
                     ['Acessar console Administração & Burocracia', 'Não', 'Sim', 'Sim'],
                     ['Consultar e-mails para auditoria e governança', 'Não', 'Sim', 'Sim'],
-                    ['Editar funções (Administrador → Burocrata → Editor → Bloqueado → Banido)', 'Não', 'Sim', 'Sim'],
+                    ['Alterar funções entre Burocrata, Editor, Bloqueado e Banido', 'Não', 'Sim', 'Sim'],
+                    ['Conceder ou alterar contas com cargo Administrador', 'Não', 'Não', 'Sim (principal)'],
                     ['Reativar contas bloqueadas ou banidas (exceto própria / fundadora)', 'Não', 'Sim', 'Sim'],
                     ['Gerenciar extensões do sistema (.app, config.json e código)', 'Não', 'Sim', 'Sim'],
                     ['Criar, configurar e executar ciclos diagnósticos de bots', 'Não', 'Sim', 'Sim'],
@@ -1468,7 +1470,7 @@ export function UserManagementWindow({
                     ['Verificar páginas e patrulhar alterações recentes', 'Não', 'Sim', 'Sim'],
                     ['Enviar avisos e consultar Logs de Auditoria unificados', 'Não', 'Sim', 'Sim'],
                     ['Acompanhar status "Visto" das notificações dos usuários', 'Não', 'Não', 'Sim'],
-                    ['Remover perfis públicos definitivamente', 'Não', 'Não', 'Sim'],
+                    ['Remover perfis públicos definitivamente', 'Não', 'Não', 'Sim (principal)'],
                   ].map(([label, ed, bu, ad]) => (
                     <tr key={label}>
                       <td className="px-4 py-2.5">{label}</td>
@@ -1488,7 +1490,7 @@ export function UserManagementWindow({
             </div>
 
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-[11px] leading-relaxed text-amber-900 dark:text-amber-200">
-              <strong>Nota técnica de segurança:</strong> tanto <strong>Administradores</strong> quanto <strong>Burocratas</strong> gerenciam usuários, extensões, bots e predefinições diretamente nas regras do Firebase Firestore, com registro imutável em <code>userAuditLogs</code>. Ao bloquear ou banir uma conta, o cargo é rebaixado automaticamente para <strong>Editor</strong>, impedindo qualquer escrita. A conta fundadora e a própria sessão permanecem protegidas contra auto-alteração.
+              <strong>Nota técnica de segurança:</strong> nenhuma escrita é permitida sem sessão Google verificada. <strong>Administradores</strong> e <strong>Burocratas</strong> gerenciam usuários (exceto cargo <code>admin</code>), páginas <code>sistema:</code>/protegidas/arquivadas, extensões, bots, predefinições, verificações e patrulhas com registro imutável em <code>userAuditLogs</code>. Auto-promoção de cargo e edição da própria função são bloqueadas no servidor; conceder/alterar <strong>Administrador</strong> e remover perfis públicos exigem o administrador principal (ou marcador em <code>/admins</code>). A conta fundadora permanece protegida mesmo perante burocratas e administradores promovidos.
             </div>
           </div>
         )}

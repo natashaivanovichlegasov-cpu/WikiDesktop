@@ -23,6 +23,7 @@ import {
   truncate,
 } from '../lib/validation';
 import { extractWikiLinks } from '../lib/wikitext';
+import { isVerifiedLoggedInUser } from './wikiService';
 import {
   scanCommercialSpam,
   scanContentQualityAndDuplicates,
@@ -89,6 +90,18 @@ function normalizeNamespaces(items: string[]): WikiNamespace[] {
   return valid.length > 0 ? valid.slice(0, 6) : ['artigo'];
 }
 
+function assertStaffActor(
+  actor: User | null | undefined,
+  actorRole: 'admin' | 'bureaucrat'
+): asserts actor is User {
+  if (!isVerifiedLoggedInUser(actor)) {
+    throw new Error('Autenticação Google verificada obrigatória para operações de governança.');
+  }
+  if (actorRole !== 'admin' && actorRole !== 'bureaucrat') {
+    throw new Error('Permissão restrita a administradores e burocratas.');
+  }
+}
+
 export async function recordGovernanceAudit(params: {
   actor: User;
   actorName: string;
@@ -100,6 +113,7 @@ export async function recordGovernanceAudit(params: {
   newValue: string;
   reason: string;
 }): Promise<void> {
+  assertStaffActor(params.actor, params.actorRole);
   const logId = makeSafeDocId('aud');
   const safeTargetUid =
     params.targetUid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, BLUEPRINT_LIMITS.idMax) ||
@@ -3013,6 +3027,7 @@ Fixe esta página nos atalhos principais para facilitar consultas da equipe.
 // Bots CRUD & Real Diagnostic Execution
 // ------------------------------------------------------------------
 export async function seedDefaultBotsIfMissing(user: User): Promise<boolean> {
+  if (!isVerifiedLoggedInUser(user)) return false;
   const markerRef = doc(db, 'seedMeta', 'bots');
   try {
     const snap = await getDoc(markerRef);
@@ -3061,6 +3076,7 @@ export async function installMissingDefaultBots(params: {
   existingBots: WikiBot[];
 }): Promise<number> {
   const { actor, actorName, actorRole, existingBots } = params;
+  assertStaffActor(actor, actorRole);
   const existingIds = new Set(existingBots.map((b) => b.botId));
   const missing = DEFAULT_BOTS_SEED.filter((b) => !existingIds.has(b.botId));
   if (missing.length === 0) return 0;
@@ -3143,6 +3159,7 @@ export async function saveBot(params: {
   input: SaveBotInput;
 }): Promise<string> {
   const { actor, actorName, actorRole, existing, input } = params;
+  assertStaffActor(actor, actorRole);
   const authorName =
     truncate(actorName || actor.displayName || 'Gestor', BLUEPRINT_LIMITS.displayNameMax) ||
     'Gestor';
@@ -3227,6 +3244,7 @@ export async function deleteBot(params: {
   bot: WikiBot;
 }): Promise<void> {
   const { actor, actorName, actorRole, bot } = params;
+  assertStaffActor(actor, actorRole);
   try {
     await deleteDoc(doc(db, 'bots', bot.botId));
   } catch (error) {
@@ -3263,6 +3281,7 @@ export async function executeBotCycle(params: {
   pages: WikiPage[];
 }): Promise<BotRunReport> {
   const { actor, actorName, actorRole, bot, pages } = params;
+  assertStaffActor(actor, actorRole);
   const scoped = pages.filter(
     (p) =>
       bot.scopeNamespaces.length === 0 ||
@@ -3536,6 +3555,7 @@ export async function executeBotCycle(params: {
 // Templates / Predefinições CRUD
 // ------------------------------------------------------------------
 export async function seedDefaultTemplatesIfMissing(user: User): Promise<boolean> {
+  if (!isVerifiedLoggedInUser(user)) return false;
   const markerRef = doc(db, 'seedMeta', 'templates');
   try {
     const snap = await getDoc(markerRef);
@@ -3582,6 +3602,7 @@ export async function installMissingDefaultTemplates(params: {
   existingTemplates: WikiTemplate[];
 }): Promise<number> {
   const { actor, actorName, actorRole, existingTemplates } = params;
+  assertStaffActor(actor, actorRole);
   const existingIds = new Set(existingTemplates.map((t) => t.templateId));
   const missing = DEFAULT_TEMPLATES_SEED.filter((t) => !existingIds.has(t.templateId));
   if (missing.length === 0) return 0;
@@ -3673,6 +3694,7 @@ export async function saveTemplate(params: {
   input: SaveTemplateInput;
 }): Promise<string> {
   const { actor, actorName, actorRole, existing, input } = params;
+  assertStaffActor(actor, actorRole);
   const authorName =
     truncate(actorName || actor.displayName || 'Gestor', BLUEPRINT_LIMITS.displayNameMax) ||
     'Gestor';
@@ -3759,6 +3781,7 @@ export async function deleteTemplate(params: {
   template: WikiTemplate;
 }): Promise<void> {
   const { actor, actorName, actorRole, template } = params;
+  assertStaffActor(actor, actorRole);
   try {
     await deleteDoc(doc(db, 'wikiTemplates', template.templateId));
   } catch (error) {

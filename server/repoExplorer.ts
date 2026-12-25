@@ -765,19 +765,78 @@ function cleanText(raw: unknown, maxLen: number): string {
   return finalStr.length > maxLen ? `${finalStr.slice(0, maxLen - 1).trim()}…` : finalStr;
 }
 
+function isBlockedHost(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!h) return true;
+  if (
+    h === 'localhost' ||
+    h.endsWith('.localhost') ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal') ||
+    h === 'metadata.google.internal'
+  ) {
+    return true;
+  }
+  // IPv4 literal checks (loopback, unspecified, RFC1918, link-local / metadata, CGNAT)
+  const ipv4Match = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+  }
+  // IPv6 loopback, unspecified, unique-local, link-local, and IPv4-mapped loopback/private
+  if (h.includes(':')) {
+    if (
+      h === '::1' ||
+      h === '::' ||
+      h === '0:0:0:0:0:0:0:1' ||
+      h.startsWith('fe80:') ||
+      h.startsWith('fc') ||
+      h.startsWith('fd') ||
+      h.startsWith('::ffff:127.') ||
+      h.startsWith('::ffff:10.') ||
+      h.startsWith('::ffff:169.254.') ||
+      h.startsWith('::ffff:192.168.') ||
+      /^::ffff:172\.(?:1[6-9]|2\d|3[01])\./.test(h)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function safeUrl(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
-  if (!trimmed) return '';
+  if (!trimmed || trimmed.length > 2048) return '';
   try {
     const parsed = new URL(trimmed);
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '';
+    }
+    if (parsed.username || parsed.password) {
       return '';
     }
     return parsed.toString();
   } catch {
     return '';
   }
+}
+
+function safeRelativeJoin(baseUrl: string, rawPath: unknown): string {
+  if (typeof rawPath !== 'string') return '';
+  const trimmed = rawPath.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return safeUrl(trimmed);
+  }
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    return safeUrl(`${baseUrl}${trimmed}`);
+  }
+  return '';
 }
 
 function cleanDoi(raw: unknown): string {
@@ -1031,22 +1090,86 @@ function matchesSearchCriteria(
   return true;
 }
 
+const MAX_UPSTREAM_BYTES = 3 * 1024 * 1024;
+const MAX_REDIRECT_HOPS = 3;
+
+async function readResponseTextWithLimit(res: Response, maxBytes: number): Promise<string> {
+  const contentLength = Number(res.headers.get('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    throw new Error('RESPONSE_TOO_LARGE');
+  }
+  if (!res.body) {
+    const text = await res.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      throw new Error('RESPONSE_TOO_LARGE');
+    }
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error('RESPONSE_TOO_LARGE');
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
+}
+
+async function safeFetchUpstream(url: string, accept: string): Promise<Response> {
+  let currentUrl = url;
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop += 1) {
+    const parsed = new URL(currentUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      throw new Error('UNSAFE_PROTOCOL');
+    }
+    if (parsed.username || parsed.password || isBlockedHost(parsed.hostname)) {
+      throw new Error('UNSAFE_HOST');
+    }
+    const res = await fetch(parsed.toString(), {
+      headers: { 'User-Agent': UA, Accept: accept },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(REPO_TIMEOUT_MS),
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location || hop === MAX_REDIRECT_HOPS) {
+        throw new Error('INVALID_REDIRECT');
+      }
+      currentUrl = new URL(location, parsed).toString();
+      continue;
+    }
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return res;
+  }
+  throw new Error('TOO_MANY_REDIRECTS');
+}
+
 async function fetchJson<T>(url: string): Promise<T> {
-  const res = await fetch(url, {
-    headers: { 'User-Agent': UA, Accept: 'application/json' },
-    signal: AbortSignal.timeout(REPO_TIMEOUT_MS),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return (await res.json()) as T;
+  const res = await safeFetchUpstream(url, 'application/json');
+  const raw = await readResponseTextWithLimit(res, MAX_UPSTREAM_BYTES);
+  return JSON.parse(raw) as T;
 }
 
 async function fetchText(url: string): Promise<string> {
-  const res = await fetch(url, {
-    headers: { 'User-Agent': UA, Accept: 'application/atom+xml, application/xml, text/xml' },
-    signal: AbortSignal.timeout(REPO_TIMEOUT_MS),
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.text();
+  const res = await safeFetchUpstream(
+    url,
+    'application/atom+xml, application/xml, text/xml'
+  );
+  return readResponseTextWithLimit(res, MAX_UPSTREAM_BYTES);
 }
 
 async function runWithConcurrency<T>(
@@ -1196,7 +1319,10 @@ async function searchEuropePmc(q: string, rows: number, field: SearchField): Pro
           ? `https://europepmc.org/article/MED/${pmid}`
           : '';
       const isOa = it.isOpenAccess === 'Y';
-      const pdfUrl = pmcid && isOa ? `https://europepmc.org/backend/ptpmcrender.fcgi?accid=${pmcid}&blobtype=pdf` : '';
+      const pdfUrl =
+        pmcid && isOa
+          ? `https://europepmc.org/backend/ptpmcrender.fcgi?accid=${encodeURIComponent(pmcid)}&blobtype=pdf`
+          : '';
       return buildPaper(repo, {
         title: String(it.title ?? ''),
         authors,
@@ -1398,9 +1524,11 @@ async function searchEntrez(
     field === 'title' ? `${q}[Title]` : field === 'author' ? `${q}[Author]` : q;
   const sUrl = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=${db}&term=${encodeURIComponent(term)}&retmode=json&retmax=${rows}`;
   const searchData = await fetchJson<{ esearchresult?: { idlist?: string[] } }>(sUrl);
-  const ids = searchData.esearchresult?.idlist || [];
+  const ids = (searchData.esearchresult?.idlist || [])
+    .filter((id) => typeof id === 'string' && /^\d+$/.test(id))
+    .slice(0, rows);
   if (ids.length === 0) return [];
-  const sumUrl = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=${db}&id=${ids.join(',')}&retmode=json`;
+  const sumUrl = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi?db=${db}&id=${encodeURIComponent(ids.join(','))}&retmode=json`;
   const sumData = await fetchJson<{ result?: Record<string, Record<string, unknown>> }>(sumUrl);
   const result = sumData.result || {};
   return ids
@@ -1591,7 +1719,7 @@ async function searchNasa(q: string, rows: number, field: SearchField): Promise<
         ? (it.downloads as Array<{ links?: { pdf?: string } }>)
         : [];
       const pdfPath = downloads[0]?.links?.pdf || '';
-      const pdfUrl = pdfPath ? (pdfPath.startsWith('http') ? pdfPath : `https://ntrs.nasa.gov${pdfPath}`) : '';
+      const pdfUrl = safeRelativeJoin('https://ntrs.nasa.gov', pdfPath);
       return buildPaper(repo, {
         title: String(it.title ?? ''),
         authors: affiliations.map((a) => String(a.meta?.author?.name ?? '')).filter(Boolean),
@@ -1842,11 +1970,9 @@ async function searchDryad(q: string, rows: number): Promise<AcademicPaperItem[]
       const doi = typeof d.identifier === 'string' ? d.identifier : '';
       const links = (d._links as Record<string, { href?: string }>) || {};
       const landingUrl = links['stash:html']?.href
-        ? links['stash:html'].href.startsWith('http')
-          ? links['stash:html'].href
-          : `https://datadryad.org${links['stash:html'].href}`
+        ? safeRelativeJoin('https://datadryad.org', links['stash:html'].href)
         : doi
-          ? `https://doi.org/${cleanDoi(doi)}`
+          ? `https://doi.org/${encodeURIComponent(cleanDoi(doi))}`
           : '';
       return buildPaper(repo, {
         title: String(d.title ?? ''),
@@ -2062,7 +2188,7 @@ async function searchNber(q: string, rows: number): Promise<AcademicPaperItem[]>
   return (data.results || [])
     .map((r) => {
       const rawUrl = typeof r.url === 'string' ? r.url : '';
-      const landingUrl = rawUrl ? (rawUrl.startsWith('http') ? rawUrl : `https://www.nber.org${rawUrl}`) : '';
+      const landingUrl = safeRelativeJoin('https://www.nber.org', rawUrl);
       return buildPaper(repo, {
         title: String(r.title ?? ''),
         authors: Array.isArray(r.authors) ? (r.authors as string[]) : [],
@@ -2137,7 +2263,9 @@ function createDspaceAdapter(repoId: string, baseUrl: string): RepoAdapter {
     }>(url);
     const objs = data._embedded?.searchResult?._embedded?.objects || [];
     const getMetaVals = (meta: Record<string, Array<{ value?: string }>>, key: string): string[] =>
-      Array.isArray(meta[key]) ? meta[key].map((v) => String(v?.value ?? '')).filter(Boolean) : [];
+      Object.prototype.hasOwnProperty.call(meta, key) && Array.isArray(meta[key])
+        ? meta[key].map((v) => String(v?.value ?? '')).filter(Boolean)
+        : [];
 
     return objs
       .map((obj) => {
@@ -2157,8 +2285,9 @@ function createDspaceAdapter(repoId: string, baseUrl: string): RepoAdapter {
         const typeHint = getMetaVals(meta, 'dc.type')[0] || '';
         const subjects = getMetaVals(meta, 'dc.subject');
         const publisher = getMetaVals(meta, 'dc.publisher')[0] || repo.name;
-        const handle = typeof idx.handle === 'string' ? idx.handle : '';
-        const fallbackUrl = handle ? `${baseUrl}/handle/${handle}` : '';
+        const handle = typeof idx.handle === 'string' ? idx.handle.trim() : '';
+        const safeHandle = /^[a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._-]+)*$/.test(handle) ? handle : '';
+        const fallbackUrl = safeHandle ? `${baseUrl}/handle/${safeHandle}` : '';
         return buildPaper(repo, {
           title,
           authors,
@@ -2327,11 +2456,15 @@ export async function searchRepositories(params: {
 
   let selectedRepos: RepoSourceConfig[] = [];
   if (params.reposParam && params.reposParam !== 'all') {
-    const requested = params.reposParam
-      .split(',')
-      .map((s) => s.trim().toLowerCase())
-      .filter(Boolean);
-    selectedRepos = requested
+    const requestedIds = [
+      ...new Set(
+        params.reposParam
+          .split(',')
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean)
+      ),
+    ].slice(0, REPO_SOURCES.length);
+    selectedRepos = requestedIds
       .map((id) => REPO_MAP.get(id))
       .filter((r): r is RepoSourceConfig => Boolean(r));
     if (selectedRepos.length === 0) {

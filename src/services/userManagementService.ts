@@ -12,7 +12,7 @@ import {
 import type { User } from 'firebase/auth';
 import { ADMIN_EMAIL, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { BLUEPRINT_LIMITS, makeSafeDocId, truncate } from '../lib/validation';
-import { isUserAdminEmail } from './wikiService';
+import { isUserAdminEmail, isVerifiedLoggedInUser } from './wikiService';
 import type {
   PrivateUser,
   PublicUser,
@@ -167,6 +167,18 @@ export async function fetchAllUsersForManagement(): Promise<ManagedUser[]> {
   return merged;
 }
 
+function assertStaffActor(
+  actor: User | null | undefined,
+  actorRole: 'admin' | 'bureaucrat'
+): asserts actor is User {
+  if (!isVerifiedLoggedInUser(actor)) {
+    throw new Error('Autenticação Google verificada obrigatória para gerenciar usuários.');
+  }
+  if (actorRole !== 'admin' && actorRole !== 'bureaucrat') {
+    throw new Error('Apenas administradores e burocratas podem executar esta ação.');
+  }
+}
+
 export async function updateUserGovernance(params: {
   actor: User;
   actorName: string;
@@ -177,23 +189,31 @@ export async function updateUserGovernance(params: {
   reason: string;
 }): Promise<void> {
   const { actor, actorName, actorRole, target, nextRole, nextStatus, reason } = params;
+  assertStaffActor(actor, actorRole);
   if (target.uid === actor.uid) {
     throw new Error('Por segurança, você não pode alterar a própria função ou status.');
   }
-  if (target.email.toLowerCase() === ADMIN_EMAIL.toLowerCase()) {
+  const targetEmail = (target.email || '').trim().toLowerCase();
+  if (targetEmail === ADMIN_EMAIL.toLowerCase()) {
     throw new Error('A conta fundadora do Wiki Desktop não pode ser modificada ou banida.');
   }
   // Automatically revoke elevated role if account is blocked or banned
   const effectiveRole: UserRole =
     nextStatus === 'blocked' || nextStatus === 'banned' ? 'editor' : nextRole;
-  // Match Firestore rules: only root founder or /admins/{uid} marker can grant 'admin' or modify 'admin' accounts
-  if (!isUserAdminEmail(actor) && (target.role === 'admin' || effectiveRole === 'admin')) {
-    const adminMarker = await getDoc(doc(db, 'admins', actor.uid)).catch(() => null);
-    if (!adminMarker?.exists()) {
-      throw new Error(
-        'Somente o administrador principal pode conceder o cargo de Administrador ou modificar contas de Administrador.'
-      );
-    }
+  // Match Firestore rules: only root founder or /admins/{uid} marker can grant 'admin',
+  // modify 'admin' accounts, or manage profiles without privateUsers email confirmation.
+  const isRootOrMarkerAdmin =
+    isUserAdminEmail(actor) ||
+    Boolean((await getDoc(doc(db, 'admins', actor.uid)).catch(() => null))?.exists());
+  if (!isRootOrMarkerAdmin && (target.role === 'admin' || effectiveRole === 'admin')) {
+    throw new Error(
+      'Somente o administrador principal pode conceder o cargo de Administrador ou modificar contas de Administrador.'
+    );
+  }
+  if (!isRootOrMarkerAdmin && (!targetEmail || targetEmail === '—')) {
+    throw new Error(
+      'Não foi possível confirmar o e-mail deste usuário para validação de segurança. Somente o administrador principal pode alterá-lo.'
+    );
   }
   const roleChanged = effectiveRole !== target.role;
   const statusChanged = nextStatus !== target.status;
@@ -266,6 +286,7 @@ export async function sendUserNotice(params: {
   message: string;
 }): Promise<void> {
   const { actor, actorName, actorRole, target, title, message } = params;
+  assertStaffActor(actor, actorRole);
   const safeActorName = truncate(actorName || actor.displayName || 'Gestor', BLUEPRINT_LIMITS.displayNameMax) || 'Gestor';
   const safeTargetName = truncate(target.displayName || 'Colaborador', BLUEPRINT_LIMITS.displayNameMax) || 'Colaborador';
   const safeTitle = truncate(title, BLUEPRINT_LIMITS.notificationTitleMax) || 'Comunicado da Administração';
@@ -312,6 +333,19 @@ export async function deleteUserPublicProfile(params: {
   reason: string;
 }): Promise<void> {
   const { actor, actorName, target, reason } = params;
+  assertStaffActor(actor, 'admin');
+  if (target.uid === actor.uid) {
+    throw new Error('Por segurança, você não pode remover o próprio perfil público.');
+  }
+  if ((target.email || '').trim().toLowerCase() === ADMIN_EMAIL.toLowerCase()) {
+    throw new Error('A conta fundadora do Wiki Desktop não pode ser removida.');
+  }
+  if (!isUserAdminEmail(actor)) {
+    const adminMarker = await getDoc(doc(db, 'admins', actor.uid)).catch(() => null);
+    if (!adminMarker?.exists()) {
+      throw new Error('Somente o administrador principal pode remover perfis públicos.');
+    }
+  }
   const safeActorName = truncate(actorName || actor.displayName || 'Administrador', BLUEPRINT_LIMITS.displayNameMax) || 'Administrador';
   const safeTargetName = truncate(target.displayName || 'Colaborador', BLUEPRINT_LIMITS.displayNameMax) || 'Colaborador';
 
