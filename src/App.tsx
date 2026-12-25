@@ -27,6 +27,7 @@ import {
   Library,
   Activity,
   Music,
+  FileText,
 } from 'lucide-react';
 import {
   auth,
@@ -103,6 +104,7 @@ import { PrivacyComplianceWindow } from './components/PrivacyComplianceWindow';
 import { UserManagementWindow } from './components/UserManagementWindow';
 import { PaintEditorWindow } from './components/PaintEditorWindow';
 import { MidiEditorWindow } from './components/MidiEditorWindow';
+import { DocsEditorWindow } from './components/DocsEditorWindow';
 import { NewsImporterWindow } from './components/NewsImporterWindow';
 import { RepoExplorerWindow } from './components/RepoExplorerWindow';
 import { TaskManagerWindow } from './components/TaskManagerWindow';
@@ -137,6 +139,8 @@ function shortcutIcon(kind: DesktopShortcutDef['icon']) {
       return <ImageIcon className="h-6 w-6 text-cyan-300" />;
     case 'music':
       return <Music className="h-6 w-6 text-emerald-300" />;
+    case 'fileText':
+      return <FileText className="h-6 w-6 text-blue-300" />;
     case 'newspaper':
       return <Newspaper className="h-6 w-6 text-rose-300" />;
     case 'library':
@@ -172,6 +176,8 @@ function windowIcon(kind: WindowKind) {
       return <ImageIcon className="h-3.5 w-3.5" />;
     case 'midi':
       return <Music className="h-3.5 w-3.5" />;
+    case 'docs':
+      return <FileText className="h-3.5 w-3.5" />;
     case 'news':
       return <Newspaper className="h-3.5 w-3.5" />;
     case 'repos':
@@ -697,6 +703,7 @@ function DesktopOSApp() {
           sandbox: { title: 'Laboratório Wikitext', w: Math.min(920, vw - 100), h: Math.min(560, vh - 72) },
           paint: { title: 'Editor de Imagens (JSON)', w: Math.min(1120, vw - 64), h: Math.min(700, vh - 48) },
           midi: { title: 'Editor MIDI (.mid)', w: Math.min(1200, vw - 48), h: Math.min(740, vh - 40) },
+          docs: { title: 'Editor de Texto (Word & Docs)', w: Math.min(1240, vw - 40), h: Math.min(760, vh - 36) },
           news: { title: 'Notícias Recentes — Importador', w: Math.min(1040, vw - 80), h: Math.min(680, vh - 52) },
           repos: { title: 'Explorador Científico — Repositórios', w: Math.min(1120, vw - 64), h: Math.min(700, vh - 48) },
           settings: { title: 'Configurações do Desktop', w: Math.min(700, vw - 120), h: Math.min(560, vh - 72) },
@@ -1322,6 +1329,13 @@ function DesktopOSApp() {
 
             {win.kind === 'midi' && (
               <MidiEditorWindow
+                onDirtyChange={getDirtyCallback(win.id)}
+              />
+            )}
+
+            {win.kind === 'docs' && (
+              <DocsEditorWindow
+                authorName={publicUser?.displayName || user.displayName || user.email || 'Você'}
                 onDirtyChange={getDirtyCallback(win.id)}
               />
             )}

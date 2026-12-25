@@ -419,6 +419,16 @@ export function GlobalSearchPopup({
         onSelect: () => launch('midi'),
       },
       {
+        id: 'sys-docs',
+        title: 'Editor de Texto (Word & Docs)',
+        subtitle: 'Processador de texto completo com modelos, tabelas, comentários e exportação .doc/PDF',
+        typeLabel: 'Ferramenta',
+        category: 'sistema',
+        keywords: 'texto word docs documento editor redigir relatorio curriculo carta pdf markdown tabela',
+        icon: 'tool',
+        onSelect: () => launch('docs'),
+      },
+      {
         id: 'sys-news',
         title: 'Importar Notícias Recentes',
         subtitle: 'Buscar e importar notícias atuais e recentes para a wiki',

@@ -11,6 +11,7 @@ import {
   ClipboardPaste,
   ExternalLink,
   FilePlus,
+  FileText,
   FolderOpen,
   History,
   Image as ImageIcon,
@@ -858,6 +859,11 @@ export function buildContextMenuEntries(deps: ContextMenuBuilderDeps): ContextMe
     label: 'Editor MIDI (.mid)',
     icon: <Music className="h-3.5 w-3.5 text-emerald-500" />,
     onSelect: () => deps.onOpenWindow('midi'),
+  });
+  act({
+    label: 'Editor de Texto (Docs)',
+    icon: <FileText className="h-3.5 w-3.5 text-blue-500" />,
+    onSelect: () => deps.onOpenWindow('docs'),
   });
   sep();
   act({

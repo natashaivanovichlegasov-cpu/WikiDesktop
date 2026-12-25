@@ -27,6 +27,7 @@ import {
   CheckCircle2,
   FileJson,
   Music,
+  FileText,
 } from 'lucide-react';
 import type { DesktopShortcutDef, WikiImageAsset } from '../types/wiki';
 import { formatByteSize, WAZZIMA_PAINT_JSON_SCHEMA } from '../lib/paintProject';
@@ -85,6 +86,8 @@ const SHORTCUT_DESCRIPTIONS: Record<string, string> = {
     'Monitora janelas abertas, processos em segundo plano, uso de memória JS, nós DOM e taxa de quadros (FPS) em tempo real, com controles estilo Gerenciador de Tarefas do Windows (Ctrl+Shift+Esc).',
   'midi-editor':
     'Abre o Editor MIDI (.mid) com Piano Roll multifixas, sintetizador Web Audio integrado, kit de bateria GM, edição de velocidade, quantização, transposição, desfazer/refazer e importação/exportação de arquivos .mid.',
+  'docs-editor':
+    'Abre o Editor de Texto completo estilo Microsoft Word e Google Docs, com faixas de opções, régua, tabelas, modelos, comentários, histórico de versões, localizar/substituir e exportação para Word (.doc), PDF, HTML, Markdown e TXT.',
 };
 
 const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
@@ -95,6 +98,7 @@ const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
   sandbox: 'Laboratório Wikitext',
   paint: 'Editor de Imagens (JSON)',
   midi: 'Editor MIDI (.mid)',
+  docs: 'Editor de Texto (Word & Docs)',
   news: 'Central de Notícias Recentes',
   repos: 'Explorador de Repositórios Científicos',
   settings: 'Configurações da Wiki',
@@ -125,6 +129,8 @@ function renderLargeIcon(kind: DesktopShortcutDef['icon']) {
       return <ImageIcon className="h-6 w-6 text-cyan-500" />;
     case 'music':
       return <Music className="h-6 w-6 text-emerald-500" />;
+    case 'fileText':
+      return <FileText className="h-6 w-6 text-blue-500" />;
     case 'newspaper':
       return <Newspaper className="h-6 w-6 text-rose-500" />;
     case 'library':

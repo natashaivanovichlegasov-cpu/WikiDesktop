@@ -203,6 +203,14 @@ export function DesktopMenus({
             </button>
             <button
               type="button"
+              onClick={() => launch('docs')}
+              className={itemClass}
+            >
+              <FileText className="h-4 w-4 text-blue-500" />
+              <span>Editor de Texto (Docs)</span>
+            </button>
+            <button
+              type="button"
               onClick={() => launch('news')}
               className={itemClass}
             >
@@ -488,6 +496,14 @@ export function DesktopMenus({
             >
               <Music className="h-4 w-4 text-emerald-500" />
               <span>Editor MIDI (.mid)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('docs')}
+              className={itemClass}
+            >
+              <FileText className="h-4 w-4 text-blue-500" />
+              <span>Editor de Texto (Docs)</span>
             </button>
             <button
               type="button"

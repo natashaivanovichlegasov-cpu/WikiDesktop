@@ -178,4 +178,12 @@ export const DEFAULT_DESKTOP_SHORTCUTS: DesktopShortcutDef[] = [
     defaultX: 346,
     defaultY: 132,
   },
+  {
+    id: 'docs-editor',
+    label: 'Editor de Texto',
+    icon: 'fileText',
+    actionKind: 'docs',
+    defaultX: 346,
+    defaultY: 236,
+  },
 ];
