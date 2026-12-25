@@ -291,7 +291,8 @@ export type WindowKind =
   | 'properties'
   | 'privacy'
   | 'usermgmt'
-  | 'taskmanager';
+  | 'taskmanager'
+  | 'console';
 
 export interface DesktopWindowState {
   id: string;
@@ -337,7 +338,8 @@ export interface DesktopShortcutDef {
     | 'database'
     | 'folder'
     | 'shieldAlert'
-    | 'activity';
+    | 'activity'
+    | 'terminal';
   actionKind: WindowKind;
   pageSlug?: string;
   explorerFilter?: 'all' | 'categories' | 'tags' | 'drafts' | 'watchlist';

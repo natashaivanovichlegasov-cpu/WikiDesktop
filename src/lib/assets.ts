@@ -179,4 +179,12 @@ export const DEFAULT_DESKTOP_SHORTCUTS: DesktopShortcutDef[] = [
     defaultX: 346,
     defaultY: 132,
   },
+  {
+    id: 'wiki-console',
+    label: 'Console',
+    icon: 'terminal',
+    actionKind: 'console',
+    defaultX: 346,
+    defaultY: 236,
+  },
 ];

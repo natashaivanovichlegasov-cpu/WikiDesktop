@@ -33,6 +33,7 @@ import {
   FileText,
   Calculator,
   FileSpreadsheet,
+  Terminal,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -113,6 +114,7 @@ const WINDOW_KIND_LABELS: Record<WindowKind, string> = {
   privacy: 'Privacidade & LGPD',
   usermgmt: 'Administração',
   taskmanager: 'Gerenciador de Tarefas',
+  console: 'Console da Wiki',
 };
 
 const WINDOW_BASE_WEIGHT_MB: Record<WindowKind, number> = {
@@ -137,6 +139,7 @@ const WINDOW_BASE_WEIGHT_MB: Record<WindowKind, number> = {
   settings: 2.5,
   properties: 1.9,
   taskmanager: 3.0,
+  console: 3.2,
 };
 
 function renderWindowKindIcon(kind: WindowKind) {
@@ -183,6 +186,8 @@ function renderWindowKindIcon(kind: WindowKind) {
       return <ShieldAlert className="h-3.5 w-3.5 text-amber-500" />;
     case 'taskmanager':
       return <Activity className="h-3.5 w-3.5 text-sky-500" />;
+    case 'console':
+      return <Terminal className="h-3.5 w-3.5 text-emerald-500" />;
   }
 }
 

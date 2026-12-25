@@ -31,6 +31,7 @@ import {
   Layers,
   Calculator,
   FileSpreadsheet,
+  Terminal,
 } from 'lucide-react';
 import type { DesktopShortcutDef, WikiImageAsset } from '../types/wiki';
 import { formatByteSize, WAZZIMA_PAINT_JSON_SCHEMA } from '../lib/paintProject';
@@ -99,6 +100,8 @@ const SHORTCUT_DESCRIPTIONS: Record<string, string> = {
     'Abre a Calculadora estilo Windows com modos Padrão, Científica, Programador (64-bit), Cálculo de Data e 13 conversores de unidades.',
   sheets:
     'Abre o Editor de Planilhas estilo Excel e Google Planilhas com fórmulas PT/EN, múltiplas abas, gráficos e exportação CSV, Excel (.xls) e JSON.',
+  'wiki-console':
+    'Abre o Console da Wiki para executar funções do site via comandos de texto, consultar ajuda completa, usar autocompletar (Tab), histórico e catálogo de comandos (Ctrl+`).',
 };
 
 const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
@@ -123,6 +126,7 @@ const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
   privacy: 'Central de Privacidade e Conformidade',
   usermgmt: 'Gestão de Usuários (Admin / Burocrata)',
   taskmanager: 'Gerenciador de Tarefas',
+  console: 'Console da Wiki (CLI)',
 };
 
 function renderLargeIcon(kind: DesktopShortcutDef['icon']) {
@@ -167,6 +171,8 @@ function renderLargeIcon(kind: DesktopShortcutDef['icon']) {
       return <ShieldAlert className="h-6 w-6 text-amber-500" />;
     case 'activity':
       return <Activity className="h-6 w-6 text-sky-500" />;
+    case 'terminal':
+      return <Terminal className="h-6 w-6 text-emerald-500" />;
   }
 }
 

@@ -6,11 +6,12 @@ Plataforma colaborativa de wiki em formato de sistema operacional desktop (**Med
 
 ## Principais Recursos
 
-### 1. Experiência Desktop & Wiki Colaborativa
-- Interface de área de trabalho com múltiplas janelas redimensionáveis, barra de tarefas, busca global (`Ctrl+K` / popup de pesquisa) e propriedades de atalhos.
+### 1. Experiência Desktop, Navegador Unificado & Wiki Colaborativa
+- Interface de área de trabalho com múltiplas janelas redimensionáveis, barra de tarefas, **18 atalhos padrão** no desktop (todos preservados), busca global (`Ctrl+K`) e propriedades de atalhos.
+- **Navegador de Arquivos Unificado (`UnifiedFileExplorerWindow`)**: centraliza em uma única janela toda a navegação de artigos (`/indice`, `/artigos-recentes`), **Aplicativos** (`/aplicativos/*`), **Configurações** (`/configuracoes`), **Minha Conta / Usuário** (`/usuario`), **Comunidade / Contribuidores** (`/contribuidores`), **Administração & Burocracia** (`/administracao`), **Arquivos do Sistema** (`/sistema`) e **Banco Firebase** (`/firebase`). Qualquer aplicativo também pode ser destacado em janela independente quando desejado.
 - **Menus de contexto globais (botão direito em todo o site)**: menu inteligente com ajuste automático às bordas da tela para ícones da área de trabalho, barra de tarefas, janelas e barras de título, campos de texto e **Editor Wikitext** (recortar, copiar, colar, formatação rápida), texto selecionado, links internos `[[slug]]`, links externos, imagens, tabelas (copiar célula, linha TSV ou tabela CSV), blocos de código, títulos com âncora e artigos da wiki (abrir, editar, discussão, histórico, código-fonte, vigiar e imprimir). Segure `Shift + botão direito` para acessar o menu nativo do navegador.
 - **Gerenciador de Tarefas (`Ctrl+Shift+Esc`)**: janela estilo Windows com abas **Processos**, **Desempenho** e **Dados em memória**. Lista todas as janelas abertas e serviços em segundo plano com uso de memória (`performance.memory` real em navegadores Chromium, com estimativa DOM + dados nos demais), contagem de nós DOM por janela, tempo ativo, gráficos históricos ao vivo (Memória, DOM e FPS), mapa de calor de consumo e controles para focar, minimizar, maximizar, colocar em cascata ou finalizar tarefas.
-- **Editor duplo (Formatado & Código)** e **proteção contra perda de dados**: alterne a qualquer momento entre **Formatado** (edição visual estilo documento com títulos, negrito/itálico/sublinhado, cores, tabelas editáveis, checklists clicáveis, imagens `wiki-img://`, links e preservação automática de blocos/macros), **Dividido** (código + prévia lado a lado), **Código** (Wikitext completo) e **Prévia**. Cola texto puro com segurança, inclui barra de formatação, modelos e namespaces `artigo:`, `arquivo:` e `rascunho:`, e exibe indicador âmbar na barra de tarefas/janela + alerta de confirmação antes de fechar janelas (ou a aba do navegador) com alterações não salvas.
+- **Editor duplo (Formatado & Código)** e **proteção contra perda de dados**: alterne a qualquer momento entre **Formatado** (edição visual estilo documento com títulos, negrito/itálico/sublinhado, cores, tabelas editáveis, checklists clicáveis, imagens `wiki-img://`, links e preservação automática de blocos/macros), **Dividido** (código + prévia lado a lado), **Código** (Wikitext completo) e **Prévia**. Cola texto puro com segurança, inclui barra de formatação, modelos e namespaces `artigo:`, `arquivo:` e `rascunho:`, verificação antispam (`spamCheck`) e exibe indicador âmbar na barra de tarefas/janela + alerta de confirmação antes de fechar janelas (ou a aba do navegador) com alterações não salvas.
 - **Recursos importados do Wikidot**:
   - **Abas interativas**: `[[tabview]]` com `[[tab Título]]...[[/tab]]`.
   - **Módulos dinâmicos**: `[[module ListPages]]`, `[[module TagCloud]]`, `[[module Backlinks]]`, `[[module WantedPages]]`, `[[module OrphanPages]]`, `[[module PageTree]]`, `[[module Rate]]` e `[[footnoteblock]]`.
@@ -22,13 +23,32 @@ Plataforma colaborativa de wiki em formato de sistema operacional desktop (**Med
   - **Listas de definição e tabelas interativas**: `:Termo|Descrição`, cabeçalhos de célula com `~`, alinhamento `LEFT:`/`CENTER:`/`RIGHT:`, ordenação por coluna e filtro de linhas.
   - **Sintaxe inline**: furigana/leitura `&ruby(leitura){texto};`, cores `&color(cor,fundo){texto};`, tamanho `&size(px){texto};`, glossário `&tooltip(dica){texto};`, selo `&new;`, `&counter;`, `&page;`, `&lastmod;`, tachado `%%texto%%` e notas `((nota))`.
   - **MenuBar WikiWiki e navegação**: painel lateral com abas **Recentes** e **Populares** e botão **Voltar ao topo** no rodapé dos artigos.
-- **Categorias Wiki e Navegador de Arquivos (estilo SO)**: **80 categorias principais públicas** e **922 subcategorias públicas integradas** (**563 de 2º nível** `Categoria/Subcategoria` + **359 de 3º nível** `Categoria/Subcategoria/Sub-subcategoria`, totalizando **1.002 pastas públicas**), além de criação livre com `/`. Para **Administradores e Burocratas**, há ainda **18 categorias exclusivas da administração** e **360 subcategorias** (**73 de 2º nível** + **287 de 3º nível**, totalizando **378 pastas restritas**, **1.380 pastas no total** sem duplicatas e dentro do limite de 60 caracteres do Firestore): *Administração* (incluindo *Verificação de Contas*, *Discurso de Desbloqueio*, *Bloqueios e Banimentos*, *Revisão de Conteúdo*, *Cargos e Permissões*, *Auditoria e Logs*, *Segurança e Incidentes* e *Privacidade e Conformidade*), *Moderação*, *Burocracia*, *Verificação e Confiança*, *Operações do Sistema*, *Tribunal e Recursos*, *Antifraude e Contas*, *Jurídico e Compliance*, *Qualidade Editorial*, *Governança e Votações*, *Segurança Cibernética*, *Arquivo Administrativo*, *Saúde da Comunidade*, *Gestão de Mídias*, *Infraestrutura e Banco*, *Ferramentas e Automação*, *Relações e Comunicação* e *Qualidade da Staff*. Usuários comuns não visualizam, não pesquisam (`Ctrl+K`) nem podem atribuir essas categorias restritas no *Seletor*, em *Nova Página*, na aba *Editar* ou no *Navegador de Arquivos*. O seletor visual permite expandir até o 3º nível, filtrar por escopo (*Todas*, *Públicas*, *Exclusivas Admin* para admins/burocratas) e buscar em tempo real. O **Navegador de Arquivos** exibe toda a Wiki com árvore lateral expansível de múltiplos níveis (com contagens acumuladas ao vivo), busca global (`Ctrl+K`), pastas virtuais (*Todas as Páginas*, *Categorias*, *Sem categoria*, *Namespaces*, *Tags*, *Mais Vistas*, *Verificadas*, *Protegidas*, *Arquivadas*, *Vigias* e *Rascunhos*), colunas ordenáveis, barra de endereço editável, navegação por teclado (`↑`/`↓`, `Enter`, `Backspace`, `Alt+←/→`, `Ctrl+F`), painel lateral de prévia/inspetor, menu de botão direito, ação *"Criar artigo aqui"* já preenchendo categoria/subcategoria/namespace e links clicáveis direto dos artigos.
+- **Categorias Wiki e Navegador de Arquivos (estilo SO)**: **80 categorias principais públicas** e **922 subcategorias públicas integradas** (**563 de 2º nível** `Categoria/Subcategoria` + **359 de 3º nível** `Categoria/Subcategoria/Sub-subcategoria`, totalizando **1.002 pastas públicas**), além de criação livre com `/`. Para **Administradores e Burocratas**, há ainda **18 categorias exclusivas da administração** e **360 subcategorias** (**73 de 2º nível** + **287 de 3º nível**, totalizando **378 pastas restritas**, **1.380 pastas no total** sem duplicatas e dentro do limite de 60 caracteres do Firestore): *Administração* (incluindo *Verificação de Contas*, *Discurso de Desbloqueio*, *Bloqueios e Banimentos*, *Revisão de Conteúdo*, *Cargos e Permissões*, *Auditoria e Logs*, *Segurança e Incidentes* e *Privacidade e Conformidade*), *Moderação*, *Burocracia*, *Verificação e Confiança*, *Operações do Sistema*, *Tribunal e Recursos*, *Antifraude e Contas*, *Jurídico e Compliance*, *Qualidade Editorial*, *Governança e Votações*, *Segurança Cibernética*, *Arquivo Administrativo*, *Saúde da Comunidade*, *Gestão de Mídias*, *Infraestrutura e Banco*, *Ferramentas e Automação*, *Relações e Comunicação* e *Qualidade da Staff*. Usuários comuns não visualizam, não pesquisam (`Ctrl+K`) nem podem atribuir essas categorias restritas no *Seletor*, em *Nova Página*, na aba *Editar* ou no *Navegador de Arquivos*. O seletor visual permite expandir até o 3º nível, filtrar por escopo (*Todas*, *Públicas*, *Exclusivas Admin* para admins/burocratas) e buscar em tempo real. O **Navegador de Arquivos** exibe árvore lateral expansível de múltiplos níveis (com contagens acumuladas ao vivo), pastas virtuais (*Todas as Páginas*, *Categorias*, *Sem categoria*, *Namespaces*, *Tags*, *Mais Vistas*, *Verificadas*, *Protegidas*, *Arquivadas*, *Vigias* e *Rascunhos*), colunas ordenáveis, barra de endereço editável (com aliases como `docs`, `sheets`, `gimp`, `midi`, `calc`, `console`), navegação por teclado (`↑`/`↓`, `Enter`, `Backspace`, `Alt+←/→`, `Ctrl+F`), painel lateral de prévia/inspetor, menu de botão direito, ação *"Criar artigo aqui"* já preenchendo categoria/subcategoria/namespace e links clicáveis direto dos artigos.
 - **Menções e referências a usuários (`@` / `[[@uid|Nome]]`)**: no editor de artigos (modos *Formatado*, *Dividido* e *Código*), o botão **Usuário (`@`)** abre um seletor pesquisável de colaboradores registrados — e no modo *Código* também é possível digitar `@` para autocompletar diretamente no texto. Ao renderizar o artigo, cada referência aparece como um selo clicável que abre o cartão de perfil público do usuário (avatar, cargo, biografia e total de edições). Ao criar ou atualizar um artigo **publicado** (ou ao publicar um rascunho), cada usuário recém-referenciado recebe automaticamente um aviso destacado com ícone `@` em sua página de **Notificações** (e no sino da barra de tarefas), com link direto para abrir o artigo e proteção contra notificações duplicadas em edições seguintes.
 - **Visualização e compartilhamento de diffs (`?page=&tab=history&diff=&base=`)**: na aba **Histórico**, é possível comparar qualquer par de revisões (seletores *De* e *Para*, inversão rápida e contagem `+N / -N / iguais`), alternar entre visualização **Unificada** e **Lado a lado**, ativar o filtro **Somente alterações**, copiar ou baixar o patch unificado (`.diff`) e compartilhar links diretos para uma página, aba ou diff específico (além de botão rápido de compartilhamento em cada revisão, em *Ferramentas Wikidot* e atalho *Ver diff / histórico* em *Artigos Recentes* no Navegador de Arquivos). Links diretos abrem automaticamente a janela da Wiki na revisão e comparação indicadas.
-- Sistema completo de revisões, comentários, favoritos, lixeira e restauração.
+- Sistema completo de revisões, comentários, favoritos, verificação de páginas, patrulhamento de mudanças recentes, lixeira e restauração.
 - **Resiliência de conexão com Firestore**: long polling forçado com cache persistente multi-abas (fallback automático para memória), retentativas automáticas em erros transitórios de rede e botão de reconexão na inicialização.
 
-### 2. Explorador Científico (55 Repositórios Abertos Ativos)
+### 2. Suíte de Aplicativos Integrados (11 apps em `/aplicativos`)
+Todos os aplicativos abrem dentro do **Navegador de Arquivos Unificado** (`/aplicativos/<app>`) e também podem ser executados em janela independente:
+
+- **Console da Wiki (CLI)** (`Ctrl+\``): terminal interativo com **73 comandos** em 7 categorias, ajuda contextual (`help` / `help <comando>`), catálogo lateral pesquisável, autocompletar (`Tab`), histórico persistente (`↑`/`↓`), links clicáveis nas saídas, execução em lote (`batch`), avaliador matemático seguro (`calc`, sem `eval`/`new Function`), ajuste de tamanho de fonte e exportação de logs (`.txt` / `.json`). Ações destrutivas (`delete`, `db-del`, `reset-consent`, `logout`) exigem `--confirm`.
+  - **Sistema & Ajuda (12)**: `help`, `clear`, `echo`, `history`, `whoami`, `status`, `time`, `version`, `calc`, `export`, `shortcuts`, `batch`
+  - **Páginas & Artigos (23)**: `ls`, `search`, `read`, `cat`, `info`, `revisions`, `create`, `edit`, `delete`, `comment`, `vote`, `watch`, `unwatch`, `watchlist`, `drafts`, `recent`, `popular`, `backlinks`, `wanted`, `orphans`, `verify`, `unverify`, `patrol`
+  - **Categorias & Tags (7)**: `categories`, `cat-add`, `cat-rm`, `tags`, `tag-add`, `tag-rm`, `namespaces`
+  - **Navegação & Janelas (12)**: `open`, `cd`, `windows`, `focus`, `minimize`, `maximize`, `close`, `cascade`, `restore`, `theme`, `wallpaper`, `reset-icons`
+  - **Usuários & Conta (7)**: `users`, `profile`, `notifs`, `notif-read`, `notif-del`, `reset-consent`, `logout`
+  - **Extensões, Bots & Modelos (8)**: `ext`, `ext-info`, `ext-toggle`, `bots`, `bot-run`, `templates`, `tpl-info`, `tpl-use`
+  - **Banco Firebase (4)**: `db-ls`, `db-get`, `db-del`, `db-refresh`
+- **Editor de Texto (Word & Docs)**: processador de texto completo com modelos (`DOC_TEMPLATES`), tamanhos/orientações/margens de página, fontes, cores, tabelas, comentários com respostas, histórico de revisões, estatísticas, sumário automático e exportação para **Word (`.doc`)**, **HTML**, **Markdown**, **TXT**, **JSON** e impressão/PDF.
+- **Editor de Planilhas (Excel & Sheets)**: múltiplas abas, modelos (orçamento e vendas), estilos e formatos numéricos, avaliação de fórmulas e exportação para **CSV**, **Excel (`.xls` HTML)** e **JSON** (`wazzima-sheets-json/v1`, registros ou matriz), além de importação de arquivos JSON.
+- **Editor de Imagem (GIMP)**: edição raster avançada com camadas, modos de mesclagem, pincéis, seleções, filtros, ajustes de cor e exportação PNG/JPEG/WebP (`gimpEngine`).
+- **Editor de Imagens (JSON)** (`wazzima-paint-json/v1`): criação, edição, redimensionamento e exportação/importação em JSON (`< 1 MB`) e GIF/PNG/JPG, integrado aos anexos dos artigos.
+- **Editor MIDI & Sintetizador**: Piano Roll multifixas, rack de sintetizador avançado (`SynthRackPanel`, presets em `synthPresets`), teclado virtual (`PianoKeyboardDock`), sequenciador, importação/exportação `.mid` e renderização/exportação de áudio **MP3/WAV** (`@breezystack/lamejs`).
+- **Calculadora**: inspirada na Calculadora do Windows, com modos Padrão, Científica, Programador (64-bit), Cálculo de Data e conversores de unidades (`calculatorEngine`).
+- **Gerenciador de Tarefas** (`Ctrl+Shift+Esc`), **Laboratório Wikitext**, **Notícias Recentes** e **Explorador Científico**.
+
+### 3. Explorador Científico (55 Repositórios Abertos Ativos)
 Janela integrada que consulta **55 repositórios acadêmicos reais** em paralelo (sem necessidade de chaves de API), com deduplicação automática por DOI/título e importação direta para a wiki como páginas formatadas com infobox, tabela bibliográfica e citações prontas.
 
 #### Opções de Busca e Filtros
@@ -56,7 +76,7 @@ Janela integrada que consulta **55 repositórios acadêmicos reais** em paralelo
 - **Citações instantâneas** com cópia rápida em **ABNT**, **APA 7**, **Vancouver**, **MLA 9**, **Chicago 17** e **BibTeX**.
 - **Importação em lote** com detecção de duplicatas já existentes na wiki (por código DOI/ID ou título), escolha de namespace (`artigo:`, `arquivo:`, `rascunho:`) e status inicial (`publicado` ou `rascunho`).
 
-### 3. Central de Notícias Recentes (10 Feeds RSS em PT-BR)
+### 4. Central de Notícias Recentes (10 Feeds RSS em PT-BR)
 Agregador ao vivo com cache de 3 minutos, deduplicação por link/título e importação para a wiki:
 - Google Notícias (Principais, Mundo, Economia, Tecnologia e Ciência)
 - G1
@@ -66,18 +86,18 @@ Agregador ao vivo com cache de 3 minutos, deduplicação por link/título e impo
 - Tecnoblog
 - Busca personalizada via Google Notícias (PT-BR)
 
-### 4. Editor de Imagens (`wazzima-paint-json/v1`), Ícones e Foto de Perfil
-- Editor vetorial/bitmap integrado para criação, edição, **redimensionamento de imagem** e exportação/importação em JSON (`wazzima-paint-json/v1`) e GIF/PNG/JPG.
+### 5. Imagens JSON (`wazzima-paint-json/v1`), Ícones e Foto de Perfil
 - **Upload direto de imagens em artigos**: no botão *Inserir imagem* do editor (*Formatado*, *Dividido* ou *Código*), a aba **Enviar JSON** permite enviar ou arrastar imagens (PNG, JPG, WebP, GIF ou SVG) compactadas preservando proporção em JSON (`wazzima-paint-json/v1`, sempre **abaixo de 1 MB**, teto seguro de 700 KB), gravadas no Firestore (`wikiImages`), recompiladas sob demanda via `wiki-img://` e disponíveis para download em `.json`.
 - **Categorias de imagens anexadas**: 10 categorias integradas (*Geral*, *Fotografias*, *Ilustrações*, *Diagramas & Fluxos*, *Gráficos & Dados*, *Capturas de Tela*, *Mapas & Plantas*, *Ícones & Emblemas*, *Documentos & Fontes* e *Científico*) + criação de categorias personalizadas. Inclui filtro com contagem, selos visuais no seletor do editor e na biblioteca do Editor de Imagens, além de recategorização rápida pelo proprietário ou administrador.
 - **Customização de ícones de atalho**: em *Propriedades do Atalho*, é possível enviar uma imagem (PNG, JPG, WebP, GIF ou SVG) que é compactada em JSON (`wazzima-paint-json/v1`, sempre **abaixo de 1 MB**, teto seguro de 700 KB), salva de forma privada no Firestore por usuário, recompilada automaticamente ao exibir o atalho e disponível para download do `.json` ou restauração do ícone padrão.
 - **Customização da foto do usuário**: na aba *Perfil Público* (em `usuario/perfil` no Navegador e em **Configurações**), o usuário pode enviar uma foto recortada em formato quadrado, compactada em JSON (`wazzima-paint-json/v1`, sempre **abaixo de 1 MB**, teto seguro de 700 KB), salva no Firestore vinculada à conta e recompilada em menus, contas, diretório de contribuidores e gestão de usuários — com download do `.json` e restauração da foto padrão.
 - **Separação automática**: ícones de atalho e fotos de perfil personalizados não poluem o seletor de imagens dos artigos nem a biblioteca do Editor de Imagens.
 
-### 5. Governança, Controle de Acesso e 90 Predefinições
-- Autenticação via Google Sign-In com papéis e status de conta (`bureaucrat`, moderação, restrição/bloqueio).
+### 6. Governança, Controle de Acesso e 90 Predefinições
+- Autenticação via Google Sign-In com papéis e status de conta (`admin`, `bureaucrat`, `editor`, bloqueio/banimento e logs de auditoria).
 - Catálogo expandido com **90 predefinições** integradas (58 de uso comum + 32 administrativas).
-- Gerenciamento de usuários, conformidade de privacidade/cookies (LGPD e leis da UE) e ferramentas administrativas especiais.
+- Gerenciadores integrados de **Extensões**, **Bots**, **Predefinições** e **Verificação/Patrulhamento** (`src/components/governance/`).
+- Conformidade de privacidade/cookies (LGPD, Marco Civil da Internet, RGPD/GDPR, ePrivacy, DSA e NIS2).
 
 ---
 
@@ -86,12 +106,16 @@ Agregador ao vivo com cache de 3 minutos, deduplicação por link/título e impo
 | Atalho | Ação |
 | --- | --- |
 | `Ctrl+K` | Abrir busca global do sistema desktop |
+| ``Ctrl+` `` | Abrir / focar o Console da Wiki |
 | `Ctrl+Shift+Esc` | Abrir Gerenciador de Tarefas |
 | `Botão direito` | Abrir menu de contexto inteligente |
 | `Shift + botão direito` | Abrir menu nativo do navegador |
 | `Alt + ← / →` | Voltar / avançar no Navegador de Arquivos |
 | `Backspace` | Subir um nível de pasta no Navegador de Arquivos |
 | `Ctrl + F` | Focar busca dentro do Navegador de Arquivos |
+| `Tab` (no Console) | Autocompletar comandos, flags, slugs e coleções |
+| `↑ / ↓` (no Console) | Navegar pelo histórico de comandos |
+| `Ctrl + L` (no Console) | Limpar saída do Console |
 
 ---
 
@@ -102,34 +126,55 @@ Agregador ao vivo com cache de 3 minutos, deduplicação por link/título e impo
 ├── server/
 │   └── repoExplorer.ts                # Allowlist e adaptadores dos 55 repositórios + parser de busca
 ├── src/
-│   ├── App.tsx                        # Shell do desktop OS, janelas, menus de contexto e guarda de alterações
+│   ├── App.tsx                        # Shell do desktop OS, janelas, atalhos globais e guarda de alterações
 │   ├── contexts/
 │   │   └── WikiImagesContext.tsx      # Cache e recompilação sob demanda de imagens JSON
 │   ├── components/
+│   │   ├── UnifiedFileExplorerWindow.tsx # Navegador de arquivos unificado (Wiki, Apps, Config, Usuário, Firebase)
+│   │   ├── OsExplorerChrome.tsx       # Barra de endereço editável, árvore lateral e inspetor do explorador
+│   │   ├── OsFileExplorerWindow.tsx   # Visualização auxiliar de arquivos do sistema
+│   │   ├── ConsoleWindow.tsx          # Terminal interativo + catálogo pesquisável de 73 comandos
+│   │   ├── DocsEditorWindow.tsx       # Editor de Texto completo (Word & Docs)
+│   │   ├── SheetsEditorWindow.tsx     # Editor de Planilhas (Excel & Sheets) com exportação/importação JSON
+│   │   ├── GimpEditorWindow.tsx       # Editor de Imagem com camadas, filtros e mesclagem (estilo GIMP)
+│   │   ├── PaintEditorWindow.tsx      # Editor de Imagens JSON (wazzima-paint-json/v1)
+│   │   ├── MidiEditorWindow.tsx       # Editor MIDI multifixas com Piano Roll e sequenciador
+│   │   ├── MidiExportDialog.tsx       # Modal de exportação de áudio (.mid, .mp3, .wav)
+│   │   ├── SynthRackPanel.tsx         # Rack de sintetizador avançado e modulação
+│   │   ├── PianoKeyboardDock.tsx      # Teclado virtual interativo do estúdio MIDI
+│   │   ├── CalculatorWindow.tsx       # Calculadora (Padrão, Científica, Programador, Data, Conversores)
 │   │   ├── RepoExplorerWindow.tsx     # Explorador Científico + painel de Busca Avançada
 │   │   ├── NewsImporterWindow.tsx     # Central de Notícias Recentes
-│   │   ├── PaintEditorWindow.tsx      # Editor de Imagens JSON com redimensionamento
 │   │   ├── WikiBrowserWindow.tsx      # Leitor e editor de páginas da wiki
 │   │   ├── RichWikiEditor.tsx         # Editor duplo (Formatado, Dividido, Código e Prévia)
 │   │   ├── VisualWikiEditor.tsx       # Editor visual WYSIWYG sincronizado com Wikitext
 │   │   ├── WikiRenderer.tsx           # Renderizador seguro MediaWiki + Wikidot + WikiWiki
+│   │   ├── WikiCategoryPicker.tsx     # Seletor visual de categorias Wiki (padrão, customizadas e /)
 │   │   ├── TaskManagerWindow.tsx      # Gerenciador de Tarefas (memória, DOM e FPS)
 │   │   ├── GlobalContextMenu.tsx      # Menu de contexto flutuante global
 │   │   ├── UnsavedChangesModal.tsx    # Modal de confirmação para alterações não salvas
+│   │   ├── SpamAlertModal.tsx         # Alerta de proteção antispam ao salvar conteúdo
 │   │   ├── ShortcutPropertiesWindow.tsx # Propriedades do atalho e upload de ícone JSON (< 1 MB)
 │   │   ├── ShortcutIconGraphic.tsx    # Recompilação sob demanda do ícone do atalho
+│   │   ├── SystemPropertiesWindow.tsx # Propriedades e informações do ecossistema
 │   │   ├── UserAvatarEditor.tsx       # Upload/download/restauração da foto de perfil JSON (< 1 MB)
 │   │   ├── UserAvatar.tsx             # Exibição de avatar recompilado com fallback
-│   │   ├── UnifiedFileExplorerWindow.tsx # Navegador de arquivos (toda a Wiki), perfil e banco Firestore
-│   │   ├── OsExplorerChrome.tsx       # Barra de endereço editável, árvore lateral e inspetor do explorador
-│   │   ├── WikiCategoryPicker.tsx     # Seletor visual de categorias Wiki (padrão, customizadas e /)
 │   │   ├── SpecialToolsWindows.tsx    # Nova página, Laboratório Wikitext e utilitários
 │   │   ├── DesktopMenus.tsx           # Menu iniciar, ferramentas, notificações e usuário
 │   │   ├── GlobalSearchPopup.tsx      # Busca global do sistema desktop
 │   │   ├── UserManagementWindow.tsx   # Administração de usuários, papéis e auditoria
 │   │   ├── PrivacyComplianceWindow.tsx # Central de privacidade, LGPD e cookies
-│   │   └── governance/                # Módulos de governança, bots e predefinições
+│   │   └── governance/                # Painéis de extensões, bots, modelos e verificação
 │   ├── lib/
+│   │   ├── consoleCommands.ts         # Motor, parser, autocompletar e 73 comandos do Console
+│   │   ├── docsCodec.ts               # Modelos, sanitização e exportação (.doc/.html/.md/.txt/.json)
+│   │   ├── sheetsEngine.ts            # Fórmulas, templates, exportação CSV/Excel/JSON e importação JSON
+│   │   ├── gimpEngine.ts              # Motor de camadas, filtros e operações raster
+│   │   ├── calculatorEngine.ts        # Operações Padrão, Científica, Programador, Data e conversores
+│   │   ├── midiCodec.ts               # Parser/serializador de arquivos MIDI (.mid)
+│   │   ├── midiSynth.ts               # Sintetizador Web Audio em tempo real
+│   │   ├── synthPresets.ts            # Presets e parâmetros do rack de síntese
+│   │   ├── audioExport.ts             # Exportação de áudio WAV/MP3 (lamejs)
 │   │   ├── firebase.ts                # Inicialização resiliente do Firestore (long polling + cache)
 │   │   ├── paintProject.ts            # Formato wazzima-paint-json/v1 e compressão automática
 │   │   ├── articleImageJson.ts        # Upload e compressão de imagens de artigos em JSON (< 1 MB)
@@ -145,19 +190,24 @@ Agregador ao vivo com cache de 3 minutos, deduplicação por link/título e impo
 │   │   ├── wikiVisualCodec.ts         # Conversão bidirecional Wikitext <-> HTML seguro
 │   │   ├── wikiMentions.ts            # Sintaxe, extração e detecção de menções [[@uid|Nome]]
 │   │   ├── wikiDiff.ts                # Comparação lado a lado, patch .diff e links diretos de revisão
+│   │   ├── spamCheck.ts               # Detecção heurística de spam em edições
+│   │   ├── seedData.ts                # Conteúdo inicial da wiki
+│   │   ├── ecosystemInfo.ts           # Metadados do ecossistema WazzimaGiygg
 │   │   ├── buildContextMenu.tsx       # Construtor das ações de botão direito
 │   │   ├── wikitext.ts                # Utilitários e parser de sintaxe wiki
 │   │   ├── gifEncoder.ts              # Exportação GIF no Editor de Imagens
-│   │   ├── assets.ts                  # Atalhos padrão e papéis de parede
+│   │   ├── assets.ts                  # 18 atalhos padrão e papéis de parede
 │   │   ├── privacyCompliance.ts       # Preferências de consentimento e privacidade
 │   │   └── validation.ts              # Sanitização, slugs e limites do blueprint
 │   ├── services/
 │   │   ├── repoExplorerService.ts     # Tipos, operadores, citações e importação científica
 │   │   ├── newsService.ts             # Integração com /api/news
 │   │   ├── wikiService.ts             # Operações CRUD e seed no Firestore
-│   │   ├── governanceService.ts       # 90 predefinições e governança
+│   │   ├── governanceService.ts       # 90 predefinições, bots e governança
+│   │   ├── verificationService.ts     # Verificação de páginas e patrulhamento de mudanças
 │   │   ├── userManagementService.ts   # Gestão de papéis, status e logs de auditoria
-│   │   ├── fileSystemService.ts       # Explorador virtual do banco Firestore
+│   │   ├── fileSystemService.ts       # Explorador virtual do banco Firestore e extensões
+│   │   ├── extensionBootLoader.ts     # Carregamento e boot de extensões do sistema
 │   │   └── wikiImagesService.ts       # Persistência e cache de imagens JSON no Firestore
 │   └── types/
 │       └── wiki.ts                    # Tipagens centrais da aplicação
@@ -205,7 +255,8 @@ npm run lint
 ## Segurança e Boas Práticas
 - **Lista fixa de destinos externos**: tanto os feeds RSS quanto os 55 repositórios acadêmicos são consultados exclusivamente a partir de listas estáticas no servidor, impedindo redirecionamento arbitrário de requisições.
 - **Validação rigorosa de entrada**: grupos, campos de busca, idiomas, tipos de documento, ordenação, anos e limites numéricos são validados no servidor antes de executar consultas.
-- **Sanitização de texto, imagens e links**: metadados externos têm HTML removido com segurança, URLs aceitam apenas `http:` e `https:`, e uploads de imagem (incluindo SVG) são rasterizados em `<canvas>` antes de gravar no formato JSON (`< 1 MB`), impedindo injeção de scripts.
+- **Execução segura no Console**: o comando `calc` utiliza parser aritmético recursivo próprio (sem `eval` ou `new Function`), ações administrativas/staff verificam permissões do usuário e operações destrutivas exigem a flag `--confirm`.
+- **Sanitização de texto, imagens e links**: metadados externos e documentos HTML (como no Editor de Texto) têm conteúdo sanitizado com segurança, URLs aceitam apenas `http:` e `https:`, e uploads de imagem (incluindo SVG) são rasterizados em `<canvas>` antes de gravar no formato JSON (`< 1 MB`), impedindo injeção de scripts.
 - **Propriedade verificada para avatares e ícones**: fotos de usuário e ícones de atalho só são aplicados quando `authorId` corresponde ao proprietário do documento no Firestore.
 - **Concorrência controlada e cache em memória**: buscas amplas (como `Todos os repositórios`) usam limite de concorrência, timeout por repositório e cache de 5 minutos para manter resposta estável.
 - **Firestore protegido**: todas as gravações de artigos, imagens JSON e governança respeitam `firestore.rules` e o controle de papéis/status da conta autenticada.

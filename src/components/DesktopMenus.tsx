@@ -26,6 +26,7 @@ import {
   Layers,
   Calculator,
   FileSpreadsheet,
+  Terminal,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -283,6 +284,14 @@ export function DesktopMenus({
             >
               <Database className="h-4 w-4 text-sky-500" />
               <span>Banco Firebase (Admin)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('console')}
+              className={itemClass}
+            >
+              <Terminal className="h-4 w-4 text-emerald-500" />
+              <span>Console da Wiki (Ctrl+`)</span>
             </button>
             <button
               type="button"
@@ -621,6 +630,14 @@ export function DesktopMenus({
             >
               <FolderOpen className="h-4 w-4 text-amber-500" />
               <span>Navegador de Extensões</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('console')}
+              className={itemClass}
+            >
+              <Terminal className="h-4 w-4 text-emerald-500" />
+              <span>Console da Wiki (CLI)</span>
             </button>
             <button
               type="button"

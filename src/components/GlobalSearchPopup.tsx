@@ -489,6 +489,16 @@ export function GlobalSearchPopup({
         onSelect: () => launch('repos'),
       },
       {
+        id: 'sys-console',
+        title: 'Console da Wiki (CLI)',
+        subtitle: 'Executar comandos de texto, ajuda, gerenciamento de páginas, categorias, Firebase e janelas (Ctrl+`)',
+        typeLabel: 'Ferramenta',
+        category: 'sistema',
+        keywords: 'console terminal cli shell cmd comandos ajuda help script batch bash prompt',
+        icon: 'tool',
+        onSelect: () => launch('console'),
+      },
+      {
         id: 'sys-taskmanager',
         title: 'Gerenciador de Tarefas',
         subtitle: 'Monitorar janelas abertas, uso de memória, nós DOM e FPS (Ctrl+Shift+Esc)',

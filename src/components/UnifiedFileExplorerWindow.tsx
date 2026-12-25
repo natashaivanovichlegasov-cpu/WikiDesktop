@@ -56,20 +56,31 @@ import {
   Music,
   Calculator,
   FileSpreadsheet,
+  Newspaper,
+  Library,
+  Activity,
+  ExternalLink,
+  Terminal,
 } from 'lucide-react';
 import type {
   AppNotification,
+  DesktopWindowState,
   ExtensionApp,
+  PrivateUser,
   PublicUser,
   RecentChange,
   ThemeMode,
   WallpaperId,
+  WikiBot,
+  WikiImageAsset,
   WikiNamespace,
   WikiPage,
+  WikiTemplate,
   WindowKind,
 } from '../types/wiki';
 import { NAMESPACE_LABELS, STATUS_LABELS } from '../lib/wikitext';
 import { WALLPAPERS } from '../lib/assets';
+import type { PrivacyConsentPreferences } from '../lib/privacyCompliance';
 import {
   createExtensionApp,
   deleteDatabaseDocument,
@@ -108,6 +119,20 @@ import {
   updateWikiPage,
 } from '../services/wikiService';
 import { OsExplorerChrome, type BreadcrumbItem } from './OsExplorerChrome';
+import { PrivacyComplianceWindow } from './PrivacyComplianceWindow';
+import { SystemPropertiesWindow } from './SystemPropertiesWindow';
+import { UserManagementWindow } from './UserManagementWindow';
+import { DocsEditorWindow } from './DocsEditorWindow';
+import { SheetsEditorWindow } from './SheetsEditorWindow';
+import { GimpEditorWindow } from './GimpEditorWindow';
+import { PaintEditorWindow } from './PaintEditorWindow';
+import { MidiEditorWindow } from './MidiEditorWindow';
+import { CalculatorWindow } from './CalculatorWindow';
+import { SandboxWindow } from './SpecialToolsWindows';
+import { NewsImporterWindow } from './NewsImporterWindow';
+import { RepoExplorerWindow } from './RepoExplorerWindow';
+import { TaskManagerWindow } from './TaskManagerWindow';
+import { ConsoleWindow } from './ConsoleWindow';
 
 const ROOT_PATH = 'raiz';
 const SYSTEM_ROOT = 'sistema';
@@ -121,6 +146,161 @@ const SETTINGS_ROOT = 'configuracoes';
 const USER_ROOT = 'usuario';
 const CONTRIBUTORS_ROOT = 'contribuidores';
 const APPS_ROOT = 'aplicativos';
+const ADMIN_ROOT = 'administracao';
+
+type EmbeddedAppId =
+  | 'docs'
+  | 'sheets'
+  | 'gimp'
+  | 'paint'
+  | 'midi'
+  | 'calculator'
+  | 'sandbox'
+  | 'news'
+  | 'repos'
+  | 'taskmanager'
+  | 'console';
+
+type AppCategoryFilter = 'todos' | 'editores' | 'utilitarios' | 'pesquisa';
+
+interface UnifiedAppDef {
+  id: EmbeddedAppId;
+  name: string;
+  shortName: string;
+  group: Exclude<AppCategoryFilter, 'todos'>;
+  groupLabel: string;
+  sizeLabel: string;
+  description: string;
+  icon: React.ReactNode;
+}
+
+const UNIFIED_APPS: UnifiedAppDef[] = [
+  {
+    id: 'docs',
+    name: 'Editor de Texto (Word & Docs)',
+    shortName: 'Editor de Texto',
+    group: 'editores',
+    groupLabel: 'Editores',
+    sizeLabel: '.doc · .pdf · .json',
+    description:
+      'Processador de texto completo com faixas, tabelas, modelos, comentários, histórico e exportação .doc/PDF/JSON.',
+    icon: <FileText className="h-4 w-4 text-blue-500" />,
+  },
+  {
+    id: 'sheets',
+    name: 'Editor de Planilhas (Excel & Sheets)',
+    shortName: 'Planilhas',
+    group: 'editores',
+    groupLabel: 'Editores',
+    sizeLabel: '.xls · .csv · .json',
+    description:
+      'Planilhas multi-aba com 30+ fórmulas PT/EN, formatação, ordenação, gráficos e exportação CSV, Excel (.xls) e JSON.',
+    icon: <FileSpreadsheet className="h-4 w-4 text-emerald-600" />,
+  },
+  {
+    id: 'gimp',
+    name: 'Editor de Imagem (GIMP)',
+    shortName: 'Editor GIMP',
+    group: 'editores',
+    groupLabel: 'Editores',
+    sizeLabel: 'PNG · JPG · WebP',
+    description:
+      'Editor gráfico estilo GIMP com camadas, 16 modos de mesclagem, pincéis, seleções, filtros, ajustes ao vivo e histograma.',
+    icon: <Layers className="h-4 w-4 text-violet-500" />,
+  },
+  {
+    id: 'paint',
+    name: 'Editor de Imagens (JSON / Wiki)',
+    shortName: 'Imagens JSON',
+    group: 'editores',
+    groupLabel: 'Editores',
+    sizeLabel: 'wazzima-paint-json',
+    description:
+      'Desenhe, redimensione, importe/exporte imagens em JSON e anexe diretamente aos artigos da Wiki.',
+    icon: <ImageIcon className="h-4 w-4 text-cyan-500" />,
+  },
+  {
+    id: 'midi',
+    name: 'Editor MIDI (.mid)',
+    shortName: 'Editor MIDI',
+    group: 'editores',
+    groupLabel: 'Editores',
+    sizeLabel: '.mid · .mp3 · .wav',
+    description:
+      'Estúdio MIDI multifixas com Piano Roll, sintetizador avançado, sequenciador 16 passos e exportação .mp3/.wav.',
+    icon: <Music className="h-4 w-4 text-emerald-500" />,
+  },
+  {
+    id: 'calculator',
+    name: 'Calculadora',
+    shortName: 'Calculadora',
+    group: 'utilitarios',
+    groupLabel: 'Utilitários',
+    sizeLabel: 'Padrão · Científ. · Prog.',
+    description:
+      'Calculadora estilo Windows com modos Padrão, Científica, Programador (64-bit), Cálculo de Data e 13 conversores.',
+    icon: <Calculator className="h-4 w-4 text-sky-500" />,
+  },
+  {
+    id: 'taskmanager',
+    name: 'Gerenciador de Tarefas',
+    shortName: 'Gerenc. Tarefas',
+    group: 'utilitarios',
+    groupLabel: 'Utilitários',
+    sizeLabel: 'Janelas · Memória',
+    description:
+      'Monitore janelas abertas, uso de memória, nós DOM e taxa de quadros (FPS) em tempo real.',
+    icon: <Activity className="h-4 w-4 text-sky-500" />,
+  },
+  {
+    id: 'console',
+    name: 'Console da Wiki (CLI)',
+    shortName: 'Console',
+    group: 'utilitarios',
+    groupLabel: 'Utilitários',
+    sizeLabel: 'Comandos · Ajuda',
+    description:
+      'Execute funções do Wiki Desktop por comandos de texto com ajuda, autocompletar (Tab), histórico e catálogo completo.',
+    icon: <Terminal className="h-4 w-4 text-emerald-500" />,
+  },
+  {
+    id: 'sandbox',
+    name: 'Laboratório Wikitext',
+    shortName: 'Lab Wikitext',
+    group: 'pesquisa',
+    groupLabel: 'Pesquisa & Wiki',
+    sizeLabel: 'Editor live',
+    description:
+      'Teste marcações MediaWiki, Wikidot, predefinições e tabelas em tempo real.',
+    icon: <Code2 className="h-4 w-4 text-cyan-500" />,
+  },
+  {
+    id: 'news',
+    name: 'Notícias Recentes (Importador)',
+    shortName: 'Notícias',
+    group: 'pesquisa',
+    groupLabel: 'Pesquisa & Wiki',
+    sizeLabel: 'RSS · Artigos',
+    description:
+      'Consulte feeds públicos em tempo real e importe notícias diretamente como artigos da Wiki.',
+    icon: <Newspaper className="h-4 w-4 text-rose-500" />,
+  },
+  {
+    id: 'repos',
+    name: 'Explorador Científico (Repositórios)',
+    shortName: 'Repositórios',
+    group: 'pesquisa',
+    groupLabel: 'Pesquisa & Wiki',
+    sizeLabel: '55 bases · ABNT/BibTeX',
+    description:
+      'Pesquise artigos em 55 repositórios acadêmicos com citações prontas em ABNT, APA e BibTeX.',
+    icon: <Library className="h-4 w-4 text-indigo-500" />,
+  },
+];
+
+const UNIFIED_APP_MAP = new Map<EmbeddedAppId, UnifiedAppDef>(
+  UNIFIED_APPS.map((a) => [a.id, a])
+);
 
 const DEFAULT_SYSTEM_CONFIG_FILES = [
   {
@@ -186,16 +366,30 @@ const SEGMENT_LABELS: Record<string, string> = {
   edit: 'Edições',
   comment: 'Discussões',
   status: 'Alterações de Estado',
-  configuracoes: 'Configurações da Wiki',
+  configuracoes: 'Configurações',
   'papel-de-parede': 'Papel de Parede',
   aparencia: 'Aparência',
   manutencao: 'Manutenção & Backup',
-  usuario: 'Página do Usuário',
+  privacidade: 'Privacidade & LGPD',
+  propriedades: 'Propriedades do Sistema',
+  usuario: 'Minha Conta',
   perfil: 'Perfil Público',
   notificacoes: 'Notificações',
   conta: 'Conta & Sessão',
-  contribuidores: 'Contribuidores',
+  contribuidores: 'Comunidade',
   aplicativos: 'Aplicativos',
+  administracao: 'Administração & Burocracia',
+  docs: 'Editor de Texto (Docs)',
+  sheets: 'Planilhas (Sheets)',
+  gimp: 'Editor de Imagem (GIMP)',
+  paint: 'Editor de Imagens (JSON)',
+  midi: 'Editor MIDI (.mid)',
+  calculator: 'Calculadora',
+  sandbox: 'Laboratório Wikitext',
+  news: 'Notícias Recentes',
+  repos: 'Explorador Científico',
+  taskmanager: 'Gerenciador de Tarefas',
+  console: 'Console da Wiki',
 };
 
 type EntryKind = 'folder' | 'text-json' | 'app-editable' | 'wiki-article' | 'shortcut';
@@ -216,7 +410,21 @@ interface ExplorerEntry {
   namespaceKey?: WikiNamespace;
   sortModified?: number;
   sortMetric?: number;
-  externalAction?: 'wiki-home' | 'sandbox' | 'newpage' | 'app-docs' | 'app-gimp' | 'app-midi' | 'app-calc' | 'app-sheets';
+  appId?: EmbeddedAppId;
+  externalAction?:
+    | 'wiki-home'
+    | 'sandbox'
+    | 'newpage'
+    | 'app-docs'
+    | 'app-gimp'
+    | 'app-midi'
+    | 'app-calc'
+    | 'app-sheets'
+    | 'app-paint'
+    | 'app-news'
+    | 'app-repos'
+    | 'app-taskmanager'
+    | 'app-console';
   jsonDoc?: JsonDocItem;
   virtualJsonText?: string;
   extension?: ExtensionApp;
@@ -226,28 +434,51 @@ interface ExplorerEntry {
 export interface UnifiedFileExplorerWindowProps {
   user: User;
   isAdmin: boolean;
+  isBureaucrat?: boolean;
   canManageUsers?: boolean;
   publicUser: PublicUser | null;
+  privateUser?: PrivateUser | null;
   wallpaper: WallpaperId;
   theme: ThemeMode;
   initialPath?: string;
   extensions: ExtensionApp[];
+  bots?: WikiBot[];
+  templates?: WikiTemplate[];
+  wikiImages?: WikiImageAsset[];
   pages: WikiPage[];
   drafts: WikiPage[];
   recentChanges: RecentChange[];
   watchlistIds: string[];
   notifications: AppNotification[];
+  consent?: PrivacyConsentPreferences | null;
+  windows?: DesktopWindowState[];
+  activeWindowId?: string | null;
   onRefreshExtensions: () => void;
   onOpenWikiPage: (
     pageId: string,
     initialTab?: 'read' | 'talk' | 'edit' | 'history' | 'source'
   ) => void;
+  onNavigateSlug?: (slug: string) => void;
   onOpenNewPage: (opts?: {
     initialCategory?: string;
     initialNamespace?: WikiNamespace;
+    template?: WikiTemplate | null;
   }) => void;
   onOpenSandbox: () => void;
-  onOpenApp?: (kind: WindowKind) => void;
+  onOpenApp?: (kind: WindowKind, opts?: { standalone?: boolean }) => void;
+  onOpenWindow?: (
+    kind: WindowKind,
+    opts?: {
+      pageId?: string;
+      initialTab?: 'read' | 'talk' | 'edit' | 'history' | 'source';
+      initialPath?: string;
+      slugHint?: string;
+      template?: WikiTemplate | null;
+      initialCategory?: string;
+      initialNamespace?: WikiNamespace;
+      standalone?: boolean;
+    }
+  ) => void;
   onOpenSystemProperties?: () => void;
   onChangeWallpaper: (wp: WallpaperId) => void;
   onChangeTheme: (theme: ThemeMode) => void;
@@ -256,28 +487,48 @@ export interface UnifiedFileExplorerWindowProps {
   onToggleWatchlist: (pageId: string) => void;
   onMarkNotifRead: (id: string) => void;
   onDeleteNotif: (id: string) => void;
+  onConsentUpdated?: (next: PrivacyConsentPreferences) => void;
+  onRevokeConsent?: () => void;
+  onFocusWindow?: (id: string) => void;
+  onMinimizeWindow?: (id: string) => void;
+  onToggleMaximize?: (id: string) => void;
+  onCloseWindow?: (id: string) => void;
+  onCascadeWindows?: () => void;
+  onMinimizeAll?: () => void;
+  onRestoreAll?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
   onLogout: () => void;
 }
 
 export function UnifiedFileExplorerWindow({
   user,
   isAdmin,
+  isBureaucrat = false,
   canManageUsers = false,
   publicUser,
+  privateUser = null,
   wallpaper,
   theme,
   initialPath,
   extensions,
+  bots = [],
+  templates = [],
+  wikiImages = [],
   pages,
   drafts,
   recentChanges,
   watchlistIds,
   notifications,
+  consent = null,
+  windows = [],
+  activeWindowId = null,
   onRefreshExtensions,
   onOpenWikiPage,
+  onNavigateSlug,
   onOpenNewPage,
   onOpenSandbox,
   onOpenApp,
+  onOpenWindow,
   onOpenSystemProperties,
   onChangeWallpaper,
   onChangeTheme,
@@ -286,6 +537,16 @@ export function UnifiedFileExplorerWindow({
   onToggleWatchlist,
   onMarkNotifRead,
   onDeleteNotif,
+  onConsentUpdated,
+  onRevokeConsent,
+  onFocusWindow,
+  onMinimizeWindow,
+  onToggleMaximize,
+  onCloseWindow,
+  onCascadeWindows,
+  onMinimizeAll,
+  onRestoreAll,
+  onDirtyChange,
   onLogout,
 }: UnifiedFileExplorerWindowProps) {
   const canAccessAdminCategories = Boolean(isAdmin || canManageUsers);
@@ -295,6 +556,9 @@ export function UnifiedFileExplorerWindow({
   const currentPath = history[historyIdx] ?? ROOT_PATH;
 
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('list');
+  const [appGroupFilter, setAppGroupFilter] = useState<AppCategoryFilter>('todos');
+  const [embeddedAppDirty, setEmbeddedAppDirty] = useState(false);
+  const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null);
   const [search, setSearch] = useState('');
   const [globalWikiSearch, setGlobalWikiSearch] = useState(true);
   const [sortBy, setSortBy] = useState<SortField>('name');
@@ -315,6 +579,7 @@ export function UnifiedFileExplorerWindow({
     indice: true,
     'indice/categorias': true,
     'indice/namespaces': false,
+    aplicativos: false,
     configuracoes: false,
     usuario: false,
   });
@@ -398,35 +663,86 @@ export function UnifiedFileExplorerWindow({
     window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2800);
   }, []);
 
+  const handleEmbeddedDirty = useCallback(
+    (dirty: boolean) => {
+      setEmbeddedAppDirty(dirty);
+      onDirtyChange?.(dirty);
+    },
+    [onDirtyChange]
+  );
+
+  // Determine whether the current path points to an embedded app
+  const activeEmbeddedAppId = useMemo<EmbeddedAppId | null>(() => {
+    if (!currentPath.startsWith(`${APPS_ROOT}/`)) return null;
+    const raw = currentPath.slice(`${APPS_ROOT}/`.length).split('/')[0] as EmbeddedAppId;
+    return UNIFIED_APP_MAP.has(raw) ? raw : null;
+  }, [currentPath]);
+
+  useEffect(() => {
+    if (!activeEmbeddedAppId && embeddedAppDirty) {
+      setEmbeddedAppDirty(false);
+      onDirtyChange?.(false);
+    }
+  }, [activeEmbeddedAppId, embeddedAppDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
+  const runWithDirtyGuard = useCallback(
+    (action: () => void) => {
+      if (activeEmbeddedAppId && embeddedAppDirty) {
+        setPendingNavAction(() => action);
+        return;
+      }
+      action();
+    },
+    [activeEmbeddedAppId, embeddedAppDirty]
+  );
+
   const navigateTo = useCallback(
     (nextPath: string) => {
       const normalized = nextPath.trim() || ROOT_PATH;
-      setSelectedKey(null);
-      setContextMenu(null);
-      setDbError(null);
       if (normalized === currentPath) return;
-      setHistory((prev) => {
-        const next = [...prev.slice(0, historyIdx + 1), normalized];
-        setHistoryIdx(next.length - 1);
-        return next;
+      runWithDirtyGuard(() => {
+        setSelectedKey(null);
+        setContextMenu(null);
+        setDbError(null);
+        setEmbeddedAppDirty(false);
+        onDirtyChange?.(false);
+        setHistory((prev) => {
+          const next = [...prev.slice(0, historyIdx + 1), normalized];
+          setHistoryIdx(next.length - 1);
+          return next;
+        });
       });
     },
-    [currentPath, historyIdx]
+    [currentPath, historyIdx, onDirtyChange, runWithDirtyGuard]
   );
 
   const goBack = () => {
     if (historyIdx > 0) {
-      setHistoryIdx((i) => i - 1);
-      setSelectedKey(null);
-      setContextMenu(null);
+      runWithDirtyGuard(() => {
+        setHistoryIdx((i) => i - 1);
+        setSelectedKey(null);
+        setContextMenu(null);
+        setEmbeddedAppDirty(false);
+        onDirtyChange?.(false);
+      });
     }
   };
 
   const goForward = () => {
     if (historyIdx < history.length - 1) {
-      setHistoryIdx((i) => i + 1);
-      setSelectedKey(null);
-      setContextMenu(null);
+      runWithDirtyGuard(() => {
+        setHistoryIdx((i) => i + 1);
+        setSelectedKey(null);
+        setContextMenu(null);
+        setEmbeddedAppDirty(false);
+        onDirtyChange?.(false);
+      });
     }
   };
 
@@ -651,217 +967,126 @@ export function UnifiedFileExplorerWindow({
     []
   );
 
-  // Determine whether the current path renders an interactive settings/user/contributors panel instead of a folder listing
+  // Determine whether the current path renders an interactive embedded panel/app instead of a folder listing
   const activePanelLeaf = useMemo(() => {
     const parts = currentPath.split('/').filter(Boolean);
+    if (parts[0] === APPS_ROOT && parts.length === 2 && UNIFIED_APP_MAP.has(parts[1] as EmbeddedAppId)) {
+      return `app:${parts[1]}`;
+    }
     if (parts[0] === SETTINGS_ROOT && parts.length === 2) return parts[1];
     if (parts[0] === USER_ROOT && parts.length === 2) return `user:${parts[1]}`;
     if (currentPath === CONTRIBUTORS_ROOT) return 'contribuidores';
+    if (currentPath === ADMIN_ROOT) return 'administracao';
     return null;
   }, [currentPath]);
 
   // Build folder/file entries for current path
   const entries = useMemo<ExplorerEntry[]>(() => {
-    // 1. ROOT DIRECTORY (/) — links directly to every navigation page/section!
+    // 1. ROOT DIRECTORY (/) — Simplified 6-hub unified workspace
     if (currentPath === ROOT_PATH) {
       return [
         {
-          key: 'root-wiki-home',
-          name: 'Wiki Desktop (Início)',
-          kind: 'shortcut',
-          typeLabel: 'Atalho de Navegação',
-          sizeLabel: `${pages.length} artigos`,
-          modifiedLabel: 'Portal',
-          description: 'Abrir o portal principal da enciclopédia Wiki Desktop',
-          externalAction: 'wiki-home',
-          icon: <BookOpen className="h-4 w-4 text-sky-500" />,
-        },
-        {
           key: 'root-indice',
-          name: 'Categorias & Índice',
+          name: 'Artigos & Categorias',
           kind: 'folder',
-          typeLabel: 'Pasta de Navegação',
-          sizeLabel: `${categoryTree.length} grupos (${categoriesMap.length} total)`,
+          typeLabel: 'Wiki & Conteúdo',
+          sizeLabel: `${pages.length} artigos · ${categoryTree.length} categorias`,
           modifiedLabel: 'Wiki',
-          description: 'Todas as páginas, categorias, tags, namespaces, vigias e rascunhos',
+          description: 'Portal inicial, todas as páginas, categorias, tags, namespaces, recentes, vigias e rascunhos',
           targetPath: INDICE_ROOT,
           icon: <Compass className="h-4 w-4 text-indigo-500" />,
-        },
-        {
-          key: 'root-recent',
-          name: 'Artigos Recentes',
-          kind: 'folder',
-          typeLabel: 'Pasta de Navegação',
-          sizeLabel: `${recentChanges.length} registros`,
-          modifiedLabel: 'Atividade',
-          description: 'Criações, edições, discussões e alterações de estado',
-          targetPath: RECENT_ROOT,
-          icon: <History className="h-4 w-4 text-amber-500" />,
         },
         {
           key: 'root-aplicativos',
           name: 'Aplicativos',
           kind: 'folder',
-          typeLabel: 'Pasta de Aplicativos',
-          sizeLabel: '5 aplicativos',
-          modifiedLabel: 'Sistema',
-          description: 'Editores de Texto, Planilhas (Excel & Sheets), Imagem (GIMP), MIDI e Calculadora',
+          typeLabel: 'Aplicativos & Ferramentas',
+          sizeLabel: `${UNIFIED_APPS.length} aplicativos`,
+          modifiedLabel: 'Apps',
+          description: 'Docs, Planilhas, GIMP, Paint JSON, MIDI, Calculadora, Laboratório Wiki, Notícias, Repositórios e Tarefas',
           targetPath: APPS_ROOT,
           icon: <FolderOpen className="h-4 w-4 text-violet-500" />,
         },
         {
-          key: 'root-sistema',
-          name: 'sistema',
-          kind: 'folder',
-          typeLabel: 'Pasta Principal do Sistema',
-          sizeLabel: '2 subpastas',
-          modifiedLabel: 'Sistema',
-          description: 'Contém extensões/extensões (aplicações editáveis) e config (.json)',
-          targetPath: SYSTEM_ROOT,
-          icon: <FolderOpen className="h-4 w-4 text-amber-500" />,
-        },
-        {
-          key: 'root-firebase',
-          name: 'Banco Firebase',
-          kind: 'folder',
-          typeLabel: 'Pasta de Administração',
-          sizeLabel: `${ROOT_FIRESTORE_FOLDERS.length} coleções`,
-          modifiedLabel: 'Firestore',
-          description: 'Coleções como pastas e documentos JSON como arquivos texto',
-          targetPath: FIREBASE_ROOT,
-          icon: <Database className="h-4 w-4 text-sky-500" />,
-        },
-        {
-          key: 'root-config',
-          name: 'Configurações da Wiki',
-          kind: 'folder',
-          typeLabel: 'Pasta de Administração',
-          sizeLabel: '3 seções',
-          modifiedLabel: 'Sistema',
-          description: 'Papel de parede, aparência (tema), backup .json e organização de ícones',
-          targetPath: SETTINGS_ROOT,
-          icon: <Settings className="h-4 w-4 text-emerald-500" />,
-        },
-        {
           key: 'root-usuario',
-          name: 'Página do Usuário',
+          name: 'Minha Conta',
           kind: 'folder',
-          typeLabel: 'Pasta do Usuário',
-          sizeLabel: '5 abas',
+          typeLabel: 'Área Pessoal',
+          sizeLabel: unreadNotifs > 0 ? `${unreadNotifs} não lidas` : `${drafts.length} rascunhos`,
           modifiedLabel: publicUser?.displayName || 'Perfil',
-          description: 'Perfil público, vigias, rascunhos, notificações e conta Google',
+          description: 'Perfil público, vigias, rascunhos, notificações, privacidade/meus dados e sessão Google',
           targetPath: USER_ROOT,
           icon: <UserIcon className="h-4 w-4 text-sky-500" />,
         },
         {
-          key: 'root-contrib',
-          name: 'Contribuidores',
+          key: 'root-config',
+          name: 'Configurações',
           kind: 'folder',
-          typeLabel: 'Pasta de Comunidade',
+          typeLabel: 'Ajustes & Privacidade',
+          sizeLabel: '5 seções',
+          modifiedLabel: 'Sistema',
+          description: 'Papel de parede, aparência (tema), manutenção & backup, privacidade/LGPD e propriedades do sistema',
+          targetPath: SETTINGS_ROOT,
+          icon: <Settings className="h-4 w-4 text-emerald-500" />,
+        },
+        {
+          key: 'root-contrib',
+          name: 'Comunidade',
+          kind: 'folder',
+          typeLabel: 'Contribuidores',
           sizeLabel: 'Perfis',
           modifiedLabel: 'Wiki',
-          description: 'Lista pública de editores e administradores do acervo',
+          description: 'Diretório público de editores, burocratas e administradores do acervo',
           targetPath: CONTRIBUTORS_ROOT,
           icon: <Users className="h-4 w-4 text-slate-500 dark:text-slate-300" />,
         },
         {
-          key: 'root-sandbox',
-          name: 'Laboratório Wikitext',
-          kind: 'shortcut',
-          typeLabel: 'Atalho de Ferramenta',
-          sizeLabel: 'Editor',
-          modifiedLabel: 'Ferramentas',
-          description: 'Testar marcações MediaWiki, Wikidot e tabelas em tempo real',
-          externalAction: 'sandbox',
-          icon: <Code2 className="h-4 w-4 text-cyan-500" />,
-        },
-        {
-          key: 'root-newpage',
-          name: 'Criar Nova Página',
-          kind: 'shortcut',
-          typeLabel: 'Atalho de Ação',
-          sizeLabel: 'Assistente',
-          modifiedLabel: 'Wiki',
-          description: 'Abrir assistente para criar novo artigo, dossiê ou rascunho',
-          externalAction: 'newpage',
-          icon: <FilePlus className="h-4 w-4 text-emerald-500" />,
+          key: 'root-sistema',
+          name: 'Sistema & Banco',
+          kind: 'folder',
+          typeLabel: canManageUsers ? 'Administração & Sistema' : 'Sistema & Dados',
+          sizeLabel: `${ROOT_FIRESTORE_FOLDERS.length} coleções · ${extensions.length} ext.`,
+          modifiedLabel: 'Sistema',
+          description: canManageUsers
+            ? 'Extensões (.app), config (.json), Banco Firebase, propriedades e Gestão de Usuários'
+            : 'Extensões (.app), config (.json), Banco Firebase e propriedades do sistema',
+          targetPath: SYSTEM_ROOT,
+          icon: <Database className="h-4 w-4 text-amber-500" />,
         },
       ];
     }
 
-    // 1b. APLICATIVOS FOLDER
+    // 1b. APLICATIVOS FOLDER (ALL 10 unified desktop apps)
     if (currentPath === APPS_ROOT) {
-      return [
-        {
-          key: 'app-docs-editor',
-          name: 'Editor de Texto (Word & Docs)',
-          kind: 'shortcut',
-          typeLabel: 'Aplicativo',
-          sizeLabel: '.doc · .pdf · .md',
-          modifiedLabel: 'Editores',
-          description: 'Processador de texto completo com faixas, tabelas, modelos, comentários, histórico e exportação .doc/PDF.',
-          externalAction: 'app-docs',
-          icon: <FileText className="h-4 w-4 text-blue-500" />,
-        },
-        {
-          key: 'app-gimp-editor',
-          name: 'Editor de Imagem (GIMP)',
-          kind: 'shortcut',
-          typeLabel: 'Aplicativo',
-          sizeLabel: 'PNG · JPG · WebP',
-          modifiedLabel: 'Editores',
-          description: 'Editor gráfico estilo GIMP com camadas, 16 modos de mesclagem, pincéis, seleções, filtros, ajustes ao vivo e histograma.',
-          externalAction: 'app-gimp',
-          icon: <Layers className="h-4 w-4 text-violet-500" />,
-        },
-        {
-          key: 'app-midi-editor',
-          name: 'Editor MIDI (.mid)',
-          kind: 'shortcut',
-          typeLabel: 'Aplicativo',
-          sizeLabel: '.mid · .mp3 · .wav',
-          modifiedLabel: 'Editores',
-          description: 'Estúdio MIDI multifixas com Piano Roll, sintetizador avançado, sequenciador 16 passos e exportação .mp3/.wav.',
-          externalAction: 'app-midi',
-          icon: <Music className="h-4 w-4 text-emerald-500" />,
-        },
-        {
-          key: 'app-sheets-editor',
-          name: 'Editor de Planilhas (Excel & Sheets)',
-          kind: 'shortcut',
-          typeLabel: 'Aplicativo',
-          sizeLabel: '.xlsx/.xls · .csv · .json',
-          modifiedLabel: 'Editores',
-          description: 'Planilhas multi-aba com 30+ fórmulas PT/EN, formatação, ordenação, gráficos e exportação CSV, Excel (.xls) e JSON.',
-          externalAction: 'app-sheets',
-          icon: <FileSpreadsheet className="h-4 w-4 text-emerald-600" />,
-        },
-        {
-          key: 'app-calculator',
-          name: 'Calculadora',
-          kind: 'shortcut',
-          typeLabel: 'Aplicativo',
-          sizeLabel: 'Padrão · Científ. · Prog.',
-          modifiedLabel: 'Utilitários',
-          description: 'Calculadora estilo Windows com modos Padrão, Científica, Programador (64-bit), Cálculo de Data e 13 conversores de unidades.',
-          externalAction: 'app-calc',
-          icon: <Calculator className="h-4 w-4 text-sky-500" />,
-        },
-      ];
+      return UNIFIED_APPS.filter(
+        (app) => appGroupFilter === 'todos' || app.group === appGroupFilter
+      ).map((app) => ({
+        key: `uapp-${app.id}`,
+        name: app.name,
+        kind: 'folder' as EntryKind,
+        typeLabel: `Aplicativo · ${app.groupLabel}`,
+        sizeLabel: app.sizeLabel,
+        modifiedLabel: app.groupLabel,
+        description: app.description,
+        targetPath: `${APPS_ROOT}/${app.id}`,
+        appId: app.id,
+        icon: app.icon,
+      }));
     }
 
     // 2. SYSTEM TREE
     if (currentPath === SYSTEM_ROOT) {
-      return [
+      const items: ExplorerEntry[] = [
         {
           key: 'dir-ext-parent',
           name: 'extensões',
           kind: 'folder',
           typeLabel: 'Pasta do Sistema',
-          sizeLabel: '1 subpasta',
+          sizeLabel: `${extensions.length} aplicações`,
           modifiedLabel: 'Sistema',
-          description: 'Diretório de extensões (contém a pasta extensões)',
+          description: 'Diretório de extensões editáveis (sistema/extensões/extensões)',
           targetPath: SYSTEM_EXT_PARENT,
+          icon: <AppWindow className="h-4 w-4 text-sky-500" />,
         },
         {
           key: 'dir-config',
@@ -872,8 +1097,45 @@ export function UnifiedFileExplorerWindow({
           modifiedLabel: 'Sistema',
           description: 'Arquivos texto de configuração (.json)',
           targetPath: SYSTEM_CONFIG_DIR,
+          icon: <Folder className="h-4 w-4 text-amber-500" />,
+        },
+        {
+          key: 'dir-firebase',
+          name: 'Banco Firebase',
+          kind: 'folder',
+          typeLabel: 'Banco de Dados',
+          sizeLabel: `${ROOT_FIRESTORE_FOLDERS.length} coleções`,
+          modifiedLabel: 'Firestore',
+          description: 'Coleções como pastas e documentos JSON como arquivos de texto',
+          targetPath: FIREBASE_ROOT,
+          icon: <Database className="h-4 w-4 text-sky-500" />,
+        },
+        {
+          key: 'dir-sysprops',
+          name: 'Propriedades do Sistema',
+          kind: 'folder',
+          typeLabel: 'Informações do Ecossistema',
+          sizeLabel: 'Rodapés · Repos',
+          modifiedLabel: 'Sistema',
+          description: 'Metadados da pasta sistema, rodapés legais, licenças e repositórios WazzimaGiygg',
+          targetPath: `${SETTINGS_ROOT}/propriedades`,
+          icon: <Info className="h-4 w-4 text-sky-500" />,
         },
       ];
+      if (canManageUsers) {
+        items.push({
+          key: 'dir-admin',
+          name: 'Gestão de Usuários & Burocracia',
+          kind: 'folder',
+          typeLabel: 'Administração (RBAC)',
+          sizeLabel: 'Admin / Burocrata',
+          modifiedLabel: 'Restrito',
+          description: 'Cargos, bloqueios, verificação de artigos, bots, templates e auditoria',
+          targetPath: ADMIN_ROOT,
+          icon: <ShieldAlert className="h-4 w-4 text-amber-500" />,
+        });
+      }
+      return items;
     }
 
     if (currentPath === SYSTEM_EXT_PARENT) {
@@ -989,9 +1251,12 @@ export function UnifiedFileExplorerWindow({
       return out;
     }
 
-    // 4. INDICE / CATEGORIAS (Full OS-like Wiki Hierarchy)
+    // 4. INDICE / ARTIGOS & CATEGORIAS (Full OS-like Wiki Hierarchy)
     if (currentPath === INDICE_ROOT) {
       return [
+        { key: 'ind-home', name: 'Wiki Desktop (Início)', kind: 'shortcut', typeLabel: 'Portal Principal', sizeLabel: `${pages.length} artigos`, sortMetric: pages.length, modifiedLabel: 'Portal', description: 'Abrir o portal principal da enciclopédia Wiki Desktop', externalAction: 'wiki-home', icon: <BookOpen className="h-4 w-4 text-sky-500" /> },
+        { key: 'ind-newpage', name: 'Criar Nova Página', kind: 'shortcut', typeLabel: 'Ação Rápida', sizeLabel: 'Assistente', modifiedLabel: 'Wiki', description: 'Abrir assistente para criar novo artigo, dossiê ou rascunho', externalAction: 'newpage', icon: <FilePlus className="h-4 w-4 text-emerald-500" /> },
+        { key: 'ind-recent', name: 'Artigos Recentes', kind: 'folder', typeLabel: 'Atividade Recente', sizeLabel: `${recentChanges.length} registros`, sortMetric: recentChanges.length, modifiedLabel: 'Atividade', description: 'Criações, edições, discussões e alterações de estado', targetPath: RECENT_ROOT, icon: <History className="h-4 w-4 text-amber-500" /> },
         { key: 'ind-todas', name: 'Todas as Páginas', kind: 'folder', typeLabel: 'Pasta da Wiki', sizeLabel: `${pages.length} artigos`, sortMetric: pages.length, modifiedLabel: 'Acervo', description: 'Todos os artigos e páginas públicas da Wiki em ordem alfabética', targetPath: `${INDICE_ROOT}/todas`, icon: <BookOpen className="h-4 w-4 text-sky-500" /> },
         { key: 'ind-cats', name: 'Categorias', kind: 'folder', typeLabel: 'Pasta de Categorias', sizeLabel: `${categoryTree.length} categorias · ${Math.max(0, categoryOptions.length - categoryTree.length)} sub`, sortMetric: categoryOptions.length, modifiedLabel: 'Taxonomia', description: 'Navegue por categorias padrão, subcategorias e pastas personalizadas (/)', targetPath: `${INDICE_ROOT}/categorias`, icon: <Folder className="h-4 w-4 text-amber-500" /> },
         { key: 'ind-semcat', name: 'Sem categoria', kind: 'folder', typeLabel: 'Pasta Virtual', sizeLabel: `${uncategorizedPages.length} artigos`, sortMetric: uncategorizedPages.length, modifiedLabel: 'Curadoria', description: 'Artigos que ainda não possuem nenhuma categoria atribuída', targetPath: `${INDICE_ROOT}/sem-categoria`, icon: <FolderX className="h-4 w-4 text-slate-500" /> },
@@ -1170,23 +1435,26 @@ export function UnifiedFileExplorerWindow({
       });
     }
 
-    // 6. CONFIGURAÇÕES DA WIKI
+    // 6. CONFIGURAÇÕES
     if (currentPath === SETTINGS_ROOT) {
       return [
-        { key: 'cfg-wp', name: 'Papel de Parede', kind: 'folder', typeLabel: 'Pasta de Configuração', sizeLabel: WALLPAPERS[wallpaper].label, modifiedLabel: 'Desktop', targetPath: `${SETTINGS_ROOT}/papel-de-parede`, icon: <ImageIcon className="h-4 w-4 text-sky-500" /> },
-        { key: 'cfg-tema', name: 'Aparência (Tema)', kind: 'folder', typeLabel: 'Pasta de Configuração', sizeLabel: theme === 'dark' ? 'Escuro' : 'Claro', modifiedLabel: 'Interface', targetPath: `${SETTINGS_ROOT}/aparencia`, icon: <Palette className="h-4 w-4 text-indigo-500" /> },
-        { key: 'cfg-manut', name: 'Manutenção & Backup', kind: 'folder', typeLabel: 'Pasta de Administração', sizeLabel: 'Ícones / JSON', modifiedLabel: 'Sistema', targetPath: `${SETTINGS_ROOT}/manutencao`, icon: <HardDrive className="h-4 w-4 text-emerald-500" /> },
+        { key: 'cfg-wp', name: 'Papel de Parede', kind: 'folder', typeLabel: 'Aparência do Desktop', sizeLabel: WALLPAPERS[wallpaper].label, modifiedLabel: 'Desktop', description: 'Escolher o plano de fundo da área de trabalho', targetPath: `${SETTINGS_ROOT}/papel-de-parede`, icon: <ImageIcon className="h-4 w-4 text-sky-500" /> },
+        { key: 'cfg-tema', name: 'Aparência (Tema)', kind: 'folder', typeLabel: 'Interface', sizeLabel: theme === 'dark' ? 'Escuro' : 'Claro', modifiedLabel: 'Interface', description: 'Alternar entre tema claro e escuro nas janelas', targetPath: `${SETTINGS_ROOT}/aparencia`, icon: <Palette className="h-4 w-4 text-indigo-500" /> },
+        { key: 'cfg-manut', name: 'Manutenção & Backup', kind: 'folder', typeLabel: 'Ícones & Acervo', sizeLabel: 'Ícones / JSON', modifiedLabel: 'Sistema', description: 'Restaurar posição dos atalhos e exportar backup .json da Wiki', targetPath: `${SETTINGS_ROOT}/manutencao`, icon: <HardDrive className="h-4 w-4 text-emerald-500" /> },
+        { key: 'cfg-priv', name: 'Privacidade, LGPD & Leis UE', kind: 'folder', typeLabel: 'Conformidade Legal', sizeLabel: 'Cookies · Dados', modifiedLabel: 'Legal', description: 'Consentimento, portabilidade de dados (.json), LGPD, Marco Civil e GDPR', targetPath: `${SETTINGS_ROOT}/privacidade`, icon: <ShieldCheck className="h-4 w-4 text-emerald-500" /> },
+        { key: 'cfg-props', name: 'Propriedades do Sistema', kind: 'folder', typeLabel: 'Ecossistema WazzimaGiygg', sizeLabel: 'Licenças · Repos', modifiedLabel: 'Sistema', description: 'Rodapés consolidados, licenças abertas e repositórios do ecossistema', targetPath: `${SETTINGS_ROOT}/propriedades`, icon: <Info className="h-4 w-4 text-sky-500" /> },
       ];
     }
 
-    // 7. PÁGINA DO USUÁRIO (TODAS AS ABAS)
+    // 7. MINHA CONTA (PÁGINA DO USUÁRIO — TODAS AS ABAS)
     if (currentPath === USER_ROOT) {
       return [
-        { key: 'usr-perfil', name: 'Perfil Público', kind: 'folder', typeLabel: 'Aba do Usuário', sizeLabel: publicUser?.displayName || 'Editor', modifiedLabel: 'Conta', targetPath: `${USER_ROOT}/perfil`, icon: <UserIcon className="h-4 w-4 text-sky-500" /> },
-        { key: 'usr-vigias', name: 'Vigias', kind: 'folder', typeLabel: 'Aba do Usuário', sizeLabel: `${watchlistPages.length} páginas`, modifiedLabel: 'Monitoradas', targetPath: `${USER_ROOT}/vigias`, icon: <Bookmark className="h-4 w-4 text-amber-500" /> },
-        { key: 'usr-rasc', name: 'Rascunhos', kind: 'folder', typeLabel: 'Aba do Usuário', sizeLabel: `${drafts.length} rascunhos`, modifiedLabel: 'Privado', targetPath: `${USER_ROOT}/rascunhos`, icon: <FilePenLine className="h-4 w-4 text-emerald-500" /> },
-        { key: 'usr-notif', name: 'Notificações', kind: 'folder', typeLabel: 'Aba do Usuário', sizeLabel: `${unreadNotifs} não lidas`, modifiedLabel: 'Caixa', targetPath: `${USER_ROOT}/notificacoes`, icon: <Bell className="h-4 w-4 text-rose-500" /> },
-        { key: 'usr-conta', name: 'Conta & Sessão', kind: 'folder', typeLabel: 'Aba do Usuário', sizeLabel: user.email || 'Google', modifiedLabel: 'Auth', targetPath: `${USER_ROOT}/conta`, icon: <Shield className="h-4 w-4 text-slate-500" /> },
+        { key: 'usr-perfil', name: 'Perfil Público', kind: 'folder', typeLabel: 'Aba do Usuário', sizeLabel: publicUser?.displayName || 'Editor', modifiedLabel: 'Conta', description: 'Avatar, nome de exibição e biografia editorial', targetPath: `${USER_ROOT}/perfil`, icon: <UserIcon className="h-4 w-4 text-sky-500" /> },
+        { key: 'usr-vigias', name: 'Vigias', kind: 'folder', typeLabel: 'Aba do Usuário', sizeLabel: `${watchlistPages.length} páginas`, modifiedLabel: 'Monitoradas', description: 'Artigos acompanhados na sua lista de vigias', targetPath: `${USER_ROOT}/vigias`, icon: <Bookmark className="h-4 w-4 text-amber-500" /> },
+        { key: 'usr-rasc', name: 'Rascunhos', kind: 'folder', typeLabel: 'Aba do Usuário', sizeLabel: `${drafts.length} rascunhos`, modifiedLabel: 'Privado', description: 'Seus artigos privados em elaboração', targetPath: `${USER_ROOT}/rascunhos`, icon: <FilePenLine className="h-4 w-4 text-emerald-500" /> },
+        { key: 'usr-notif', name: 'Notificações', kind: 'folder', typeLabel: 'Aba do Usuário', sizeLabel: `${unreadNotifs} não lidas`, modifiedLabel: 'Caixa', description: 'Menções em artigos e alertas da conta', targetPath: `${USER_ROOT}/notificacoes`, icon: <Bell className="h-4 w-4 text-rose-500" /> },
+        { key: 'usr-priv', name: 'Privacidade & Meus Dados', kind: 'folder', typeLabel: 'Aba do Usuário', sizeLabel: 'LGPD · GDPR', modifiedLabel: 'Dados', description: 'Exportar seus dados pessoais (.json) e ajustar consentimentos', targetPath: `${USER_ROOT}/privacidade`, icon: <ShieldCheck className="h-4 w-4 text-emerald-500" /> },
+        { key: 'usr-conta', name: 'Conta & Sessão', kind: 'folder', typeLabel: 'Aba do Usuário', sizeLabel: user.email || 'Google', modifiedLabel: 'Auth', description: 'Cargo, contagem de edições, UID e encerramento de sessão', targetPath: `${USER_ROOT}/conta`, icon: <Shield className="h-4 w-4 text-slate-500" /> },
       ];
     }
 
@@ -1198,6 +1466,7 @@ export function UnifiedFileExplorerWindow({
     extensions,
     dbDocs,
     categoriesMap,
+    categoryTree.length,
     tagsMap,
     namespaceEntries,
     watchlistPages,
@@ -1215,7 +1484,9 @@ export function UnifiedFileExplorerWindow({
     popularPages,
     currentCategoryPrefix,
     canAccessAdminCategories,
+    canManageUsers,
     isRestrictedAdminCategoryView,
+    appGroupFilter,
     pageToEntry,
   ]);
 
@@ -1374,6 +1645,73 @@ export function UnifiedFileExplorerWindow({
       navigateTo(APPS_ROOT);
       return;
     }
+    if (lower === 'recentes' || lower === 'mudancas' || lower === 'artigos-recentes') {
+      navigateTo(RECENT_ROOT);
+      return;
+    }
+    if (lower === 'config' || lower === 'configuracoes' || lower === 'configurações') {
+      navigateTo(SETTINGS_ROOT);
+      return;
+    }
+    if (lower === 'privacidade' || lower === 'lgpd') {
+      navigateTo(`${SETTINGS_ROOT}/privacidade`);
+      return;
+    }
+    if (lower === 'propriedades' || lower === 'sobre') {
+      navigateTo(`${SETTINGS_ROOT}/propriedades`);
+      return;
+    }
+    if (lower === 'usuario' || lower === 'usuário' || lower === 'conta' || lower === 'minha-conta') {
+      navigateTo(USER_ROOT);
+      return;
+    }
+    if (lower === 'comunidade' || lower === 'contribuidores') {
+      navigateTo(CONTRIBUTORS_ROOT);
+      return;
+    }
+    if (lower === 'admin' || lower === 'administracao' || lower === 'administração' || lower === 'burocracia') {
+      navigateTo(ADMIN_ROOT);
+      return;
+    }
+    const appAliases: Record<string, EmbeddedAppId> = {
+      docs: 'docs',
+      texto: 'docs',
+      word: 'docs',
+      sheets: 'sheets',
+      planilha: 'sheets',
+      planilhas: 'sheets',
+      excel: 'sheets',
+      gimp: 'gimp',
+      imagem: 'gimp',
+      paint: 'paint',
+      midi: 'midi',
+      sintetizador: 'midi',
+      calc: 'calculator',
+      calculadora: 'calculator',
+      calculator: 'calculator',
+      sandbox: 'sandbox',
+      lab: 'sandbox',
+      wikitext: 'sandbox',
+      news: 'news',
+      noticias: 'news',
+      'notícias': 'news',
+      repos: 'repos',
+      repositorios: 'repos',
+      'repositórios': 'repos',
+      taskmanager: 'taskmanager',
+      tarefas: 'taskmanager',
+      console: 'console',
+      terminal: 'console',
+      cli: 'console',
+      cmd: 'console',
+      shell: 'console',
+      bash: 'console',
+    };
+    const matchedApp = appAliases[lower];
+    if (matchedApp) {
+      navigateTo(`${APPS_ROOT}/${matchedApp}`);
+      return;
+    }
     navigateTo(cleaned);
   };
 
@@ -1455,15 +1793,25 @@ export function UnifiedFileExplorerWindow({
       } else if (entry.externalAction === 'newpage') {
         onOpenNewPage();
       } else if (entry.externalAction === 'app-docs') {
-        onOpenApp?.('docs');
+        navigateTo(`${APPS_ROOT}/docs`);
       } else if (entry.externalAction === 'app-gimp') {
-        onOpenApp?.('gimp');
+        navigateTo(`${APPS_ROOT}/gimp`);
       } else if (entry.externalAction === 'app-midi') {
-        onOpenApp?.('midi');
+        navigateTo(`${APPS_ROOT}/midi`);
       } else if (entry.externalAction === 'app-calc') {
-        onOpenApp?.('calculator');
+        navigateTo(`${APPS_ROOT}/calculator`);
       } else if (entry.externalAction === 'app-sheets') {
-        onOpenApp?.('sheets');
+        navigateTo(`${APPS_ROOT}/sheets`);
+      } else if (entry.externalAction === 'app-paint') {
+        navigateTo(`${APPS_ROOT}/paint`);
+      } else if (entry.externalAction === 'app-news') {
+        navigateTo(`${APPS_ROOT}/news`);
+      } else if (entry.externalAction === 'app-repos') {
+        navigateTo(`${APPS_ROOT}/repos`);
+      } else if (entry.externalAction === 'app-taskmanager') {
+        navigateTo(`${APPS_ROOT}/taskmanager`);
+      } else if (entry.externalAction === 'app-console') {
+        navigateTo(`${APPS_ROOT}/console`);
       }
       return;
     }
@@ -1980,16 +2328,96 @@ export function UnifiedFileExplorerWindow({
         </div>
       )}
 
-      {/* Artigos Recentes */}
+      {/* 2. Artigos Recentes */}
       <div className="flex items-center pl-4">
         {navBtn('Artigos Recentes', RECENT_ROOT, <History className="h-3.5 w-3.5 shrink-0 text-amber-500" />)}
       </div>
 
-      {/* Sistema -> extensões -> extensões */}
+      {/* 3. Aplicativos (10 apps unificados) */}
       <div className="my-2 h-px bg-slate-200 dark:bg-slate-800" />
-      <div className="mb-1 pl-4">
-        {navBtn('Aplicativos', APPS_ROOT, <FolderOpen className="h-3.5 w-3.5 shrink-0 text-violet-500" />)}
+      <div className="flex items-center">
+        <button
+          type="button"
+          onClick={() => toggleTree('aplicativos')}
+          aria-label={`${expandedNodes['aplicativos'] ? 'Recolher' : 'Expandir'} aplicativos`}
+          className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+        >
+          {expandedNodes['aplicativos'] ? (
+            <ChevronDown className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5" />
+          )}
+        </button>
+        {navBtn(`Aplicativos (${UNIFIED_APPS.length})`, APPS_ROOT, <AppWindow className="h-3.5 w-3.5 shrink-0 text-violet-500" />)}
       </div>
+      {expandedNodes['aplicativos'] && (
+        <div className="ml-5 space-y-0.5 border-l border-slate-200/80 pl-1.5 dark:border-slate-800">
+          {UNIFIED_APPS.map((app) => (
+            <div key={app.id} className="flex items-center">
+              {navBtn(app.shortName, `${APPS_ROOT}/${app.id}`, app.icon)}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 4. Minha Conta */}
+      <div className="flex items-center">
+        <button
+          type="button"
+          onClick={() => toggleTree('usuario')}
+          className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+        >
+          {expandedNodes['usuario'] ? (
+            <ChevronDown className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5" />
+          )}
+        </button>
+        {navBtn('Minha Conta', USER_ROOT, <UserIcon className="h-3.5 w-3.5 shrink-0 text-sky-500" />)}
+      </div>
+      {expandedNodes['usuario'] && (
+        <div className="ml-5 space-y-0.5 border-l border-slate-200/80 pl-1.5 dark:border-slate-800">
+          {navBtn('Perfil Público', `${USER_ROOT}/perfil`, <UserIcon className="h-3.5 w-3.5 shrink-0 text-sky-500" />)}
+          {navBtn('Vigias', `${USER_ROOT}/vigias`, <Bookmark className="h-3.5 w-3.5 shrink-0 text-amber-500" />)}
+          {navBtn('Rascunhos', `${USER_ROOT}/rascunhos`, <FilePenLine className="h-3.5 w-3.5 shrink-0 text-emerald-500" />)}
+          {navBtn('Notificações', `${USER_ROOT}/notificacoes`, <Bell className="h-3.5 w-3.5 shrink-0 text-rose-500" />)}
+          {navBtn('Conta & Sessão', `${USER_ROOT}/conta`, <Shield className="h-3.5 w-3.5 shrink-0 text-slate-500" />)}
+          {navBtn('Privacidade & Dados', `${USER_ROOT}/privacidade`, <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" />)}
+        </div>
+      )}
+
+      {/* 5. Configurações */}
+      <div className="flex items-center">
+        <button
+          type="button"
+          onClick={() => toggleTree('configuracoes')}
+          className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+        >
+          {expandedNodes['configuracoes'] ? (
+            <ChevronDown className="h-3.5 w-3.5" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5" />
+          )}
+        </button>
+        {navBtn('Configurações', SETTINGS_ROOT, <Settings className="h-3.5 w-3.5 shrink-0 text-emerald-500" />)}
+      </div>
+      {expandedNodes['configuracoes'] && (
+        <div className="ml-5 space-y-0.5 border-l border-slate-200/80 pl-1.5 dark:border-slate-800">
+          {navBtn('Papel de Parede', `${SETTINGS_ROOT}/papel-de-parede`, <ImageIcon className="h-3.5 w-3.5 shrink-0 text-sky-500" />)}
+          {navBtn('Aparência', `${SETTINGS_ROOT}/aparencia`, <Palette className="h-3.5 w-3.5 shrink-0 text-indigo-500" />)}
+          {navBtn('Manutenção & Backup', `${SETTINGS_ROOT}/manutencao`, <HardDrive className="h-3.5 w-3.5 shrink-0 text-emerald-500" />)}
+          {navBtn('Privacidade & LGPD', `${SETTINGS_ROOT}/privacidade`, <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" />)}
+          {navBtn('Propriedades do Sistema', `${SETTINGS_ROOT}/propriedades`, <Info className="h-3.5 w-3.5 shrink-0 text-sky-500" />)}
+        </div>
+      )}
+
+      {/* 6. Comunidade */}
+      <div className="flex items-center pl-4">
+        {navBtn('Comunidade', CONTRIBUTORS_ROOT, <Users className="h-3.5 w-3.5 shrink-0 text-slate-400" />)}
+      </div>
+
+      {/* 7. Sistema & Banco */}
+      <div className="my-2 h-px bg-slate-200 dark:bg-slate-800" />
       <div className="flex items-center">
         <button
           type="button"
@@ -2002,7 +2430,7 @@ export function UnifiedFileExplorerWindow({
             <ChevronRight className="h-3.5 w-3.5" />
           )}
         </button>
-        {navBtn('sistema', SYSTEM_ROOT, <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-500" />)}
+        {navBtn('Sistema & Banco', SYSTEM_ROOT, <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-500" />)}
       </div>
       {expandedNodes['sistema'] && (
         <div className="ml-4 space-y-0.5">
@@ -2028,87 +2456,38 @@ export function UnifiedFileExplorerWindow({
           <div className="ml-5">
             {navBtn('config', SYSTEM_CONFIG_DIR, <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />)}
           </div>
+          <div className="flex items-center">
+            <button
+              type="button"
+              onClick={() => toggleTree('firebase')}
+              className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+            >
+              {expandedNodes['firebase'] ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" />
+              )}
+            </button>
+            {navBtn('Banco Firebase', FIREBASE_ROOT, <Database className="h-3.5 w-3.5 shrink-0 text-sky-500" />)}
+          </div>
+          {expandedNodes['firebase'] && (
+            <div className="ml-5 space-y-0.5 border-l border-slate-200/80 pl-1.5 dark:border-slate-800">
+              {ROOT_FIRESTORE_FOLDERS.map((col) =>
+                navBtn(
+                  col.label,
+                  `${FIREBASE_ROOT}/${col.id}`,
+                  <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                )
+              )}
+            </div>
+          )}
+          {canManageUsers && (
+            <div className="ml-5">
+              {navBtn('Gestão de Usuários', ADMIN_ROOT, <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-500" />)}
+            </div>
+          )}
         </div>
       )}
-
-      {/* Banco Firebase */}
-      <div className="flex items-center">
-        <button
-          type="button"
-          onClick={() => toggleTree('firebase')}
-          className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
-        >
-          {expandedNodes['firebase'] ? (
-            <ChevronDown className="h-3.5 w-3.5" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5" />
-          )}
-        </button>
-        {navBtn('Banco Firebase', FIREBASE_ROOT, <Database className="h-3.5 w-3.5 shrink-0 text-sky-500" />)}
-      </div>
-      {expandedNodes['firebase'] && (
-        <div className="ml-5 space-y-0.5">
-          {ROOT_FIRESTORE_FOLDERS.map((col) =>
-            navBtn(
-              col.label,
-              `${FIREBASE_ROOT}/${col.id}`,
-              <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-            )
-          )}
-        </div>
-      )}
-
-      {/* Configurações & Página do Usuário */}
-      <div className="my-2 h-px bg-slate-200 dark:bg-slate-800" />
-      <div className="flex items-center">
-        <button
-          type="button"
-          onClick={() => toggleTree('configuracoes')}
-          className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
-        >
-          {expandedNodes['configuracoes'] ? (
-            <ChevronDown className="h-3.5 w-3.5" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5" />
-          )}
-        </button>
-        {navBtn('Configurações', SETTINGS_ROOT, <Settings className="h-3.5 w-3.5 shrink-0 text-emerald-500" />)}
-      </div>
-      {expandedNodes['configuracoes'] && (
-        <div className="ml-5 space-y-0.5">
-          {navBtn('Papel de Parede', `${SETTINGS_ROOT}/papel-de-parede`, <ImageIcon className="h-3.5 w-3.5 shrink-0 text-sky-500" />)}
-          {navBtn('Aparência', `${SETTINGS_ROOT}/aparencia`, <Palette className="h-3.5 w-3.5 shrink-0 text-indigo-500" />)}
-          {navBtn('Manutenção & Backup', `${SETTINGS_ROOT}/manutencao`, <HardDrive className="h-3.5 w-3.5 shrink-0 text-emerald-500" />)}
-        </div>
-      )}
-
-      <div className="flex items-center">
-        <button
-          type="button"
-          onClick={() => toggleTree('usuario')}
-          className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
-        >
-          {expandedNodes['usuario'] ? (
-            <ChevronDown className="h-3.5 w-3.5" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5" />
-          )}
-        </button>
-        {navBtn('Página do Usuário', USER_ROOT, <UserIcon className="h-3.5 w-3.5 shrink-0 text-sky-500" />)}
-      </div>
-      {expandedNodes['usuario'] && (
-        <div className="ml-5 space-y-0.5">
-          {navBtn('Perfil Público', `${USER_ROOT}/perfil`, <UserIcon className="h-3.5 w-3.5 shrink-0 text-sky-500" />)}
-          {navBtn('Vigias', `${USER_ROOT}/vigias`, <Bookmark className="h-3.5 w-3.5 shrink-0 text-amber-500" />)}
-          {navBtn('Rascunhos', `${USER_ROOT}/rascunhos`, <FilePenLine className="h-3.5 w-3.5 shrink-0 text-emerald-500" />)}
-          {navBtn('Notificações', `${USER_ROOT}/notificacoes`, <Bell className="h-3.5 w-3.5 shrink-0 text-rose-500" />)}
-          {navBtn('Conta & Sessão', `${USER_ROOT}/conta`, <Shield className="h-3.5 w-3.5 shrink-0 text-slate-500" />)}
-        </div>
-      )}
-
-      <div className="flex items-center pl-4">
-        {navBtn('Contribuidores', CONTRIBUTORS_ROOT, <Users className="h-3.5 w-3.5 shrink-0 text-slate-400" />)}
-      </div>
     </div>
   );
 
@@ -2120,6 +2499,17 @@ export function UnifiedFileExplorerWindow({
 
   const toolbarActions = (
     <>
+      {activeEmbeddedAppId && onOpenApp && (
+        <button
+          type="button"
+          onClick={() => onOpenApp(activeEmbeddedAppId, { standalone: true })}
+          title="Destacar este aplicativo em uma janela separada"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+        >
+          <ExternalLink className="h-3.5 w-3.5 text-sky-500" />
+          <span className="hidden sm:inline">Abrir em janela</span>
+        </button>
+      )}
       {canCreateExtension && (
         <button
           type="button"
@@ -2451,8 +2841,22 @@ export function UnifiedFileExplorerWindow({
             className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-sky-600 px-3 py-1.5 text-[11px] font-medium text-white hover:bg-sky-500"
           >
             <FolderOpen className="h-3.5 w-3.5" />
-            {selectedEntry.kind === 'folder' ? 'Abrir pasta' : 'Abrir item'}
+            {selectedEntry.appId
+              ? 'Abrir no navegador'
+              : selectedEntry.kind === 'folder'
+                ? 'Abrir pasta'
+                : 'Abrir item'}
           </button>
+          {selectedEntry.appId && onOpenApp && (
+            <button
+              type="button"
+              onClick={() => onOpenApp(selectedEntry.appId!, { standalone: true })}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-medium hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:hover:bg-slate-800"
+            >
+              <ExternalLink className="h-3.5 w-3.5 text-sky-500" />
+              Abrir em janela separada
+            </button>
+          )}
           {selectedEntry.pageId && (
             <button
               type="button"
@@ -2565,9 +2969,16 @@ export function UnifiedFileExplorerWindow({
         }
         toolbarActions={toolbarActions}
         sidebar={sidebar}
+        contentNoScroll={Boolean(
+          activeEmbeddedAppId ||
+            activePanelLeaf === 'administracao' ||
+            activePanelLeaf === 'privacidade' ||
+            activePanelLeaf === 'user:privacidade' ||
+            activePanelLeaf === 'propriedades'
+        )}
         statusLeft={
           activePanelLeaf
-            ? `Visualizando: ${breadcrumbs[breadcrumbs.length - 1]?.label || ''}`
+            ? `${activeEmbeddedAppId && embeddedAppDirty ? 'Alterações não salvas · ' : ''}Visualizando: ${breadcrumbs[breadcrumbs.length - 1]?.label || ''}`
             : `${filteredEntries.length} ${
                 filteredEntries.length === 1 ? 'item' : 'itens'
               }${isGlobalSearchScope ? ' (busca global Wiki)' : ''}${
@@ -2628,6 +3039,45 @@ export function UnifiedFileExplorerWindow({
                   }`}
                 >
                   {k === 'todos' ? 'Todos' : ACTION_LABELS[k]}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Group filter strip inside /aplicativos */}
+        {currentPath === APPS_ROOT && (
+          <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-slate-50/70 px-3 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900/40">
+            {(
+              [
+                { id: 'todos', label: `Todos (${UNIFIED_APPS.length})` },
+                {
+                  id: 'editores',
+                  label: `Editores (${UNIFIED_APPS.filter((a) => a.group === 'editores').length})`,
+                },
+                {
+                  id: 'utilitarios',
+                  label: `Utilitários (${UNIFIED_APPS.filter((a) => a.group === 'utilitarios').length})`,
+                },
+                {
+                  id: 'pesquisa',
+                  label: `Pesquisa & Wiki (${UNIFIED_APPS.filter((a) => a.group === 'pesquisa').length})`,
+                },
+              ] as const
+            ).map((grp) => {
+              const active = appGroupFilter === grp.id;
+              return (
+                <button
+                  key={grp.id}
+                  type="button"
+                  onClick={() => setAppGroupFilter(grp.id)}
+                  className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                    active
+                      ? 'bg-sky-600 text-white'
+                      : 'text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {grp.label}
                 </button>
               );
             })}
@@ -3064,6 +3514,213 @@ export function UnifiedFileExplorerWindow({
           </div>
         )}
 
+        {(activePanelLeaf === 'privacidade' || activePanelLeaf === 'user:privacidade') && (
+          <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+            <PrivacyComplianceWindow
+              user={user}
+              publicUser={publicUser}
+              privateUser={privateUser}
+              wallpaper={wallpaper}
+              theme={theme}
+              drafts={drafts}
+              notifications={notifications}
+              consent={consent}
+              onConsentUpdated={(next) => onConsentUpdated?.(next)}
+              onRevokeConsent={() => onRevokeConsent?.()}
+              onOpenUserProfile={() => navigateTo(`${USER_ROOT}/perfil`)}
+            />
+          </div>
+        )}
+
+        {activePanelLeaf === 'propriedades' && (
+          <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+            <SystemPropertiesWindow
+              extensionsCount={extensions.length}
+              pagesCount={pages.length}
+              onOpenSystemFolder={() => navigateTo(SYSTEM_ROOT)}
+              onOpenPrivacy={() => navigateTo(`${SETTINGS_ROOT}/privacidade`)}
+              onClose={() => navigateTo(SETTINGS_ROOT)}
+            />
+          </div>
+        )}
+
+        {activePanelLeaf === 'administracao' && (
+          canManageUsers ? (
+            <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+              <UserManagementWindow
+                user={user}
+                publicUser={publicUser}
+                isAdmin={isAdmin}
+                isBureaucrat={isBureaucrat}
+                extensions={extensions}
+                bots={bots}
+                templates={templates}
+                allPages={allAccessibleWikiPages}
+                recentChanges={recentChanges}
+                onOpenPage={(pageId, initialTab) => {
+                  onOpenWikiPage(pageId, initialTab);
+                }}
+                onRefreshExtensions={onRefreshExtensions}
+                onUseTemplate={(tpl) => {
+                  onOpenNewPage({ template: tpl });
+                }}
+              />
+            </div>
+          ) : (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-rose-300 bg-rose-50 text-rose-600 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-400">
+                <ShieldAlert className="h-6 w-6" />
+              </div>
+              <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                Acesso Restrito à Administração
+              </p>
+              <p className="max-w-md text-xs text-slate-500 dark:text-slate-400">
+                Esta área é exclusiva para Administradores e Burocratas da Wiki.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigateTo(ROOT_PATH)}
+                className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                Voltar para Raiz
+              </button>
+            </div>
+          )
+        )}
+
+        {/* Embedded Unified Applications inside /aplicativos/<appId> */}
+        {activeEmbeddedAppId && (
+          <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+            {activeEmbeddedAppId === 'docs' && (
+              <DocsEditorWindow
+                authorName={
+                  publicUser?.displayName || user.displayName || user.email || 'Você'
+                }
+                onDirtyChange={handleEmbeddedDirty}
+              />
+            )}
+            {activeEmbeddedAppId === 'sheets' && (
+              <SheetsEditorWindow onDirtyChange={handleEmbeddedDirty} />
+            )}
+            {activeEmbeddedAppId === 'gimp' && (
+              <GimpEditorWindow onDirtyChange={handleEmbeddedDirty} />
+            )}
+            {activeEmbeddedAppId === 'paint' && (
+              <PaintEditorWindow
+                user={user}
+                publicUser={publicUser}
+                canManageAll={canManageUsers}
+                onDirtyChange={handleEmbeddedDirty}
+              />
+            )}
+            {activeEmbeddedAppId === 'midi' && (
+              <MidiEditorWindow onDirtyChange={handleEmbeddedDirty} />
+            )}
+            {activeEmbeddedAppId === 'calculator' && <CalculatorWindow />}
+            {activeEmbeddedAppId === 'sandbox' && (
+              <SandboxWindow
+                allPages={allAccessibleWikiPages}
+                templates={templates}
+                onNavigateSlug={(slug) =>
+                  onNavigateSlug ? onNavigateSlug(slug) : undefined
+                }
+                onDirtyChange={handleEmbeddedDirty}
+              />
+            )}
+            {activeEmbeddedAppId === 'news' && (
+              <NewsImporterWindow
+                user={user}
+                publicUser={publicUser}
+                existingPages={allAccessibleWikiPages}
+                onOpenPage={(pageId) => onOpenWikiPage(pageId)}
+              />
+            )}
+            {activeEmbeddedAppId === 'repos' && (
+              <RepoExplorerWindow
+                user={user}
+                publicUser={publicUser}
+                existingPages={allAccessibleWikiPages}
+                onOpenPage={(pageId) => onOpenWikiPage(pageId)}
+              />
+            )}
+            {activeEmbeddedAppId === 'taskmanager' && (
+              <TaskManagerWindow
+                windows={windows}
+                activeWindowId={activeWindowId}
+                pages={pages}
+                drafts={drafts}
+                extensions={extensions}
+                templates={templates}
+                wikiImages={wikiImages}
+                recentChanges={recentChanges}
+                notifications={notifications}
+                onFocusWindow={(id) => onFocusWindow?.(id)}
+                onMinimizeWindow={(id) => onMinimizeWindow?.(id)}
+                onToggleMaximize={(id) => onToggleMaximize?.(id)}
+                onCloseWindow={(id) => onCloseWindow?.(id)}
+                onCascadeWindows={() => onCascadeWindows?.()}
+                onMinimizeAll={() => onMinimizeAll?.()}
+                onRestoreAll={() => onRestoreAll?.()}
+              />
+            )}
+            {activeEmbeddedAppId === 'console' && (
+              <ConsoleWindow
+                user={user}
+                isAdmin={isAdmin}
+                isBureaucrat={isBureaucrat}
+                canManageUsers={canManageUsers}
+                publicUser={publicUser}
+                privateUser={privateUser}
+                wallpaper={wallpaper}
+                theme={theme}
+                pages={pages}
+                drafts={drafts}
+                extensions={extensions}
+                bots={bots}
+                templates={templates}
+                wikiImages={wikiImages}
+                recentChanges={recentChanges}
+                watchlistIds={watchlistIds}
+                notifications={notifications}
+                windows={windows}
+                activeWindowId={activeWindowId}
+                onOpenWindow={(kind, opts) => {
+                  if (onOpenWindow) {
+                    onOpenWindow(kind, opts);
+                  } else if (kind === 'wiki' && opts?.pageId) {
+                    onOpenWikiPage(opts.pageId, opts.initialTab);
+                  } else if (kind === 'newpage') {
+                    onOpenNewPage({
+                      initialCategory: opts?.initialCategory,
+                      initialNamespace: opts?.initialNamespace,
+                      template: opts?.template,
+                    });
+                  } else if (kind === 'filebrowser' && opts?.initialPath) {
+                    navigateTo(opts.initialPath);
+                  } else if (onOpenApp) {
+                    onOpenApp(kind, { standalone: opts?.standalone });
+                  }
+                }}
+                onChangeTheme={onChangeTheme}
+                onChangeWallpaper={onChangeWallpaper}
+                onResetIcons={onResetIcons}
+                onToggleWatchlist={onToggleWatchlist}
+                onProfileUpdated={onProfileUpdated}
+                onRefreshExtensions={onRefreshExtensions}
+                onFocusWindow={(id) => onFocusWindow?.(id)}
+                onMinimizeWindow={(id) => onMinimizeWindow?.(id)}
+                onToggleMaximize={(id) => onToggleMaximize?.(id)}
+                onCloseWindow={(id) => onCloseWindow?.(id)}
+                onCascadeWindows={() => onCascadeWindows?.()}
+                onMinimizeAll={() => onMinimizeAll?.()}
+                onRestoreAll={() => onRestoreAll?.()}
+                onRevokeConsent={onRevokeConsent}
+                onLogout={onLogout}
+              />
+            )}
+          </div>
+        )}
+
         {/* Directory Listing (Folders, JSON text files, Editable Extension Apps, Articles, Root Shortcuts) */}
         {!activePanelLeaf &&
           (isRestrictedAdminCategoryView ? (
@@ -3239,8 +3896,25 @@ export function UnifiedFileExplorerWindow({
             onClick={() => openEntry(contextMenu.entry)}
             className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-medium hover:bg-slate-100 dark:hover:bg-slate-800"
           >
-            {contextMenu.entry.kind === 'folder' ? 'Abrir pasta' : 'Abrir / Editar'}
+            {contextMenu.entry.appId
+              ? 'Abrir no navegador'
+              : contextMenu.entry.kind === 'folder'
+                ? 'Abrir pasta'
+                : 'Abrir / Editar'}
           </button>
+          {contextMenu.entry.appId && onOpenApp && (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenApp(contextMenu.entry.appId!, { standalone: true });
+                setContextMenu(null);
+              }}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <ExternalLink className="h-3.5 w-3.5 text-sky-500" />
+              Abrir em janela separada
+            </button>
+          )}
           {contextMenu.entry.page && (
             <>
               <button
@@ -3886,6 +4560,68 @@ export function UnifiedFileExplorerWindow({
                   </button>
                 )}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Unsaved Embedded App Navigation Guard */}
+      {pendingNavAction && (
+        <div
+          onClick={() => setPendingNavAction(null)}
+          className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-xl border border-slate-300 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400">
+                <AlertCircle className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Alterações não salvas
+                </h4>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                  O aplicativo aberto possui alterações pendentes. Deseja descartar e sair desta pasta?
+                </p>
+              </div>
+            </div>
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingNavAction(null)}
+                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                Cancelar
+              </button>
+              {activeEmbeddedAppId && onOpenApp && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenApp(activeEmbeddedAppId, { standalone: true });
+                    setPendingNavAction(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-700 hover:bg-sky-500/20 dark:text-sky-300"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Abrir em janela
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  const fn = pendingNavAction;
+                  setPendingNavAction(null);
+                  setEmbeddedAppDirty(false);
+                  onDirtyChange?.(false);
+                  fn();
+                }}
+                className="rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500"
+              >
+                Descartar
+              </button>
             </div>
           </div>
         </div>

@@ -31,6 +31,7 @@ import {
   Layers,
   Calculator,
   FileSpreadsheet,
+  Terminal,
 } from 'lucide-react';
 import {
   auth,
@@ -114,6 +115,7 @@ import { SheetsEditorWindow } from './components/SheetsEditorWindow';
 import { NewsImporterWindow } from './components/NewsImporterWindow';
 import { RepoExplorerWindow } from './components/RepoExplorerWindow';
 import { TaskManagerWindow } from './components/TaskManagerWindow';
+import { ConsoleWindow } from './components/ConsoleWindow';
 import {
   GlobalContextMenu,
   type GlobalContextMenuState,
@@ -169,6 +171,8 @@ function shortcutIcon(kind: DesktopShortcutDef['icon']) {
       return <ShieldAlert className="h-6 w-6 text-amber-300" />;
     case 'activity':
       return <Activity className="h-6 w-6 text-sky-300" />;
+    case 'terminal':
+      return <Terminal className="h-6 w-6 text-emerald-300" />;
   }
 }
 
@@ -216,6 +220,8 @@ function windowIcon(kind: WindowKind) {
       return <ShieldAlert className="h-3.5 w-3.5" />;
     case 'taskmanager':
       return <Activity className="h-3.5 w-3.5" />;
+    case 'console':
+      return <Terminal className="h-3.5 w-3.5" />;
   }
 }
 
@@ -586,6 +592,7 @@ function DesktopOSApp() {
         template?: WikiTemplate | null;
         initialCategory?: string;
         initialNamespace?: WikiNamespace;
+        standalone?: boolean;
       }
     ) => {
       if (opts?.slugHint !== undefined) setNewPageHint(opts.slugHint);
@@ -601,9 +608,24 @@ function DesktopOSApp() {
       }
       const nextZ = ++zCounterRef.current;
 
-      // Unify all OS-style browsers into a single 'filebrowser' window rooted at 'raiz'
+      // Unify apps, settings, user pages, privacy, properties, admin, and browsers
+      // into the single 'filebrowser' window unless opts.standalone is explicitly true.
       let effectiveKind: WindowKind = kind;
       let resolvedPath: string | undefined = opts?.initialPath;
+
+      const unifiedAppKinds: ReadonlySet<WindowKind> = new Set<WindowKind>([
+        'docs',
+        'sheets',
+        'gimp',
+        'paint',
+        'midi',
+        'calculator',
+        'sandbox',
+        'news',
+        'repos',
+        'taskmanager',
+        'console',
+      ]);
 
       if (kind === 'dbbrowser') {
         effectiveKind = 'filebrowser';
@@ -627,6 +649,18 @@ function DesktopOSApp() {
         else if (opts?.initialPath === 'administracao/usuario') resolvedPath = 'usuario';
         else if (opts?.initialPath === 'administracao') resolvedPath = 'raiz';
         else resolvedPath = opts?.initialPath || 'configuracoes';
+      } else if (kind === 'privacy' && !opts?.standalone) {
+        effectiveKind = 'filebrowser';
+        resolvedPath = 'configuracoes/privacidade';
+      } else if (kind === 'properties' && !opts?.shortcutId && !opts?.standalone) {
+        effectiveKind = 'filebrowser';
+        resolvedPath = 'configuracoes/propriedades';
+      } else if (kind === 'usermgmt' && !opts?.standalone) {
+        effectiveKind = 'filebrowser';
+        resolvedPath = 'administracao';
+      } else if (unifiedAppKinds.has(kind) && !opts?.standalone) {
+        effectiveKind = 'filebrowser';
+        resolvedPath = `aplicativos/${kind}`;
       } else if (kind === 'filebrowser') {
         resolvedPath = opts?.initialPath || 'raiz';
       }
@@ -730,11 +764,12 @@ function DesktopOSApp() {
           settings: { title: 'Configurações do Desktop', w: Math.min(700, vw - 120), h: Math.min(560, vh - 72) },
           newpage: { title: 'Nova Página', w: Math.min(1040, vw - 80), h: Math.min(660, vh - 56) },
           dbbrowser: { title: 'Banco Firebase — Administração', w: Math.min(980, vw - 100), h: Math.min(620, vh - 60) },
-          filebrowser: { title: 'Navegador de Arquivos', w: Math.min(1020, vw - 96), h: Math.min(640, vh - 56) },
+          filebrowser: { title: 'Navegador de Arquivos', w: Math.min(1260, vw - 56), h: Math.min(760, vh - 44) },
           properties: { title: 'Propriedades — sistema', w: Math.min(720, vw - 96), h: Math.min(600, vh - 56) },
           privacy: { title: 'Central de Privacidade e Conformidade', w: Math.min(820, vw - 96), h: Math.min(620, vh - 56) },
           usermgmt: { title: 'Administração & Burocracia', w: Math.min(1140, vw - 64), h: Math.min(680, vh - 48) },
           taskmanager: { title: 'Gerenciador de Tarefas', w: Math.min(960, vw - 80), h: Math.min(620, vh - 56) },
+          console: { title: 'Console da Wiki', w: Math.min(980, vw - 72), h: Math.min(640, vh - 52) },
         };
 
         const d = defaults[effectiveKind];
@@ -789,7 +824,7 @@ function DesktopOSApp() {
     [allAccessiblePages, pages, canManageUsers]
   );
 
-  // Global Ctrl+Shift+Esc shortcut to open/focus Task Manager (Windows hotkey)
+  // Global Ctrl+Shift+Esc shortcut (Task Manager) and Ctrl+` shortcut (Console)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'Escape') {
@@ -797,6 +832,16 @@ function DesktopOSApp() {
         setGlobalMenu(null);
         setActiveMenu(null);
         openWindow('taskmanager');
+      } else if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.shiftKey &&
+        !e.altKey &&
+        (e.key === '`' || e.code === 'Backquote')
+      ) {
+        e.preventDefault();
+        setGlobalMenu(null);
+        setActiveMenu(null);
+        openWindow('console');
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1377,6 +1422,55 @@ function DesktopOSApp() {
               <CalculatorWindow />
             )}
 
+            {win.kind === 'console' && (
+              <ConsoleWindow
+                user={user}
+                isAdmin={isAdmin}
+                isBureaucrat={isBureaucrat}
+                canManageUsers={canManageUsers}
+                publicUser={publicUser}
+                privateUser={privateUser}
+                wallpaper={wallpaper}
+                theme={theme}
+                pages={pages}
+                drafts={drafts}
+                extensions={extensions}
+                bots={bots}
+                templates={templates}
+                wikiImages={wikiImages}
+                recentChanges={recentChanges}
+                watchlistIds={privateUser?.watchlist ?? []}
+                notifications={notifications}
+                windows={windows}
+                activeWindowId={activeWindowId}
+                onOpenWindow={(k, o) => openWindow(k, o)}
+                onChangeTheme={(t) => void handleChangeTheme(t)}
+                onChangeWallpaper={(wpId) => void handleChangeWallpaper(wpId)}
+                onResetIcons={() => void handleResetIcons()}
+                onToggleWatchlist={(pageId) => void handleToggleWatchlist(pageId)}
+                onProfileUpdated={(displayName, bio) =>
+                  setPublicUser((cur) =>
+                    cur ? { ...cur, displayName, bio } : cur
+                  )
+                }
+                onRefreshExtensions={() => {
+                  void (async () => {
+                    await seedInitialExtensionsIfMissing(user);
+                    await runExtensionBoot();
+                  })();
+                }}
+                onFocusWindow={handleFocusWindow}
+                onMinimizeWindow={handleMinimizeWindow}
+                onToggleMaximize={handleToggleMaximize}
+                onCloseWindow={handleCloseWindow}
+                onCascadeWindows={handleCascadeWindows}
+                onMinimizeAll={handleMinimizeAll}
+                onRestoreAll={handleRestoreAll}
+                onRevokeConsent={handleRevokeConsent}
+                onLogout={() => void handleLogout()}
+              />
+            )}
+
             {win.kind === 'news' && (
               <NewsImporterWindow
                 user={user}
@@ -1433,17 +1527,25 @@ function DesktopOSApp() {
               <UnifiedFileExplorerWindow
                 user={user}
                 isAdmin={isAdmin}
+                isBureaucrat={isBureaucrat}
                 canManageUsers={canManageUsers}
                 publicUser={publicUser}
+                privateUser={privateUser}
                 wallpaper={wallpaper}
                 theme={theme}
                 initialPath={win.initialPath || 'raiz'}
                 extensions={extensions}
+                bots={bots}
+                templates={templates}
+                wikiImages={wikiImages}
                 pages={pages}
                 drafts={drafts}
                 recentChanges={recentChanges}
                 watchlistIds={privateUser?.watchlist ?? []}
                 notifications={notifications}
+                consent={privacyConsent}
+                windows={windows}
+                activeWindowId={activeWindowId}
                 onRefreshExtensions={() => {
                   void (async () => {
                     await seedInitialExtensionsIfMissing(user);
@@ -1453,15 +1555,22 @@ function DesktopOSApp() {
                 onOpenWikiPage={(pageId, initialTab) =>
                   openWindow('wiki', { pageId, initialTab })
                 }
+                onNavigateSlug={handleNavigateSlug}
                 onOpenNewPage={(opts) =>
                   openWindow('newpage', {
                     initialCategory: opts?.initialCategory,
                     initialNamespace: opts?.initialNamespace,
+                    template: opts?.template,
                   })
                 }
                 onOpenSandbox={() => openWindow('sandbox')}
-                onOpenApp={(appKind) => openWindow(appKind)}
-                onOpenSystemProperties={() => openWindow('properties')}
+                onOpenApp={(appKind, opts) => openWindow(appKind, opts)}
+                onOpenWindow={(k, o) => openWindow(k, o)}
+                onOpenSystemProperties={() =>
+                  openWindow('filebrowser', {
+                    initialPath: 'configuracoes/propriedades',
+                  })
+                }
                 onChangeWallpaper={(wpId) => void handleChangeWallpaper(wpId)}
                 onChangeTheme={(t) => void handleChangeTheme(t)}
                 onResetIcons={() => void handleResetIcons()}
@@ -1473,6 +1582,16 @@ function DesktopOSApp() {
                 onToggleWatchlist={(pageId) => void handleToggleWatchlist(pageId)}
                 onMarkNotifRead={(id) => void markNotificationRead(id)}
                 onDeleteNotif={(id) => void deleteNotification(id)}
+                onConsentUpdated={(next) => setPrivacyConsent(next)}
+                onRevokeConsent={handleRevokeConsent}
+                onFocusWindow={handleFocusWindow}
+                onMinimizeWindow={handleMinimizeWindow}
+                onToggleMaximize={handleToggleMaximize}
+                onCloseWindow={handleCloseWindow}
+                onCascadeWindows={handleCascadeWindows}
+                onMinimizeAll={handleMinimizeAll}
+                onRestoreAll={handleRestoreAll}
+                onDirtyChange={getDirtyCallback(win.id)}
                 onLogout={() => void handleLogout()}
               />
             )}

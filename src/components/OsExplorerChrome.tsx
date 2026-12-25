@@ -43,6 +43,7 @@ interface OsExplorerChromeProps {
   onToggleInspector?: () => void;
   statusLeft: string;
   statusRight: string;
+  contentNoScroll?: boolean;
   children: ReactNode;
 }
 
@@ -70,11 +71,13 @@ export function OsExplorerChrome({
   onToggleInspector,
   statusLeft,
   statusRight,
+  contentNoScroll = false,
   children,
 }: OsExplorerChromeProps) {
   const [editingAddress, setEditingAddress] = useState(false);
   const [draftAddress, setDraftAddress] = useState('');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const addressInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -107,6 +110,18 @@ export function OsExplorerChrome({
             onClick={() => setMobileSidebarOpen((v) => !v)}
             title="Alternar painel lateral"
             className="rounded-md p-1.5 text-slate-600 hover:bg-slate-200 md:hidden dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            <PanelLeft className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setDesktopSidebarOpen((v) => !v)}
+            title={desktopSidebarOpen ? 'Recolher painel lateral' : 'Mostrar painel lateral'}
+            className={`hidden rounded-md p-1.5 transition-colors md:inline-flex ${
+              desktopSidebarOpen
+                ? 'text-slate-600 hover:bg-slate-200 dark:text-slate-300 dark:hover:bg-slate-800'
+                : 'bg-sky-500/15 text-sky-700 hover:bg-sky-500/25 dark:text-sky-300'
+            }`}
           >
             <PanelLeft className="h-4 w-4" />
           </button>
@@ -276,9 +291,11 @@ export function OsExplorerChrome({
       {/* Body: Left Directory Tree + Main Content + Optional Right Inspector */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {/* Desktop Sidebar */}
-        <aside className="hidden w-60 shrink-0 overflow-y-auto border-r border-slate-200 bg-slate-50/70 p-2 text-xs md:block dark:border-slate-800 dark:bg-slate-900/50">
-          {sidebar}
-        </aside>
+        {desktopSidebarOpen && (
+          <aside className="hidden w-60 shrink-0 overflow-y-auto border-r border-slate-200 bg-slate-50/70 p-2 text-xs md:block dark:border-slate-800 dark:bg-slate-900/50">
+            {sidebar}
+          </aside>
+        )}
 
         {/* Mobile Drawer Sidebar */}
         {mobileSidebarOpen && (
@@ -298,7 +315,11 @@ export function OsExplorerChrome({
           </div>
         )}
 
-        <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+        <div
+          className={`flex min-h-0 min-w-0 flex-1 flex-col ${
+            contentNoScroll ? 'overflow-hidden' : 'overflow-y-auto'
+          }`}
+        >
           {children}
         </div>
 
