@@ -5,6 +5,7 @@ import {
   Bold,
   Bookmark,
   BookOpen,
+  Calculator,
   Code2,
   Compass,
   Copy,
@@ -874,6 +875,11 @@ export function buildContextMenuEntries(deps: ContextMenuBuilderDeps): ContextMe
     label: 'Editor de Texto (Docs)',
     icon: <FileText className="h-3.5 w-3.5 text-blue-500" />,
     onSelect: () => deps.onOpenWindow('docs'),
+  });
+  act({
+    label: 'Calculadora',
+    icon: <Calculator className="h-3.5 w-3.5 text-sky-500" />,
+    onSelect: () => deps.onOpenWindow('calculator'),
   });
   sep();
   act({

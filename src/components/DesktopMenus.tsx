@@ -24,6 +24,7 @@ import {
   Eye,
   Music,
   Layers,
+  Calculator,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -225,6 +226,14 @@ export function DesktopMenus({
             >
               <FileText className="h-4 w-4 text-blue-500" />
               <span>Editor de Texto (Docs)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('calculator')}
+              className={itemClass}
+            >
+              <Calculator className="h-4 w-4 text-sky-500" />
+              <span>Calculadora</span>
             </button>
             <button
               type="button"
@@ -537,6 +546,14 @@ export function DesktopMenus({
             >
               <FileText className="h-4 w-4 text-blue-500" />
               <span>Editor de Texto (Docs)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('calculator')}
+              className={itemClass}
+            >
+              <Calculator className="h-4 w-4 text-sky-500" />
+              <span>Calculadora</span>
             </button>
             <button
               type="button"

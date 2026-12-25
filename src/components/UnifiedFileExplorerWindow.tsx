@@ -54,6 +54,7 @@ import {
   AtSign,
   Layers,
   Music,
+  Calculator,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -214,7 +215,7 @@ interface ExplorerEntry {
   namespaceKey?: WikiNamespace;
   sortModified?: number;
   sortMetric?: number;
-  externalAction?: 'wiki-home' | 'sandbox' | 'newpage' | 'app-docs' | 'app-gimp' | 'app-midi';
+  externalAction?: 'wiki-home' | 'sandbox' | 'newpage' | 'app-docs' | 'app-gimp' | 'app-midi' | 'app-calc';
   jsonDoc?: JsonDocItem;
   virtualJsonText?: string;
   extension?: ExtensionApp;
@@ -701,9 +702,9 @@ export function UnifiedFileExplorerWindow({
           name: 'Aplicativos',
           kind: 'folder',
           typeLabel: 'Pasta de Aplicativos',
-          sizeLabel: '3 editores',
+          sizeLabel: '4 aplicativos',
           modifiedLabel: 'Sistema',
-          description: 'Editores de Texto (Word & Docs), Imagem (GIMP) e MIDI (.mid)',
+          description: 'Editores de Texto (Word & Docs), Imagem (GIMP), MIDI (.mid) e Calculadora',
           targetPath: APPS_ROOT,
           icon: <FolderOpen className="h-4 w-4 text-violet-500" />,
         },
@@ -822,6 +823,17 @@ export function UnifiedFileExplorerWindow({
           description: 'Estúdio MIDI multifixas com Piano Roll, sintetizador avançado, sequenciador 16 passos e exportação .mp3/.wav.',
           externalAction: 'app-midi',
           icon: <Music className="h-4 w-4 text-emerald-500" />,
+        },
+        {
+          key: 'app-calculator',
+          name: 'Calculadora',
+          kind: 'shortcut',
+          typeLabel: 'Aplicativo',
+          sizeLabel: 'Padrão · Científ. · Prog.',
+          modifiedLabel: 'Utilitários',
+          description: 'Calculadora estilo Windows com modos Padrão, Científica, Programador (64-bit), Cálculo de Data e 13 conversores de unidades.',
+          externalAction: 'app-calc',
+          icon: <Calculator className="h-4 w-4 text-sky-500" />,
         },
       ];
     }
@@ -1436,6 +1448,8 @@ export function UnifiedFileExplorerWindow({
         onOpenApp?.('gimp');
       } else if (entry.externalAction === 'app-midi') {
         onOpenApp?.('midi');
+      } else if (entry.externalAction === 'app-calc') {
+        onOpenApp?.('calculator');
       }
       return;
     }
