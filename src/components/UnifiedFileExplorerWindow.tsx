@@ -759,7 +759,7 @@ export function UnifiedFileExplorerWindow({
 
   // Load Firestore collection docs when viewing a Firebase collection folder
   const loadCurrentDbFolder = useCallback(async () => {
-    if (!currentPath.startsWith(`${FIREBASE_ROOT}/`)) {
+    if (!canManageUsers || !currentPath.startsWith(`${FIREBASE_ROOT}/`)) {
       setDbDocs([]);
       return;
     }
@@ -786,7 +786,7 @@ export function UnifiedFileExplorerWindow({
     } finally {
       setLoadingDb(false);
     }
-  }, [currentPath, user, isAdmin]);
+  }, [currentPath, user, isAdmin, canManageUsers]);
 
   useEffect(() => {
     void loadCurrentDbFolder();
@@ -907,6 +907,15 @@ export function UnifiedFileExplorerWindow({
     currentCategoryPrefix &&
       isAdminOnlyWikiCategory(currentCategoryPrefix) &&
       !canAccessAdminCategories
+  );
+
+  const isRestrictedSystemPath = Boolean(
+    !canManageUsers &&
+      (currentPath === FIREBASE_ROOT ||
+        currentPath.startsWith(`${FIREBASE_ROOT}/`) ||
+        currentPath === SYSTEM_CONFIG_DIR ||
+        currentPath.startsWith(`${SYSTEM_CONFIG_DIR}/`) ||
+        currentPath === ADMIN_ROOT)
   );
 
   const currentNamespaceKey = useMemo<WikiNamespace | null>(() => {
@@ -1042,14 +1051,16 @@ export function UnifiedFileExplorerWindow({
         },
         {
           key: 'root-sistema',
-          name: 'Sistema & Banco',
+          name: canManageUsers ? 'Sistema & Banco' : 'Sistema',
           kind: 'folder',
-          typeLabel: canManageUsers ? 'Administração & Sistema' : 'Sistema & Dados',
-          sizeLabel: `${ROOT_FIRESTORE_FOLDERS.length} coleções · ${extensions.length} ext.`,
+          typeLabel: canManageUsers ? 'Administração & Sistema' : 'Sistema',
+          sizeLabel: canManageUsers
+            ? `${ROOT_FIRESTORE_FOLDERS.length} coleções · ${extensions.length} ext.`
+            : `${extensions.length} ext.`,
           modifiedLabel: 'Sistema',
           description: canManageUsers
             ? 'Extensões (.app), config (.json), Banco Firebase, propriedades e Gestão de Usuários'
-            : 'Extensões (.app), config (.json), Banco Firebase e propriedades do sistema',
+            : 'Extensões (.app) e propriedades do sistema',
           targetPath: SYSTEM_ROOT,
           icon: <Database className="h-4 w-4 text-amber-500" />,
         },
@@ -1088,28 +1099,32 @@ export function UnifiedFileExplorerWindow({
           targetPath: SYSTEM_EXT_PARENT,
           icon: <AppWindow className="h-4 w-4 text-sky-500" />,
         },
-        {
-          key: 'dir-config',
-          name: 'config',
-          kind: 'folder',
-          typeLabel: 'Pasta do Sistema',
-          sizeLabel: `${DEFAULT_SYSTEM_CONFIG_FILES.length} arquivos`,
-          modifiedLabel: 'Sistema',
-          description: 'Arquivos texto de configuração (.json)',
-          targetPath: SYSTEM_CONFIG_DIR,
-          icon: <Folder className="h-4 w-4 text-amber-500" />,
-        },
-        {
-          key: 'dir-firebase',
-          name: 'Banco Firebase',
-          kind: 'folder',
-          typeLabel: 'Banco de Dados',
-          sizeLabel: `${ROOT_FIRESTORE_FOLDERS.length} coleções`,
-          modifiedLabel: 'Firestore',
-          description: 'Coleções como pastas e documentos JSON como arquivos de texto',
-          targetPath: FIREBASE_ROOT,
-          icon: <Database className="h-4 w-4 text-sky-500" />,
-        },
+        ...(canManageUsers
+          ? [
+              {
+                key: 'dir-config',
+                name: 'config',
+                kind: 'folder' as EntryKind,
+                typeLabel: 'Pasta do Sistema',
+                sizeLabel: `${DEFAULT_SYSTEM_CONFIG_FILES.length} arquivos`,
+                modifiedLabel: 'Sistema',
+                description: 'Arquivos texto de configuração (.json)',
+                targetPath: SYSTEM_CONFIG_DIR,
+                icon: <Folder className="h-4 w-4 text-amber-500" />,
+              },
+              {
+                key: 'dir-firebase',
+                name: 'Banco Firebase',
+                kind: 'folder' as EntryKind,
+                typeLabel: 'Banco de Dados',
+                sizeLabel: `${ROOT_FIRESTORE_FOLDERS.filter((c) => isAdmin || !c.adminOnlyList).length} coleções`,
+                modifiedLabel: 'Firestore',
+                description: 'Coleções como pastas e documentos JSON como arquivos de texto',
+                targetPath: FIREBASE_ROOT,
+                icon: <Database className="h-4 w-4 text-sky-500" />,
+              },
+            ]
+          : []),
         {
           key: 'dir-sysprops',
           name: 'Propriedades do Sistema',
@@ -1175,6 +1190,7 @@ export function UnifiedFileExplorerWindow({
     }
 
     if (currentPath === SYSTEM_CONFIG_DIR) {
+      if (!canManageUsers) return [];
       return DEFAULT_SYSTEM_CONFIG_FILES.map((cfg) => ({
         key: `cfg-${cfg.name}`,
         name: cfg.name,
@@ -1189,7 +1205,8 @@ export function UnifiedFileExplorerWindow({
 
     // 3. FIREBASE TREE
     if (currentPath === FIREBASE_ROOT) {
-      return ROOT_FIRESTORE_FOLDERS.map((col) => ({
+      if (!canManageUsers) return [];
+      return ROOT_FIRESTORE_FOLDERS.filter((col) => isAdmin || !col.adminOnlyList).map((col) => ({
         key: `col-${col.id}`,
         name: col.label,
         kind: 'folder',
@@ -1207,6 +1224,7 @@ export function UnifiedFileExplorerWindow({
     }
 
     if (currentPath.startsWith(`${FIREBASE_ROOT}/`)) {
+      if (!canManageUsers) return [];
       const colPath = currentPath.slice(`${FIREBASE_ROOT}/`.length);
       const segments = colPath.split('/').filter(Boolean);
       if (segments.length % 2 === 0) {
@@ -1485,6 +1503,7 @@ export function UnifiedFileExplorerWindow({
     currentCategoryPrefix,
     canAccessAdminCategories,
     canManageUsers,
+    isAdmin,
     isRestrictedAdminCategoryView,
     appGroupFilter,
     pageToEntry,
@@ -2453,38 +2472,40 @@ export function UnifiedFileExplorerWindow({
               {navBtn('extensões', SYSTEM_EXT_DIR, <Folder className="h-3.5 w-3.5 shrink-0 text-sky-500" />)}
             </div>
           )}
-          <div className="ml-5">
-            {navBtn('config', SYSTEM_CONFIG_DIR, <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />)}
-          </div>
-          <div className="flex items-center">
-            <button
-              type="button"
-              onClick={() => toggleTree('firebase')}
-              className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
-            >
-              {expandedNodes['firebase'] ? (
-                <ChevronDown className="h-3.5 w-3.5" />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5" />
-              )}
-            </button>
-            {navBtn('Banco Firebase', FIREBASE_ROOT, <Database className="h-3.5 w-3.5 shrink-0 text-sky-500" />)}
-          </div>
-          {expandedNodes['firebase'] && (
-            <div className="ml-5 space-y-0.5 border-l border-slate-200/80 pl-1.5 dark:border-slate-800">
-              {ROOT_FIRESTORE_FOLDERS.map((col) =>
-                navBtn(
-                  col.label,
-                  `${FIREBASE_ROOT}/${col.id}`,
-                  <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />
-                )
-              )}
-            </div>
-          )}
           {canManageUsers && (
-            <div className="ml-5">
-              {navBtn('Gestão de Usuários', ADMIN_ROOT, <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-500" />)}
-            </div>
+            <>
+              <div className="ml-5">
+                {navBtn('config', SYSTEM_CONFIG_DIR, <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />)}
+              </div>
+              <div className="flex items-center">
+                <button
+                  type="button"
+                  onClick={() => toggleTree('firebase')}
+                  className="p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-white"
+                >
+                  {expandedNodes['firebase'] ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                {navBtn('Banco Firebase', FIREBASE_ROOT, <Database className="h-3.5 w-3.5 shrink-0 text-sky-500" />)}
+              </div>
+              {expandedNodes['firebase'] && (
+                <div className="ml-5 space-y-0.5 border-l border-slate-200/80 pl-1.5 dark:border-slate-800">
+                  {ROOT_FIRESTORE_FOLDERS.filter((col) => isAdmin || !col.adminOnlyList).map((col) =>
+                    navBtn(
+                      col.label,
+                      `${FIREBASE_ROOT}/${col.id}`,
+                      <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                    )
+                  )}
+                </div>
+              )}
+              <div className="ml-5">
+                {navBtn('Gestão de Usuários', ADMIN_ROOT, <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-500" />)}
+              </div>
+            </>
           )}
         </div>
       )}
@@ -3743,6 +3764,28 @@ export function UnifiedFileExplorerWindow({
               >
                 <Folder className="h-3.5 w-3.5 text-amber-500" />
                 Voltar para Categorias Públicas
+              </button>
+            </div>
+          ) : isRestrictedSystemPath ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-rose-300 bg-rose-50 text-rose-600 dark:border-rose-500/40 dark:bg-rose-950/50 dark:text-rose-400">
+                <ShieldAlert className="h-6 w-6" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Área Restrita à Administração
+                </p>
+                <p className="max-w-md text-xs text-slate-500 dark:text-slate-400">
+                  O diretório selecionado contém configurações internas e regras de segurança acessíveis apenas a Administradores e Burocratas autorizados.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigateTo(ROOT_PATH)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <Folder className="h-3.5 w-3.5 text-amber-500" />
+                Voltar para a Raiz
               </button>
             </div>
           ) : loadingDb ? (

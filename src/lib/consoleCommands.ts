@@ -2472,14 +2472,33 @@ export const CONSOLE_COMMANDS: CommandDefinition[] = [
     run: async (ctx, { args }) => {
       const col = args[0];
       if (!col) {
+        const visibleFolders = ROOT_FIRESTORE_FOLDERS.filter(
+          (f) => ctx.isAdmin || !f.adminOnlyList
+        );
         ctx.print({
           kind: 'table',
           text: 'Coleções Firestore',
           table: {
             headers: ['Coleção', 'Descrição'],
-            rows: ROOT_FIRESTORE_FOLDERS.map((f) => [f.id, f.description]),
+            rows: visibleFolders.map((f) => [f.id, f.description]),
           },
-          links: [{ label: 'Abrir Banco Firebase', action: { type: 'explorer', path: 'firebase' } }],
+          links: ctx.isAdmin
+            ? [{ label: 'Abrir Banco Firebase', action: { type: 'explorer', path: 'firebase' } }]
+            : undefined,
+        });
+        return;
+      }
+      const rootCol = col.split('/')[0];
+      if (
+        !ctx.isAdmin &&
+        (rootCol === 'bots' ||
+          rootCol === 'seedMeta' ||
+          rootCol === 'userAuditLogs' ||
+          rootCol === 'admins')
+      ) {
+        ctx.print({
+          kind: 'error',
+          text: `Acesso restrito: a coleção "${rootCol}" é visível apenas para Administradores.`,
         });
         return;
       }
@@ -2499,7 +2518,9 @@ export const CONSOLE_COMMANDS: CommandDefinition[] = [
             d.updatedAtLabel,
           ]),
         },
-        links: [{ label: `Abrir /firebase/${col}`, action: { type: 'explorer', path: `firebase/${col}` } }],
+        links: ctx.isAdmin
+          ? [{ label: `Abrir /firebase/${col}`, action: { type: 'explorer', path: `firebase/${col}` } }]
+          : undefined,
       });
     },
   },
@@ -2513,6 +2534,20 @@ export const CONSOLE_COMMANDS: CommandDefinition[] = [
       const [col, docId] = args;
       if (!col || !docId) {
         ctx.print({ kind: 'error', text: 'Uso: db-get <coleção> <docId>' });
+        return;
+      }
+      const rootCol = col.split('/')[0];
+      if (
+        !ctx.isAdmin &&
+        (rootCol === 'bots' ||
+          rootCol === 'seedMeta' ||
+          rootCol === 'userAuditLogs' ||
+          rootCol === 'admins')
+      ) {
+        ctx.print({
+          kind: 'error',
+          text: `Acesso restrito: a coleção "${rootCol}" é visível apenas para Administradores.`,
+        });
         return;
       }
       const docs = await listCollectionAsJsonFiles(col, ctx.user, ctx.isAdmin);

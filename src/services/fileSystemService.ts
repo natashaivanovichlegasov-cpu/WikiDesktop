@@ -448,7 +448,7 @@ function assertValidCollectionPath(collectionPath: string): string[] {
       throw new Error('Segmento de coleção inválido.');
     }
   }
-  if (!ALLOWED_ROOT_COLLECTIONS.has(segments[0])) {
+  if (segments[0] === 'admins' || !ALLOWED_ROOT_COLLECTIONS.has(segments[0])) {
     throw new Error('Coleção não permitida no explorador de banco.');
   }
   if (segments.length === 3) {
@@ -531,24 +531,11 @@ export async function listCollectionAsJsonFiles(
           limit(40)
         );
   } else if (rootCol === 'seedMeta' && segments.length === 1) {
-    if (!isAdmin) {
-      const snap = await getDoc(doc(db, 'seedMeta', 'bootstrap'));
-      if (!snap.exists()) return [];
-      const data = snap.data();
-      const jsonText = JSON.stringify(serializeValueForJson(data), null, 2);
-      return [
-        {
-          id: snap.id,
-          collectionPath,
-          data,
-          jsonText,
-          byteSize: new Blob([jsonText]).size,
-          updatedAtLabel: '—',
-          subCollections: [],
-        },
-      ];
-    }
+    if (!isAdmin) return [];
     q = query(collection(db, collectionPath), limit(20));
+  } else if (rootCol === 'userAuditLogs' && segments.length === 1) {
+    if (!isAdmin) return [];
+    q = query(collection(db, collectionPath), limit(80));
   } else if (isSubCollection && subColName === 'votes' && !isAdmin) {
     q = query(
       collection(db, collectionPath),

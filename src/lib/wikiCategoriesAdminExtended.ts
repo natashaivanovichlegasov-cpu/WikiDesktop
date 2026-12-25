@@ -539,7 +539,7 @@ export const ADMIN_EXTRA_LEVEL3_SUBCATEGORY_PRESETS: Record<
   // Infraestrutura e Banco
   'Infraestrutura e Banco/Firestore e Regras': [
     { name: 'Índices', description: 'Gerenciamento de índices compostos para consultas.' },
-    { name: 'Regras Cel', description: 'Revisão e testes de `firestore.rules`.' },
+    { name: 'Regras Cel', description: 'Revisão e testes das regras de segurança do banco.' },
     { name: 'Quotas', description: 'Consumo de leituras, gravações e armazenamento.' },
     { name: 'Auditoria', description: 'Rastreamento de permissões e acessos negados.' },
   ],

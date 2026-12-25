@@ -277,14 +277,16 @@ export function DesktopMenus({
               <FolderOpen className="h-4 w-4 text-amber-500" />
               <span>Arquivos do Sistema</span>
             </button>
-            <button
-              type="button"
-              onClick={() => launch('filebrowser', { initialPath: 'firebase' })}
-              className={itemClass}
-            >
-              <Database className="h-4 w-4 text-sky-500" />
-              <span>Banco Firebase (Admin)</span>
-            </button>
+            {canManageUsers && (
+              <button
+                type="button"
+                onClick={() => launch('filebrowser', { initialPath: 'firebase' })}
+                className={itemClass}
+              >
+                <Database className="h-4 w-4 text-sky-500" />
+                <span>Banco Firebase (Admin)</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => launch('console')}
@@ -402,14 +404,16 @@ export function DesktopMenus({
               <FolderOpen className="h-3.5 w-3.5 shrink-0 text-amber-500" />
               <span className="truncate">Raiz (/) — Todos os setores</span>
             </button>
-            <button
-              type="button"
-              onClick={() => launch('filebrowser', { initialPath: 'firebase' })}
-              className={itemClass}
-            >
-              <Database className="h-3.5 w-3.5 shrink-0 text-sky-500" />
-              <span className="truncate">Banco Firebase (.json)</span>
-            </button>
+            {canManageUsers && (
+              <button
+                type="button"
+                onClick={() => launch('filebrowser', { initialPath: 'firebase' })}
+                className={itemClass}
+              >
+                <Database className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+                <span className="truncate">Banco Firebase (.json)</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() =>
@@ -647,14 +651,16 @@ export function DesktopMenus({
               <Activity className="h-4 w-4 text-sky-500" />
               <span>Gerenciador de Tarefas</span>
             </button>
-            <button
-              type="button"
-              onClick={() => launch('filebrowser', { initialPath: 'firebase' })}
-              className={itemClass}
-            >
-              <Database className="h-4 w-4 text-sky-500" />
-              <span>Gerenciador Firebase (.json)</span>
-            </button>
+            {canManageUsers && (
+              <button
+                type="button"
+                onClick={() => launch('filebrowser', { initialPath: 'firebase' })}
+                className={itemClass}
+              >
+                <Database className="h-4 w-4 text-sky-500" />
+                <span>Gerenciador Firebase (.json)</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

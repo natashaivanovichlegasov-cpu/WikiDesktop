@@ -370,6 +370,50 @@ async function startServer() {
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), geolocation=(), payment=(), usb=()'
+    );
+    next();
+  });
+
+  // Hide security rules, blueprints, config, env, and server source from public HTTP access
+  const BLOCKED_PATH_RE =
+    /(?:^|\/)(?:firestore\.rules|draft_firestore\.rules|firebase-blueprint\.json|firebase-applet-config\.json|security_spec\.md|package\.json|package-lock\.json|bun\.lockb?|tsconfig\.json|eslint\.config\.mjs|vite\.config\.ts|metadata\.json|server\.ts|server(?:\/|$)|\.env(?:\.[^/]*)?|\.git(?:\/|$)|\.aistudio(?:\/|$))$/i;
+  const BLOCKED_PREFIX_RE =
+    /^\/(?:server\/|\.git\/|\.aistudio\/)/i;
+  app.use((req, res, next) => {
+    let decodedPath = req.path || '/';
+    try {
+      decodedPath = decodeURIComponent(decodedPath);
+    } catch {
+      res.status(400).end();
+      return;
+    }
+    const normalized = decodedPath.replace(/\\/g, '/').replace(/\/+/g, '/');
+
+    // In dev mode, Vite transforms `import firebaseConfig from '../../firebase-applet-config.json'`
+    // into `/firebase-applet-config.json?import` (JS module). Keep direct downloads blocked.
+    const isViteFirebaseClientImport =
+      !IS_PROD &&
+      normalized.toLowerCase() === '/firebase-applet-config.json' &&
+      Object.prototype.hasOwnProperty.call(req.query, 'import');
+
+    if (
+      !isViteFirebaseClientImport &&
+      (normalized.includes('\0') ||
+        BLOCKED_PREFIX_RE.test(normalized) ||
+        BLOCKED_PATH_RE.test(normalized) ||
+        (normalized.startsWith('/@fs/') &&
+          (BLOCKED_PATH_RE.test(normalized) ||
+            /\/(?:server|firestore\.rules|firebase-blueprint\.json|security_spec\.md|\.env)/i.test(
+              normalized
+            ))))
+    ) {
+      res.status(404).type('text/plain').send('Not Found');
+      return;
+    }
     next();
   });
 

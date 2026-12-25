@@ -46,6 +46,7 @@ import {
   subscribeExtensions,
 } from './services/fileSystemService';
 import {
+  clearExtensionBootMemory,
   fetchAndBootExtensions,
   type ExtensionBootProgress,
   type ExtensionBootReport,
@@ -400,9 +401,26 @@ function DesktopOSApp() {
   // Listen to Firebase Auth state
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (u) => {
+      if (u && (u.isAnonymous || !u.emailVerified)) {
+        clearExtensionBootMemory();
+        setUser(null);
+        setAuthReady(true);
+        setLoginError(
+          'Acesso permitido apenas para contas Google com e-mail verificado.'
+        );
+        void signOut(auth).catch(() => undefined);
+        return;
+      }
       setUser(u);
       setAuthReady(true);
       if (!u) {
+        clearExtensionBootMemory();
+        dirtyWindowsRef.current.clear();
+        dirtyCallbacksRef.current = {};
+        setDirtyWindowIds([]);
+        setActiveMenu(null);
+        setGlobalMenu(null);
+        setActiveWindowId(null);
         setPublicUser(null);
         setPrivateUser(null);
         setPages([]);
@@ -445,7 +463,7 @@ function DesktopOSApp() {
 
   // Bootstrap user profile, seed once, load all extensions into memory, load icon coords, attach live listeners
   useEffect(() => {
-    if (!authReady || !user || user.isAnonymous || !user.uid) return;
+    if (!authReady || !user || user.isAnonymous || !user.uid || !user.emailVerified) return;
     let active = true;
     setDataLoading(true);
     setExtBootStatus('loading');
@@ -543,11 +561,11 @@ function DesktopOSApp() {
       unsubNotifs();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authReady, user?.uid, bootstrapNonce]);
+  }, [authReady, user?.uid, user?.emailVerified, bootstrapNonce]);
 
   // Subscribe to governance collections respecting role boundaries
   useEffect(() => {
-    if (!authReady || !user || user.isAnonymous || !user.uid) return;
+    if (!authReady || !user || user.isAnonymous || !user.uid || !user.emailVerified) return;
     const unsubTemplates = subscribeTemplates(setTemplates, canManageUsers);
     const unsubWikiImages = subscribeWikiImages(user.uid, canManageUsers, setWikiImages);
     let unsubBots: (() => void) | undefined;
@@ -561,7 +579,7 @@ function DesktopOSApp() {
       unsubWikiImages();
       if (unsubBots) unsubBots();
     };
-  }, [authReady, user?.uid, user?.isAnonymous, canManageUsers]);
+  }, [authReady, user?.uid, user?.isAnonymous, user?.emailVerified, canManageUsers]);
 
   const customIconByShortcut = useMemo(() => {
     const map: Record<string, WikiImageAsset> = {};
@@ -881,12 +899,43 @@ function DesktopOSApp() {
     setLoginLoading(true);
     setLoginError(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (cred.user.isAnonymous || !cred.user.emailVerified) {
+        clearExtensionBootMemory();
+        await signOut(auth).catch(() => undefined);
+        setLoginError(
+          'Sua conta Google precisa estar com o e-mail verificado para acessar o Wiki Desktop.'
+        );
+      }
     } catch (err) {
-      const message =
-        err instanceof Error
-          ? err.message
-          : 'Não foi possível concluir o login com Google.';
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '')
+          : '';
+      let message = 'Não foi possível concluir o login com Google. Tente novamente.';
+      switch (code) {
+        case 'auth/popup-closed-by-user':
+          message = 'A janela de login foi fechada antes da conclusão.';
+          break;
+        case 'auth/popup-blocked':
+          message = 'O navegador bloqueou a janela de login. Permita pop-ups para este site e tente novamente.';
+          break;
+        case 'auth/cancelled-popup-request':
+          message = 'A solicitação anterior de login foi cancelada. Tente novamente.';
+          break;
+        case 'auth/network-request-failed':
+          message = 'Falha de conexão com o servidor de autenticação. Verifique sua internet.';
+          break;
+        case 'auth/unauthorized-domain':
+          message = 'Este domínio não está autorizado para autenticação no momento.';
+          break;
+        case 'auth/user-disabled':
+          message = 'Esta conta está desativada no provedor de autenticação.';
+          break;
+        case 'auth/too-many-requests':
+          message = 'Muitas tentativas em sequência. Aguarde alguns instantes antes de tentar novamente.';
+          break;
+      }
       setLoginError(message);
     } finally {
       setLoginLoading(false);
@@ -894,6 +943,13 @@ function DesktopOSApp() {
   };
 
   const handleLogout = async () => {
+    clearExtensionBootMemory();
+    dirtyWindowsRef.current.clear();
+    dirtyCallbacksRef.current = {};
+    setDirtyWindowIds([]);
+    setActiveMenu(null);
+    setGlobalMenu(null);
+    setActiveWindowId(null);
     await signOut(auth);
   };
 
@@ -1127,7 +1183,7 @@ function DesktopOSApp() {
     );
   }
 
-  if (!user || user.isAnonymous || !user.uid) {
+  if (!user || user.isAnonymous || !user.uid || !user.emailVerified) {
     return (
       <LoginScreen
         onLogin={() => void handleGoogleLogin()}
@@ -1159,7 +1215,7 @@ function DesktopOSApp() {
             </div>
           )}
           <p className="mt-4 font-mono-wiki text-[11px] text-slate-500">
-            {user.email || user.uid}
+            ID da conta: {user.uid.slice(0, 10)}…
           </p>
           <button
             type="button"
@@ -1201,7 +1257,10 @@ function DesktopOSApp() {
       uploadUser={user}
       uploadActorName={publicUser?.displayName || user?.displayName || 'Colaborador'}
       canUploadImages={Boolean(
-        user && !user.isAnonymous && (!publicUser || publicUser.status === 'active')
+        user &&
+          !user.isAnonymous &&
+          user.emailVerified &&
+          (!publicUser || publicUser.status === 'active')
       )}
     >
     <div

@@ -412,17 +412,59 @@ export function createDocumentFromTemplate(tpl: DocTemplateDef = DOC_TEMPLATES[0
 export function sanitizeDocHtml(rawHtml: string): string {
   const parser = new DOMParser();
   const parsed = parser.parseFromString(rawHtml, 'text/html');
-  parsed.querySelectorAll('script, iframe, object, embed, form, meta, link, style').forEach((el) => {
-    el.remove();
-  });
+  parsed
+    .querySelectorAll(
+      'script, iframe, object, embed, form, meta, link, style, svg, math, base, template, noscript'
+    )
+    .forEach((el) => {
+      el.remove();
+    });
+
+  const stripControlChars = (value: string) =>
+    value.replace(/[\u0000-\u0020\u007f-\u009f]+/g, '');
+
+  const isSafeUrl = (rawValue: string, allowDataImage: boolean): boolean => {
+    const cleaned = stripControlChars(rawValue).toLowerCase();
+    if (!cleaned) return true;
+    if (cleaned.startsWith('#') || (cleaned.startsWith('/') && !cleaned.startsWith('//'))) {
+      return true;
+    }
+    if (
+      cleaned.startsWith('http://') ||
+      cleaned.startsWith('https://') ||
+      cleaned.startsWith('mailto:')
+    ) {
+      return true;
+    }
+    if (
+      allowDataImage &&
+      /^data:image\/(png|jpeg|jpg|gif|webp);base64,/i.test(cleaned)
+    ) {
+      return true;
+    }
+    return false;
+  };
+
   parsed.querySelectorAll('*').forEach((el) => {
+    const tag = el.tagName.toLowerCase();
     Array.from(el.attributes).forEach((attr) => {
       const name = attr.name.toLowerCase();
-      const val = attr.value.trim().toLowerCase();
-      if (name.startsWith('on')) {
+      if (
+        name.startsWith('on') ||
+        name === 'srcdoc' ||
+        name === 'formaction' ||
+        name === 'xlink:href' ||
+        name === 'action'
+      ) {
         el.removeAttribute(attr.name);
-      } else if ((name === 'href' || name === 'src') && val.startsWith('javascript:')) {
-        el.removeAttribute(attr.name);
+      } else if (name === 'href') {
+        if (!isSafeUrl(attr.value, false)) {
+          el.removeAttribute(attr.name);
+        }
+      } else if (name === 'src') {
+        if (!isSafeUrl(attr.value, tag === 'img')) {
+          el.removeAttribute(attr.name);
+        }
       }
     });
   });

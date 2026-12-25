@@ -289,19 +289,13 @@ function validateAndInstantiateExtension(
   };
 }
 
-function syncGlobalMemorySnapshot(report: ExtensionBootReport): void {
-  try {
-    (window as unknown as Record<string, unknown>).__WIKI_DESKTOP_EXTENSIONS__ = {
-      ok: report.ok,
-      bootedAt: report.bootedAt,
-      totalExpected: report.totalExpected,
-      totalLoaded: report.totalLoaded,
-      totalFailed: report.totalFailed,
-      registry: Array.from(memoryRegistry.values()),
-    };
-  } catch {
-    // Ignore read-only window environments
-  }
+function syncGlobalMemorySnapshot(_report: ExtensionBootReport): void {
+  // Intentionally kept strictly in module scope to avoid exposing extension source code on window.
+}
+
+export function clearExtensionBootMemory(): void {
+  memoryRegistry.clear();
+  lastBootReport = null;
 }
 
 export function getLoadedExtensionsMemorySnapshot(): LoadedExtensionMemoryRecord[] {

@@ -462,8 +462,8 @@ service cloud.firestore {
     // Public Users (No PII)
     // ------------------------------------------------------------------
     match /publicUsers/{uid} {
-      allow get: if isValidId(uid) && isSignedIn();
-      allow list: if isSignedIn() && resource.data.role in ['editor', 'bureaucrat', 'admin'];
+      allow get: if isValidId(uid) && (isOwner(uid) || isVerified());
+      allow list: if isVerified() && resource.data.role in ['editor', 'bureaucrat', 'admin'];
       allow create: if isValidId(uid) && isVerified() && isOwner(uid)
         && isValidPublicUser(incoming(), uid)
         && incoming().editsCount == 0
@@ -512,8 +512,8 @@ service cloud.firestore {
     // Private Users (PII Isolated to Owner, Admin, or Bureaucrat for Governance)
     // ------------------------------------------------------------------
     match /privateUsers/{uid} {
-      allow get: if isValidId(uid) && (isOwner(uid) || isAdminOrBureaucrat());
-      allow list: if isSignedIn() && (resource.data.uid == request.auth.uid || isAdminOrBureaucrat());
+      allow get: if isValidId(uid) && isVerified() && (isOwner(uid) || isAdminOrBureaucrat());
+      allow list: if isVerified() && (resource.data.uid == request.auth.uid || isAdminOrBureaucrat());
       allow create: if isValidId(uid) && isVerified() && isOwner(uid)
         && isValidPrivateUser(incoming(), uid)
         && incoming().email == request.auth.token.get('email', '');
@@ -525,8 +525,8 @@ service cloud.firestore {
       allow delete: if isValidId(uid) && isAdmin();
 
       match /desktopIcons/{iconId} {
-        allow get: if isValidId(uid) && isValidId(iconId) && (isOwner(uid) || isAdmin());
-        allow list: if isOwner(uid) || isAdmin();
+        allow get: if isValidId(uid) && isValidId(iconId) && isVerified() && (isOwner(uid) || isAdmin());
+        allow list: if isVerified() && (isOwner(uid) || isAdmin());
         allow create: if isValidId(uid) && isValidId(iconId) && isVerified() && (isOwner(uid) || isAdmin())
           && isValidDesktopIcon(incoming(), iconId);
         allow update: if isValidId(uid) && isValidId(iconId) && isVerified() && (isOwner(uid) || isAdmin())
@@ -541,12 +541,12 @@ service cloud.firestore {
     // Wiki Pages
     // ------------------------------------------------------------------
     match /pages/{pageId} {
-      allow get: if isValidId(pageId) && isSignedIn() && (
+      allow get: if isValidId(pageId) && isVerified() && (
         existing().status in ['published', 'protected', 'archived'] ||
         existing().authorId == request.auth.uid ||
         isAdmin()
       );
-      allow list: if isSignedIn() && (
+      allow list: if isVerified() && (
         resource.data.status in ['published', 'protected', 'archived'] ||
         resource.data.authorId == request.auth.uid ||
         isAdmin()
@@ -641,9 +641,9 @@ service cloud.firestore {
 
       // Revisions (Immutable History; Master Gate + revisionCount sync)
       match /revisions/{revisionId} {
-        allow get: if isValidId(pageId) && isValidId(revisionId) && isSignedIn()
+        allow get: if isValidId(pageId) && isValidId(revisionId) && isVerified()
           && pageExistsAndReadableForSub(pageId);
-        allow list: if isSignedIn() && pageExistsAndReadableForSub(pageId);
+        allow list: if isVerified() && pageExistsAndReadableForSub(pageId);
         allow create: if isValidId(pageId) && isValidId(revisionId) && isActiveEditor()
           && isValidPageRevision(incoming(), pageId)
           && existsAfter(/databases/$(database)/documents/pages/$(pageId))
@@ -660,9 +660,9 @@ service cloud.firestore {
 
       // Discussions (Talk Tab; Master Gate)
       match /discussions/{commentId} {
-        allow get: if isValidId(pageId) && isValidId(commentId) && isSignedIn()
+        allow get: if isValidId(pageId) && isValidId(commentId) && isVerified()
           && pageExistsAndReadableForSub(pageId);
-        allow list: if isSignedIn() && pageExistsAndReadableForSub(pageId);
+        allow list: if isVerified() && pageExistsAndReadableForSub(pageId);
         allow create: if isValidId(pageId) && isValidId(commentId) && isActiveEditor()
           && isValidDiscussion(incoming(), pageId)
           && incoming().authorId == request.auth.uid
@@ -682,8 +682,8 @@ service cloud.firestore {
 
       // Votes (Wikidot +1 / -1; Master Gate)
       match /votes/{voterUid} {
-        allow get: if isValidId(pageId) && isValidId(voterUid) && isSignedIn() && (isOwner(voterUid) || isAdmin());
-        allow list: if isSignedIn() && (resource.data.voterId == request.auth.uid || isAdmin());
+        allow get: if isValidId(pageId) && isValidId(voterUid) && isVerified() && (isOwner(voterUid) || isAdmin());
+        allow list: if isVerified() && (resource.data.voterId == request.auth.uid || isAdmin());
         allow create: if isValidId(pageId) && isValidId(voterUid) && isActiveEditor() && isOwner(voterUid)
           && isValidVote(incoming(), pageId, voterUid)
           && exists(/databases/$(database)/documents/pages/$(pageId))
@@ -701,12 +701,12 @@ service cloud.firestore {
     // Recent Changes Feed
     // ------------------------------------------------------------------
     match /recentChanges/{changeId} {
-      allow get: if isValidId(changeId) && isSignedIn() && (
+      allow get: if isValidId(changeId) && isVerified() && (
         existing().pageStatus in ['published', 'protected', 'archived'] ||
         existing().editorId == request.auth.uid ||
         isAdmin()
       );
-      allow list: if isSignedIn() && (
+      allow list: if isVerified() && (
         resource.data.pageStatus in ['published', 'protected', 'archived'] ||
         resource.data.editorId == request.auth.uid ||
         isAdmin()
@@ -719,8 +719,14 @@ service cloud.firestore {
         && (!('patrolledBy' in incoming()) || incoming().patrolledBy == '')
         && (!('patrolledAt' in incoming()) || incoming().patrolledAt == null)
         && (
-          exists(/databases/$(database)/documents/pages/$(incoming().pageId)) ||
-          existsAfter(/databases/$(database)/documents/pages/$(incoming().pageId))
+          (existsAfter(/databases/$(database)/documents/pages/$(incoming().pageId))
+            && (isAdmin()
+              || getAfter(/databases/$(database)/documents/pages/$(incoming().pageId)).data.status in ['published', 'protected', 'archived']
+              || getAfter(/databases/$(database)/documents/pages/$(incoming().pageId)).data.authorId == request.auth.uid))
+          || (exists(/databases/$(database)/documents/pages/$(incoming().pageId))
+            && (isAdmin()
+              || get(/databases/$(database)/documents/pages/$(incoming().pageId)).data.status in ['published', 'protected', 'archived']
+              || get(/databases/$(database)/documents/pages/$(incoming().pageId)).data.authorId == request.auth.uid))
         );
       allow update: if isValidId(changeId) && isAdminOrBureaucrat()
         && isValidRecentChange(incoming())
@@ -750,10 +756,10 @@ service cloud.firestore {
     // Notifications (Scoped to Recipient; Anti-Spoofing & Anti-Spam)
     // ------------------------------------------------------------------
     match /notifications/{notificationId} {
-      allow get: if isValidId(notificationId) && isSignedIn() && (
+      allow get: if isValidId(notificationId) && isVerified() && (
         existing().recipientId == request.auth.uid || isAdmin() || isPromotedAdmin()
       );
-      allow list: if isSignedIn() && (
+      allow list: if isVerified() && (
         resource.data.recipientId == request.auth.uid || isAdmin() || isPromotedAdmin()
       );
       allow create: if isValidId(notificationId) && isActiveEditor()
@@ -792,7 +798,7 @@ service cloud.firestore {
     // Seed Bootstrap Marker
     // ------------------------------------------------------------------
     match /seedMeta/{docId} {
-      allow get: if isValidId(docId) && isSignedIn();
+      allow get: if isValidId(docId) && isVerified();
       allow list: if isAdminOrBureaucrat();
       allow create: if isValidId(docId)
         && isValidSeedMeta(incoming())
@@ -808,8 +814,8 @@ service cloud.firestore {
     // Extensions (Editable Application Files under sistema/extensões/extensões)
     // ------------------------------------------------------------------
     match /extensions/{extId} {
-      allow get: if isValidId(extId) && isSignedIn();
-      allow list: if isSignedIn() && resource.data.fileType == 'application';
+      allow get: if isValidId(extId) && isVerified();
+      allow list: if isVerified() && resource.data.fileType == 'application';
       allow create: if isValidId(extId) && isAdminOrBureaucrat()
         && isValidExtensionApp(incoming(), extId)
         && incoming().authorId == request.auth.uid
@@ -853,10 +859,10 @@ service cloud.firestore {
     // Wiki Templates / Predefinições (Enabled readable by signed-in; full access for Admins & Bureaucrats)
     // ------------------------------------------------------------------
     match /wikiTemplates/{templateId} {
-      allow get: if isValidId(templateId) && isSignedIn() && (
+      allow get: if isValidId(templateId) && isVerified() && (
         existing().enabled == true || isAdminOrBureaucrat()
       );
-      allow list: if isAdminOrBureaucrat() || (isSignedIn() && resource.data.enabled == true);
+      allow list: if isAdminOrBureaucrat() || (isVerified() && resource.data.enabled == true);
       allow create: if isValidId(templateId) && isAdminOrBureaucrat()
         && isValidWikiTemplate(incoming(), templateId)
         && incoming().authorId == request.auth.uid
@@ -895,12 +901,12 @@ service cloud.firestore {
     // Wiki Images (Exported wazzima-paint-json/v1 JSON assets)
     // ------------------------------------------------------------------
     match /wikiImages/{imageId} {
-      allow get: if isValidId(imageId) && isSignedIn() && (
+      allow get: if isValidId(imageId) && isVerified() && (
         existing().published == true ||
         existing().authorId == request.auth.uid ||
         isAdminOrBureaucrat()
       );
-      allow list: if isSignedIn() && (
+      allow list: if isVerified() && (
         resource.data.published == true ||
         resource.data.authorId == request.auth.uid ||
         isAdminOrBureaucrat()

@@ -178,28 +178,30 @@ export function GlobalSearchPopup({
       });
     }
 
-    // 3. System JSON config text files
-    const configFiles = [
-      {
-        name: 'firebase-config-resumo.json',
-        desc: 'Configuração lógica do banco Firestore',
-      },
-      {
-        name: 'manifesto-wiki.json',
-        desc: 'Manifesto de módulos ativos da plataforma desktop',
-      },
-    ];
-    for (const cf of configFiles) {
-      items.push({
-        id: `json-${cf.name}`,
-        category: 'arquivos',
-        title: cf.name,
-        subtitle: `sistema/config/${cf.name} · ${cf.desc}`,
-        typeLabel: 'Arquivo de Texto (.json)',
-        keywords: `${cf.name} ${cf.desc} sistema config json texto`.toLowerCase(),
-        icon: 'json',
-        onSelect: () => launch('filebrowser', { initialPath: 'sistema/config' }),
-      });
+    // 3. System JSON config text files (staff only)
+    if (canManageUsers) {
+      const configFiles = [
+        {
+          name: 'firebase-config-resumo.json',
+          desc: 'Configuração lógica do banco Firestore',
+        },
+        {
+          name: 'manifesto-wiki.json',
+          desc: 'Manifesto de módulos ativos da plataforma desktop',
+        },
+      ];
+      for (const cf of configFiles) {
+        items.push({
+          id: `json-${cf.name}`,
+          category: 'arquivos',
+          title: cf.name,
+          subtitle: `sistema/config/${cf.name} · ${cf.desc}`,
+          typeLabel: 'Arquivo de Texto (.json)',
+          keywords: `${cf.name} ${cf.desc} sistema config json texto`.toLowerCase(),
+          icon: 'json',
+          onSelect: () => launch('filebrowser', { initialPath: 'sistema/config' }),
+        });
+      }
     }
 
     // 4. Unified root navigation folders & Firestore collection folders
@@ -231,13 +233,17 @@ export function GlobalSearchPopup({
         desc: 'Local oficial das extensões editáveis do sistema',
         type: 'Pasta de Extensões',
       },
-      {
-        id: 'nav-firebase',
-        title: 'Banco Firebase',
-        path: 'firebase',
-        desc: 'Coleções como pastas e documentos como arquivos de texto (.json)',
-        type: 'Banco de Dados',
-      },
+      ...(canManageUsers
+        ? [
+            {
+              id: 'nav-firebase',
+              title: 'Banco Firebase',
+              path: 'firebase',
+              desc: 'Coleções como pastas e documentos como arquivos de texto (.json)',
+              type: 'Banco de Dados',
+            },
+          ]
+        : []),
       {
         id: 'nav-indice',
         title: 'Categorias & Índice',
@@ -329,17 +335,20 @@ export function GlobalSearchPopup({
       });
     }
 
-    for (const col of ROOT_FIRESTORE_FOLDERS) {
-      items.push({
-        id: `col-${col.id}`,
-        category: 'arquivos',
-        title: `firebase/${col.label}`,
-        subtitle: col.description,
-        typeLabel: 'Pasta de Coleção (Firebase)',
-        keywords: `firebase ${col.id} ${col.label} ${col.description} colecao pasta json`.toLowerCase(),
-        icon: 'folder',
-        onSelect: () => launch('filebrowser', { initialPath: `firebase/${col.id}` }),
-      });
+    if (canManageUsers) {
+      for (const col of ROOT_FIRESTORE_FOLDERS) {
+        if (col.adminOnlyList && !canManageUsers) continue;
+        items.push({
+          id: `col-${col.id}`,
+          category: 'arquivos',
+          title: `firebase/${col.label}`,
+          subtitle: col.description,
+          typeLabel: 'Pasta de Coleção (Firebase)',
+          keywords: `firebase ${col.id} ${col.label} ${col.description} colecao pasta json`.toLowerCase(),
+          icon: 'folder',
+          onSelect: () => launch('filebrowser', { initialPath: `firebase/${col.id}` }),
+        });
+      }
     }
 
     // 4b. Built-in Wiki categories & subcategories (admin-only hidden from non-admins)
@@ -563,7 +572,7 @@ export function GlobalSearchPopup({
       const preferredIds = [
         'nav-raiz',
         'nav-sistema',
-        'nav-firebase',
+        ...(canManageUsers ? ['nav-firebase'] : []),
         'nav-indice',
         'nav-recent',
         'sys-properties',
