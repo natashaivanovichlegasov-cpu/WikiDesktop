@@ -75,6 +75,7 @@ import {
   DOC_TEMPLATES,
   DOC_TEXT_COLORS,
   exportDocAsHtml,
+  exportDocAsJson,
   exportDocAsMarkdown,
   exportDocAsText,
   exportDocAsWord,
@@ -916,7 +917,7 @@ export function DocsEditorWindow({
       <input
         ref={importInputRef}
         type="file"
-        accept=".html,.htm,.doc,.md,.markdown,.txt"
+        accept=".html,.htm,.doc,.md,.markdown,.txt,.json"
         className="hidden"
         onChange={handleImportFile}
       />
@@ -1093,6 +1094,18 @@ export function DocsEditorWindow({
                   >
                     <FileText className="h-3.5 w-3.5 text-emerald-500" />
                     Markdown (.md)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportDocAsJson(activeDoc);
+                      setExportMenuOpen(false);
+                      flash('ok', 'Exportado para JSON (.json).');
+                    }}
+                    className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <FileCode2 className="h-3.5 w-3.5 text-violet-500" />
+                    Dados JSON (.json)
                   </button>
                   <button
                     type="button"
@@ -1902,7 +1915,7 @@ export function DocsEditorWindow({
             </button>
             <button type="button" onClick={() => importInputRef.current?.click()} className={tbtn()}>
               <Upload className="h-3.5 w-3.5 text-emerald-600" />
-              Abrir arquivo (.doc/.html/.md/.txt)
+              Abrir arquivo (.doc/.html/.md/.txt/.json)
             </button>
             <button type="button" onClick={handleDuplicateDoc} className={tbtn()}>
               <Copy className="h-3.5 w-3.5" />
@@ -1939,6 +1952,17 @@ export function DocsEditorWindow({
               className={tbtn()}
             >
               HTML
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                exportDocAsJson(activeDoc);
+                flash('ok', 'Exportado para JSON (.json).');
+              }}
+              className={tbtn()}
+            >
+              <FileCode2 className="h-3.5 w-3.5 text-violet-500" />
+              JSON
             </button>
             <button
               type="button"

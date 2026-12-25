@@ -30,6 +30,7 @@ import {
   FileText,
   Layers,
   Calculator,
+  FileSpreadsheet,
 } from 'lucide-react';
 import type { DesktopShortcutDef, WikiImageAsset } from '../types/wiki';
 import { formatByteSize, WAZZIMA_PAINT_JSON_SCHEMA } from '../lib/paintProject';
@@ -91,11 +92,13 @@ const SHORTCUT_DESCRIPTIONS: Record<string, string> = {
   'docs-editor':
     'Abre o Editor de Texto completo estilo Microsoft Word e Google Docs, com faixas de opções, régua, tabelas, modelos, comentários, histórico de versões, localizar/substituir e exportação para Word (.doc), PDF, HTML, Markdown e TXT.',
   'aplicativos-folder':
-    'Abre a pasta Aplicativos contendo os editores de Texto (Word & Docs), Imagem (GIMP), MIDI (.mid) e Calculadora.',
+    'Abre a pasta Aplicativos contendo os editores de Texto (Word & Docs), Planilhas (Excel & Sheets), Imagem (GIMP), MIDI (.mid) e Calculadora.',
   'gimp-editor':
     'Abre o Editor de Imagem estilo GIMP com camadas, modos de mesclagem, pincéis, seleções, varinha mágica, filtros, ajustes de cor ao vivo e exportação PNG/JPEG/WebP.',
   calculator:
     'Abre a Calculadora estilo Windows com modos Padrão, Científica, Programador (64-bit), Cálculo de Data e 13 conversores de unidades.',
+  sheets:
+    'Abre o Editor de Planilhas estilo Excel e Google Planilhas com fórmulas PT/EN, múltiplas abas, gráficos e exportação CSV, Excel (.xls) e JSON.',
 };
 
 const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
@@ -108,6 +111,7 @@ const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
   gimp: 'Editor de Imagem (GIMP)',
   midi: 'Editor MIDI (.mid)',
   docs: 'Editor de Texto (Word & Docs)',
+  sheets: 'Editor de Planilhas (Excel & Sheets)',
   calculator: 'Calculadora',
   news: 'Central de Notícias Recentes',
   repos: 'Explorador de Repositórios Científicos',
@@ -143,6 +147,8 @@ function renderLargeIcon(kind: DesktopShortcutDef['icon']) {
       return <Music className="h-6 w-6 text-emerald-500" />;
     case 'fileText':
       return <FileText className="h-6 w-6 text-blue-500" />;
+    case 'spreadsheet':
+      return <FileSpreadsheet className="h-6 w-6 text-emerald-600" />;
     case 'calculator':
       return <Calculator className="h-6 w-6 text-sky-500" />;
     case 'newspaper':

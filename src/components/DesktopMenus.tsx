@@ -25,6 +25,7 @@ import {
   Music,
   Layers,
   Calculator,
+  FileSpreadsheet,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -226,6 +227,14 @@ export function DesktopMenus({
             >
               <FileText className="h-4 w-4 text-blue-500" />
               <span>Editor de Texto (Docs)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('sheets')}
+              className={itemClass}
+            >
+              <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+              <span>Editor de Planilhas (Sheets)</span>
             </button>
             <button
               type="button"
@@ -546,6 +555,14 @@ export function DesktopMenus({
             >
               <FileText className="h-4 w-4 text-blue-500" />
               <span>Editor de Texto (Docs)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('sheets')}
+              className={itemClass}
+            >
+              <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+              <span>Editor de Planilhas (Sheets)</span>
             </button>
             <button
               type="button"

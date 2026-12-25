@@ -659,6 +659,50 @@ export function exportDocAsMarkdown(doc: TextDocument): void {
 }
 
 /**
+ * Exports a rich structured JSON representation of the document (wazzima-docs-json/v1),
+ * including metadata, stats, outline headings, plain text, HTML, comments, and revisions.
+ */
+export function exportDocAsJson(doc: TextDocument): void {
+  const parser = new DOMParser();
+  const parsed = parser.parseFromString(doc.contentHtml, 'text/html');
+  const plainText = (parsed.body.textContent ?? '').replace(/\u00a0/g, ' ').trim();
+  const tables = Array.from(parsed.body.querySelectorAll('table')).map((tbl) =>
+    Array.from(tbl.querySelectorAll('tr')).map((tr) =>
+      Array.from(tr.querySelectorAll('th,td')).map((cell) => (cell.textContent ?? '').trim())
+    )
+  );
+  const payload = {
+    schema: 'wazzima-docs-json/v1',
+    exportedAt: new Date().toISOString(),
+    document: {
+      id: doc.id,
+      title: doc.title,
+      createdAt: doc.createdAt,
+      updatedAt: doc.updatedAt,
+      pageSize: doc.pageSize,
+      orientation: doc.orientation,
+      marginPreset: doc.marginPreset,
+      columns: doc.columns,
+      pageColor: doc.pageColor,
+      headerText: doc.headerText,
+      footerText: doc.footerText,
+      showPageNumbers: doc.showPageNumbers,
+      stats: computeDocStats(doc.contentHtml),
+      outline: extractDocOutline(doc.contentHtml),
+      tables,
+      plainText,
+      contentHtml: doc.contentHtml,
+      comments: doc.comments,
+      revisions: doc.revisions,
+    },
+  };
+  triggerDownload(
+    new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' }),
+    safeDocFilename(doc.title, 'json')
+  );
+}
+
+/**
  * Prints the document cleanly via a hidden iframe (no window.open popup blocker issues).
  */
 export function printDocument(doc: TextDocument): void {
@@ -720,6 +764,39 @@ export async function importDocFile(file: File): Promise<{ title: string; conten
   const ext = file.name.split('.').pop()?.toLowerCase() ?? 'txt';
   const baseTitle = file.name.replace(/\.[^.]+$/, '') || 'Documento importado';
 
+  if (ext === 'json') {
+    try {
+      const parsed = JSON.parse(raw) as {
+        schema?: string;
+        title?: string;
+        contentHtml?: string;
+        plainText?: string;
+        document?: { title?: string; contentHtml?: string; plainText?: string };
+      };
+      const docObj = parsed.document ?? parsed;
+      if (typeof docObj.contentHtml === 'string') {
+        return {
+          title: docObj.title || baseTitle,
+          contentHtml: sanitizeDocHtml(docObj.contentHtml),
+        };
+      }
+      if (typeof docObj.plainText === 'string') {
+        return {
+          title: docObj.title || baseTitle,
+          contentHtml: docObj.plainText
+            .split(/\r?\n/)
+            .map((line) => (line.trim() ? `<p>${escapeHtmlText(line)}</p>` : '<p><br></p>'))
+            .join(''),
+        };
+      }
+      return {
+        title: baseTitle,
+        contentHtml: `<pre><code>${escapeHtmlText(JSON.stringify(parsed, null, 2))}</code></pre>`,
+      };
+    } catch {
+      throw new Error('Arquivo JSON inválido.');
+    }
+  }
   if (ext === 'html' || ext === 'htm' || ext === 'doc') {
     return { title: baseTitle, contentHtml: sanitizeDocHtml(raw) };
   }

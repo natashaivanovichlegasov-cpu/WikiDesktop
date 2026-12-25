@@ -12,6 +12,7 @@ import {
   ClipboardPaste,
   ExternalLink,
   FilePlus,
+  FileSpreadsheet,
   FileText,
   FolderOpen,
   History,
@@ -875,6 +876,11 @@ export function buildContextMenuEntries(deps: ContextMenuBuilderDeps): ContextMe
     label: 'Editor de Texto (Docs)',
     icon: <FileText className="h-3.5 w-3.5 text-blue-500" />,
     onSelect: () => deps.onOpenWindow('docs'),
+  });
+  act({
+    label: 'Editor de Planilhas (Sheets)',
+    icon: <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />,
+    onSelect: () => deps.onOpenWindow('sheets'),
   });
   act({
     label: 'Calculadora',

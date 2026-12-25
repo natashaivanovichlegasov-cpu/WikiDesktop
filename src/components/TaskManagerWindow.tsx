@@ -32,6 +32,7 @@ import {
   Music,
   FileText,
   Calculator,
+  FileSpreadsheet,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -100,6 +101,7 @@ const WINDOW_KIND_LABELS: Record<WindowKind, string> = {
   gimp: 'Editor de Imagem (GIMP)',
   midi: 'Editor MIDI',
   docs: 'Editor de Texto',
+  sheets: 'Editor de Planilhas',
   calculator: 'Calculadora',
   news: 'Importador de Notícias',
   repos: 'Explorador Científico',
@@ -118,6 +120,7 @@ const WINDOW_BASE_WEIGHT_MB: Record<WindowKind, number> = {
   gimp: 14.2,
   midi: 9.8,
   docs: 8.6,
+  sheets: 10.2,
   calculator: 2.8,
   repos: 7.2,
   wiki: 6.4,
@@ -156,6 +159,8 @@ function renderWindowKindIcon(kind: WindowKind) {
       return <Music className="h-3.5 w-3.5 text-emerald-500" />;
     case 'docs':
       return <FileText className="h-3.5 w-3.5 text-blue-500" />;
+    case 'sheets':
+      return <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />;
     case 'calculator':
       return <Calculator className="h-3.5 w-3.5 text-sky-500" />;
     case 'news':

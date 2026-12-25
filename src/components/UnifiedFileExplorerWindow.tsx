@@ -55,6 +55,7 @@ import {
   Layers,
   Music,
   Calculator,
+  FileSpreadsheet,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -215,7 +216,7 @@ interface ExplorerEntry {
   namespaceKey?: WikiNamespace;
   sortModified?: number;
   sortMetric?: number;
-  externalAction?: 'wiki-home' | 'sandbox' | 'newpage' | 'app-docs' | 'app-gimp' | 'app-midi' | 'app-calc';
+  externalAction?: 'wiki-home' | 'sandbox' | 'newpage' | 'app-docs' | 'app-gimp' | 'app-midi' | 'app-calc' | 'app-sheets';
   jsonDoc?: JsonDocItem;
   virtualJsonText?: string;
   extension?: ExtensionApp;
@@ -702,9 +703,9 @@ export function UnifiedFileExplorerWindow({
           name: 'Aplicativos',
           kind: 'folder',
           typeLabel: 'Pasta de Aplicativos',
-          sizeLabel: '4 aplicativos',
+          sizeLabel: '5 aplicativos',
           modifiedLabel: 'Sistema',
-          description: 'Editores de Texto (Word & Docs), Imagem (GIMP), MIDI (.mid) e Calculadora',
+          description: 'Editores de Texto, Planilhas (Excel & Sheets), Imagem (GIMP), MIDI e Calculadora',
           targetPath: APPS_ROOT,
           icon: <FolderOpen className="h-4 w-4 text-violet-500" />,
         },
@@ -823,6 +824,17 @@ export function UnifiedFileExplorerWindow({
           description: 'Estúdio MIDI multifixas com Piano Roll, sintetizador avançado, sequenciador 16 passos e exportação .mp3/.wav.',
           externalAction: 'app-midi',
           icon: <Music className="h-4 w-4 text-emerald-500" />,
+        },
+        {
+          key: 'app-sheets-editor',
+          name: 'Editor de Planilhas (Excel & Sheets)',
+          kind: 'shortcut',
+          typeLabel: 'Aplicativo',
+          sizeLabel: '.xlsx/.xls · .csv · .json',
+          modifiedLabel: 'Editores',
+          description: 'Planilhas multi-aba com 30+ fórmulas PT/EN, formatação, ordenação, gráficos e exportação CSV, Excel (.xls) e JSON.',
+          externalAction: 'app-sheets',
+          icon: <FileSpreadsheet className="h-4 w-4 text-emerald-600" />,
         },
         {
           key: 'app-calculator',
@@ -1450,6 +1462,8 @@ export function UnifiedFileExplorerWindow({
         onOpenApp?.('midi');
       } else if (entry.externalAction === 'app-calc') {
         onOpenApp?.('calculator');
+      } else if (entry.externalAction === 'app-sheets') {
+        onOpenApp?.('sheets');
       }
       return;
     }

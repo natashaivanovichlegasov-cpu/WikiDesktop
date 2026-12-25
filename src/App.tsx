@@ -30,6 +30,7 @@ import {
   FileText,
   Layers,
   Calculator,
+  FileSpreadsheet,
 } from 'lucide-react';
 import {
   auth,
@@ -109,6 +110,7 @@ import { MidiEditorWindow } from './components/MidiEditorWindow';
 import { DocsEditorWindow } from './components/DocsEditorWindow';
 import { GimpEditorWindow } from './components/GimpEditorWindow';
 import { CalculatorWindow } from './components/CalculatorWindow';
+import { SheetsEditorWindow } from './components/SheetsEditorWindow';
 import { NewsImporterWindow } from './components/NewsImporterWindow';
 import { RepoExplorerWindow } from './components/RepoExplorerWindow';
 import { TaskManagerWindow } from './components/TaskManagerWindow';
@@ -147,6 +149,8 @@ function shortcutIcon(kind: DesktopShortcutDef['icon']) {
       return <Music className="h-6 w-6 text-emerald-300" />;
     case 'fileText':
       return <FileText className="h-6 w-6 text-blue-300" />;
+    case 'spreadsheet':
+      return <FileSpreadsheet className="h-6 w-6 text-emerald-300" />;
     case 'calculator':
       return <Calculator className="h-6 w-6 text-sky-300" />;
     case 'newspaper':
@@ -188,6 +192,8 @@ function windowIcon(kind: WindowKind) {
       return <Music className="h-3.5 w-3.5" />;
     case 'docs':
       return <FileText className="h-3.5 w-3.5" />;
+    case 'sheets':
+      return <FileSpreadsheet className="h-3.5 w-3.5" />;
     case 'calculator':
       return <Calculator className="h-3.5 w-3.5" />;
     case 'news':
@@ -717,6 +723,7 @@ function DesktopOSApp() {
           gimp: { title: 'Editor de Imagem (GIMP)', w: Math.min(1260, vw - 36), h: Math.min(780, vh - 32) },
           midi: { title: 'Editor MIDI (.mid)', w: Math.min(1200, vw - 48), h: Math.min(740, vh - 40) },
           docs: { title: 'Editor de Texto (Word & Docs)', w: Math.min(1240, vw - 40), h: Math.min(760, vh - 36) },
+          sheets: { title: 'Editor de Planilhas (Excel & Sheets)', w: Math.min(1240, vw - 40), h: Math.min(760, vh - 36) },
           calculator: { title: 'Calculadora', w: Math.min(680, vw - 60), h: Math.min(620, vh - 48) },
           news: { title: 'Notícias Recentes — Importador', w: Math.min(1040, vw - 80), h: Math.min(680, vh - 52) },
           repos: { title: 'Explorador Científico — Repositórios', w: Math.min(1120, vw - 64), h: Math.min(700, vh - 48) },
@@ -1356,6 +1363,12 @@ function DesktopOSApp() {
             {win.kind === 'docs' && (
               <DocsEditorWindow
                 authorName={publicUser?.displayName || user.displayName || user.email || 'Você'}
+                onDirtyChange={getDirtyCallback(win.id)}
+              />
+            )}
+
+            {win.kind === 'sheets' && (
+              <SheetsEditorWindow
                 onDirtyChange={getDirtyCallback(win.id)}
               />
             )}
