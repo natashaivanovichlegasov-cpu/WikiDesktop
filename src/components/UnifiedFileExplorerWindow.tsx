@@ -52,6 +52,8 @@ import {
   Link2,
   FolderX,
   AtSign,
+  Layers,
+  Music,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -62,6 +64,7 @@ import type {
   WallpaperId,
   WikiNamespace,
   WikiPage,
+  WindowKind,
 } from '../types/wiki';
 import { NAMESPACE_LABELS, STATUS_LABELS } from '../lib/wikitext';
 import { WALLPAPERS } from '../lib/assets';
@@ -115,6 +118,7 @@ const RECENT_ROOT = 'artigos-recentes';
 const SETTINGS_ROOT = 'configuracoes';
 const USER_ROOT = 'usuario';
 const CONTRIBUTORS_ROOT = 'contribuidores';
+const APPS_ROOT = 'aplicativos';
 
 const DEFAULT_SYSTEM_CONFIG_FILES = [
   {
@@ -189,6 +193,7 @@ const SEGMENT_LABELS: Record<string, string> = {
   notificacoes: 'Notificações',
   conta: 'Conta & Sessão',
   contribuidores: 'Contribuidores',
+  aplicativos: 'Aplicativos',
 };
 
 type EntryKind = 'folder' | 'text-json' | 'app-editable' | 'wiki-article' | 'shortcut';
@@ -209,7 +214,7 @@ interface ExplorerEntry {
   namespaceKey?: WikiNamespace;
   sortModified?: number;
   sortMetric?: number;
-  externalAction?: 'wiki-home' | 'sandbox' | 'newpage';
+  externalAction?: 'wiki-home' | 'sandbox' | 'newpage' | 'app-docs' | 'app-gimp' | 'app-midi';
   jsonDoc?: JsonDocItem;
   virtualJsonText?: string;
   extension?: ExtensionApp;
@@ -240,6 +245,7 @@ export interface UnifiedFileExplorerWindowProps {
     initialNamespace?: WikiNamespace;
   }) => void;
   onOpenSandbox: () => void;
+  onOpenApp?: (kind: WindowKind) => void;
   onOpenSystemProperties?: () => void;
   onChangeWallpaper: (wp: WallpaperId) => void;
   onChangeTheme: (theme: ThemeMode) => void;
@@ -269,6 +275,7 @@ export function UnifiedFileExplorerWindow({
   onOpenWikiPage,
   onOpenNewPage,
   onOpenSandbox,
+  onOpenApp,
   onOpenSystemProperties,
   onChangeWallpaper,
   onChangeTheme,
@@ -690,6 +697,17 @@ export function UnifiedFileExplorerWindow({
           icon: <History className="h-4 w-4 text-amber-500" />,
         },
         {
+          key: 'root-aplicativos',
+          name: 'Aplicativos',
+          kind: 'folder',
+          typeLabel: 'Pasta de Aplicativos',
+          sizeLabel: '3 editores',
+          modifiedLabel: 'Sistema',
+          description: 'Editores de Texto (Word & Docs), Imagem (GIMP) e MIDI (.mid)',
+          targetPath: APPS_ROOT,
+          icon: <FolderOpen className="h-4 w-4 text-violet-500" />,
+        },
+        {
           key: 'root-sistema',
           name: 'sistema',
           kind: 'folder',
@@ -765,6 +783,45 @@ export function UnifiedFileExplorerWindow({
           description: 'Abrir assistente para criar novo artigo, dossiê ou rascunho',
           externalAction: 'newpage',
           icon: <FilePlus className="h-4 w-4 text-emerald-500" />,
+        },
+      ];
+    }
+
+    // 1b. APLICATIVOS FOLDER
+    if (currentPath === APPS_ROOT) {
+      return [
+        {
+          key: 'app-docs-editor',
+          name: 'Editor de Texto (Word & Docs)',
+          kind: 'shortcut',
+          typeLabel: 'Aplicativo',
+          sizeLabel: '.doc · .pdf · .md',
+          modifiedLabel: 'Editores',
+          description: 'Processador de texto completo com faixas, tabelas, modelos, comentários, histórico e exportação .doc/PDF.',
+          externalAction: 'app-docs',
+          icon: <FileText className="h-4 w-4 text-blue-500" />,
+        },
+        {
+          key: 'app-gimp-editor',
+          name: 'Editor de Imagem (GIMP)',
+          kind: 'shortcut',
+          typeLabel: 'Aplicativo',
+          sizeLabel: 'PNG · JPG · WebP',
+          modifiedLabel: 'Editores',
+          description: 'Editor gráfico estilo GIMP com camadas, 16 modos de mesclagem, pincéis, seleções, filtros, ajustes ao vivo e histograma.',
+          externalAction: 'app-gimp',
+          icon: <Layers className="h-4 w-4 text-violet-500" />,
+        },
+        {
+          key: 'app-midi-editor',
+          name: 'Editor MIDI (.mid)',
+          kind: 'shortcut',
+          typeLabel: 'Aplicativo',
+          sizeLabel: '.mid · .mp3 · .wav',
+          modifiedLabel: 'Editores',
+          description: 'Estúdio MIDI multifixas com Piano Roll, sintetizador avançado, sequenciador 16 passos e exportação .mp3/.wav.',
+          externalAction: 'app-midi',
+          icon: <Music className="h-4 w-4 text-emerald-500" />,
         },
       ];
     }
@@ -1289,6 +1346,10 @@ export function UnifiedFileExplorerWindow({
       navigateTo(`${INDICE_ROOT}/verificadas`);
       return;
     }
+    if (lower === 'aplicativos' || lower === 'apps') {
+      navigateTo(APPS_ROOT);
+      return;
+    }
     navigateTo(cleaned);
   };
 
@@ -1369,6 +1430,12 @@ export function UnifiedFileExplorerWindow({
         onOpenSandbox();
       } else if (entry.externalAction === 'newpage') {
         onOpenNewPage();
+      } else if (entry.externalAction === 'app-docs') {
+        onOpenApp?.('docs');
+      } else if (entry.externalAction === 'app-gimp') {
+        onOpenApp?.('gimp');
+      } else if (entry.externalAction === 'app-midi') {
+        onOpenApp?.('midi');
       }
       return;
     }
@@ -1892,6 +1959,9 @@ export function UnifiedFileExplorerWindow({
 
       {/* Sistema -> extensões -> extensões */}
       <div className="my-2 h-px bg-slate-200 dark:bg-slate-800" />
+      <div className="mb-1 pl-4">
+        {navBtn('Aplicativos', APPS_ROOT, <FolderOpen className="h-3.5 w-3.5 shrink-0 text-violet-500" />)}
+      </div>
       <div className="flex items-center">
         <button
           type="button"

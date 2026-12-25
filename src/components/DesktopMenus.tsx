@@ -23,6 +23,7 @@ import {
   AtSign,
   Eye,
   Music,
+  Layers,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -192,6 +193,22 @@ export function DesktopMenus({
             >
               <ImageIcon className="h-4 w-4 text-sky-500" />
               <span>Editor de Imagens (JSON)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('filebrowser', { initialPath: 'aplicativos' })}
+              className={itemClass}
+            >
+              <FolderOpen className="h-4 w-4 text-amber-500" />
+              <span>Pasta Aplicativos</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('gimp')}
+              className={itemClass}
+            >
+              <Layers className="h-4 w-4 text-violet-500" />
+              <span>Editor de Imagem (GIMP)</span>
             </button>
             <button
               type="button"
@@ -488,6 +505,22 @@ export function DesktopMenus({
             >
               <ImageIcon className="h-4 w-4 text-cyan-500" />
               <span>Editor de Imagens (JSON)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('filebrowser', { initialPath: 'aplicativos' })}
+              className={itemClass}
+            >
+              <FolderOpen className="h-4 w-4 text-amber-500" />
+              <span>Pasta Aplicativos</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('gimp')}
+              className={itemClass}
+            >
+              <Layers className="h-4 w-4 text-violet-500" />
+              <span>Editor de Imagem (GIMP)</span>
             </button>
             <button
               type="button"

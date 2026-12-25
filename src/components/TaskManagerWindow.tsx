@@ -96,6 +96,7 @@ const WINDOW_KIND_LABELS: Record<WindowKind, string> = {
   contributors: 'Contribuidores',
   sandbox: 'Laboratório Wikitext',
   paint: 'Editor de Imagens',
+  gimp: 'Editor de Imagem (GIMP)',
   midi: 'Editor MIDI',
   docs: 'Editor de Texto',
   news: 'Importador de Notícias',
@@ -112,6 +113,7 @@ const WINDOW_KIND_LABELS: Record<WindowKind, string> = {
 
 const WINDOW_BASE_WEIGHT_MB: Record<WindowKind, number> = {
   paint: 10.5,
+  gimp: 14.2,
   midi: 9.8,
   docs: 8.6,
   repos: 7.2,
@@ -145,6 +147,8 @@ function renderWindowKindIcon(kind: WindowKind) {
       return <Code2 className="h-3.5 w-3.5 text-cyan-500" />;
     case 'paint':
       return <ImageIcon className="h-3.5 w-3.5 text-sky-400" />;
+    case 'gimp':
+      return <Layers className="h-3.5 w-3.5 text-violet-400" />;
     case 'midi':
       return <Music className="h-3.5 w-3.5 text-emerald-500" />;
     case 'docs':

@@ -28,6 +28,7 @@ import {
   Activity,
   Music,
   FileText,
+  Layers,
 } from 'lucide-react';
 import {
   auth,
@@ -105,6 +106,7 @@ import { UserManagementWindow } from './components/UserManagementWindow';
 import { PaintEditorWindow } from './components/PaintEditorWindow';
 import { MidiEditorWindow } from './components/MidiEditorWindow';
 import { DocsEditorWindow } from './components/DocsEditorWindow';
+import { GimpEditorWindow } from './components/GimpEditorWindow';
 import { NewsImporterWindow } from './components/NewsImporterWindow';
 import { RepoExplorerWindow } from './components/RepoExplorerWindow';
 import { TaskManagerWindow } from './components/TaskManagerWindow';
@@ -137,6 +139,8 @@ function shortcutIcon(kind: DesktopShortcutDef['icon']) {
       return <Code2 className="h-6 w-6 text-sky-200" />;
     case 'image':
       return <ImageIcon className="h-6 w-6 text-cyan-300" />;
+    case 'layers':
+      return <Layers className="h-6 w-6 text-violet-300" />;
     case 'music':
       return <Music className="h-6 w-6 text-emerald-300" />;
     case 'fileText':
@@ -174,6 +178,8 @@ function windowIcon(kind: WindowKind) {
       return <Code2 className="h-3.5 w-3.5" />;
     case 'paint':
       return <ImageIcon className="h-3.5 w-3.5" />;
+    case 'gimp':
+      return <Layers className="h-3.5 w-3.5" />;
     case 'midi':
       return <Music className="h-3.5 w-3.5" />;
     case 'docs':
@@ -702,6 +708,7 @@ function DesktopOSApp() {
           contributors: { title: 'Contribuidores', w: Math.min(680, vw - 120), h: Math.min(480, vh - 80) },
           sandbox: { title: 'Laboratório Wikitext', w: Math.min(920, vw - 100), h: Math.min(560, vh - 72) },
           paint: { title: 'Editor de Imagens (JSON)', w: Math.min(1120, vw - 64), h: Math.min(700, vh - 48) },
+          gimp: { title: 'Editor de Imagem (GIMP)', w: Math.min(1260, vw - 36), h: Math.min(780, vh - 32) },
           midi: { title: 'Editor MIDI (.mid)', w: Math.min(1200, vw - 48), h: Math.min(740, vh - 40) },
           docs: { title: 'Editor de Texto (Word & Docs)', w: Math.min(1240, vw - 40), h: Math.min(760, vh - 36) },
           news: { title: 'Notícias Recentes — Importador', w: Math.min(1040, vw - 80), h: Math.min(680, vh - 52) },
@@ -1327,6 +1334,12 @@ function DesktopOSApp() {
               />
             )}
 
+            {win.kind === 'gimp' && (
+              <GimpEditorWindow
+                onDirtyChange={getDirtyCallback(win.id)}
+              />
+            )}
+
             {win.kind === 'midi' && (
               <MidiEditorWindow
                 onDirtyChange={getDirtyCallback(win.id)}
@@ -1423,6 +1436,7 @@ function DesktopOSApp() {
                   })
                 }
                 onOpenSandbox={() => openWindow('sandbox')}
+                onOpenApp={(appKind) => openWindow(appKind)}
                 onOpenSystemProperties={() => openWindow('properties')}
                 onChangeWallpaper={(wpId) => void handleChangeWallpaper(wpId)}
                 onChangeTheme={(t) => void handleChangeTheme(t)}

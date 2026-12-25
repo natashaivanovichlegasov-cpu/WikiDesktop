@@ -28,6 +28,7 @@ import {
   FileJson,
   Music,
   FileText,
+  Layers,
 } from 'lucide-react';
 import type { DesktopShortcutDef, WikiImageAsset } from '../types/wiki';
 import { formatByteSize, WAZZIMA_PAINT_JSON_SCHEMA } from '../lib/paintProject';
@@ -88,6 +89,10 @@ const SHORTCUT_DESCRIPTIONS: Record<string, string> = {
     'Abre o Editor MIDI (.mid) com Piano Roll multifixas, sintetizador Web Audio integrado, kit de bateria GM, edição de velocidade, quantização, transposição, desfazer/refazer e importação/exportação de arquivos .mid.',
   'docs-editor':
     'Abre o Editor de Texto completo estilo Microsoft Word e Google Docs, com faixas de opções, régua, tabelas, modelos, comentários, histórico de versões, localizar/substituir e exportação para Word (.doc), PDF, HTML, Markdown e TXT.',
+  'aplicativos-folder':
+    'Abre a pasta Aplicativos contendo os editores de Texto (Word & Docs), Imagem (GIMP) e MIDI (.mid).',
+  'gimp-editor':
+    'Abre o Editor de Imagem estilo GIMP com camadas, modos de mesclagem, pincéis, seleções, varinha mágica, filtros, ajustes de cor ao vivo e exportação PNG/JPEG/WebP.',
 };
 
 const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
@@ -97,6 +102,7 @@ const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
   contributors: 'Diretório de Contribuidores',
   sandbox: 'Laboratório Wikitext',
   paint: 'Editor de Imagens (JSON)',
+  gimp: 'Editor de Imagem (GIMP)',
   midi: 'Editor MIDI (.mid)',
   docs: 'Editor de Texto (Word & Docs)',
   news: 'Central de Notícias Recentes',
@@ -127,6 +133,8 @@ function renderLargeIcon(kind: DesktopShortcutDef['icon']) {
       return <Code2 className="h-6 w-6 text-sky-400" />;
     case 'image':
       return <ImageIcon className="h-6 w-6 text-cyan-500" />;
+    case 'layers':
+      return <Layers className="h-6 w-6 text-violet-500" />;
     case 'music':
       return <Music className="h-6 w-6 text-emerald-500" />;
     case 'fileText':

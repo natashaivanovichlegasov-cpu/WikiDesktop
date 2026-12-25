@@ -856,6 +856,16 @@ export function buildContextMenuEntries(deps: ContextMenuBuilderDeps): ContextMe
     onSelect: () => deps.onOpenWindow('paint'),
   });
   act({
+    label: 'Pasta Aplicativos',
+    icon: <FolderOpen className="h-3.5 w-3.5 text-amber-500" />,
+    onSelect: () => deps.onOpenWindow('filebrowser', { initialPath: 'aplicativos' }),
+  });
+  act({
+    label: 'Editor de Imagem (GIMP)',
+    icon: <Layers className="h-3.5 w-3.5 text-violet-500" />,
+    onSelect: () => deps.onOpenWindow('gimp'),
+  });
+  act({
     label: 'Editor MIDI (.mid)',
     icon: <Music className="h-3.5 w-3.5 text-emerald-500" />,
     onSelect: () => deps.onOpenWindow('midi'),
