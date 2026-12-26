@@ -6,6 +6,7 @@
     --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
     --font-serif: "Source Serif 4", Georgia, serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    --cursor-blue-universal: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M4 2.5L4 19.2L8.4 14.9L11.5 21.5L14.2 20.2L11.1 13.7L17.4 13.7Z' fill='%232563eb' stroke='%23ffffff' stroke-width='1.7' stroke-linejoin='round'/%3E%3C/svg%3E") 4 2;
   }
 
   html,
@@ -17,7 +18,29 @@
     padding: 0;
     overflow: hidden;
     font-family: var(--font-sans);
+    cursor: var(--cursor-blue-universal), auto;
   }
+
+  a[href],
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  summary,
+  select:not(:disabled),
+  label[for],
+  input[type="button"]:not(:disabled),
+  input[type="submit"]:not(:disabled),
+  input[type="reset"]:not(:disabled),
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled),
+  input[type="range"]:not(:disabled),
+  input[type="color"]:not(:disabled) {
+    cursor: var(--cursor-blue-universal), pointer;
+  }
+}
+
+/* Override Tailwind's .cursor-pointer utility with the universal blue cursor */
+.cursor-pointer {
+  cursor: var(--cursor-blue-universal), pointer;
 }
 
 .font-serif-wiki {
