@@ -31,6 +31,9 @@ import {
   Layers,
   Calculator,
   FileSpreadsheet,
+  Presentation,
+  Shapes,
+  Sigma,
   Terminal,
 } from 'lucide-react';
 import {
@@ -141,6 +144,21 @@ const SheetsEditorWindow = lazy(() =>
     default: m.SheetsEditorWindow,
   }))
 );
+const ImpressEditorWindow = lazy(() =>
+  import('./components/ImpressEditorWindow').then((m) => ({
+    default: m.ImpressEditorWindow,
+  }))
+);
+const DrawEditorWindow = lazy(() =>
+  import('./components/DrawEditorWindow').then((m) => ({
+    default: m.DrawEditorWindow,
+  }))
+);
+const MathEditorWindow = lazy(() =>
+  import('./components/MathEditorWindow').then((m) => ({
+    default: m.MathEditorWindow,
+  }))
+);
 const RepoExplorerWindow = lazy(() =>
   import('./components/RepoExplorerWindow').then((m) => ({
     default: m.RepoExplorerWindow,
@@ -237,6 +255,12 @@ function windowIcon(kind: WindowKind) {
       return <FileText className="h-3.5 w-3.5" />;
     case 'sheets':
       return <FileSpreadsheet className="h-3.5 w-3.5" />;
+    case 'impress':
+      return <Presentation className="h-3.5 w-3.5" />;
+    case 'draw':
+      return <Shapes className="h-3.5 w-3.5" />;
+    case 'math':
+      return <Sigma className="h-3.5 w-3.5" />;
     case 'calculator':
       return <Calculator className="h-3.5 w-3.5" />;
     case 'news':
@@ -672,6 +696,9 @@ function DesktopOSApp() {
       const unifiedAppKinds: ReadonlySet<WindowKind> = new Set<WindowKind>([
         'docs',
         'sheets',
+        'impress',
+        'draw',
+        'math',
         'gimp',
         'paint',
         'midi',
@@ -812,8 +839,11 @@ function DesktopOSApp() {
           paint: { title: 'Editor de Imagens (JSON)', w: Math.min(1120, vw - 64), h: Math.min(700, vh - 48) },
           gimp: { title: 'Editor de Imagem (GIMP)', w: Math.min(1260, vw - 36), h: Math.min(780, vh - 32) },
           midi: { title: 'Editor MIDI (.mid)', w: Math.min(1200, vw - 48), h: Math.min(740, vh - 40) },
-          docs: { title: 'Editor de Texto (Word & Docs)', w: Math.min(1240, vw - 40), h: Math.min(760, vh - 36) },
-          sheets: { title: 'Editor de Planilhas (Excel & Sheets)', w: Math.min(1240, vw - 40), h: Math.min(760, vh - 36) },
+          docs: { title: 'LibreOffice Writer — Editor de Texto', w: Math.min(1240, vw - 40), h: Math.min(760, vh - 36) },
+          sheets: { title: 'LibreOffice Calc — Planilhas', w: Math.min(1240, vw - 40), h: Math.min(760, vh - 36) },
+          impress: { title: 'LibreOffice Impress — Apresentações', w: Math.min(1240, vw - 40), h: Math.min(760, vh - 36) },
+          draw: { title: 'LibreOffice Draw — Diagramas', w: Math.min(1240, vw - 40), h: Math.min(760, vh - 36) },
+          math: { title: 'LibreOffice Math — Fórmulas', w: Math.min(1140, vw - 56), h: Math.min(700, vh - 44) },
           calculator: { title: 'Calculadora', w: Math.min(680, vw - 60), h: Math.min(620, vh - 48) },
           news: { title: 'Notícias Recentes — Importador', w: Math.min(1040, vw - 80), h: Math.min(680, vh - 52) },
           repos: { title: 'Explorador Científico — Repositórios', w: Math.min(1120, vw - 64), h: Math.min(700, vh - 48) },
@@ -1520,6 +1550,30 @@ function DesktopOSApp() {
             {win.kind === 'sheets' && (
               <Suspense fallback={<WindowChunkFallback label="Carregando Editor de Planilhas…" />}>
                 <SheetsEditorWindow
+                  onDirtyChange={getDirtyCallback(win.id)}
+                />
+              </Suspense>
+            )}
+
+            {win.kind === 'impress' && (
+              <Suspense fallback={<WindowChunkFallback label="Carregando LibreOffice Impress…" />}>
+                <ImpressEditorWindow
+                  onDirtyChange={getDirtyCallback(win.id)}
+                />
+              </Suspense>
+            )}
+
+            {win.kind === 'draw' && (
+              <Suspense fallback={<WindowChunkFallback label="Carregando LibreOffice Draw…" />}>
+                <DrawEditorWindow
+                  onDirtyChange={getDirtyCallback(win.id)}
+                />
+              </Suspense>
+            )}
+
+            {win.kind === 'math' && (
+              <Suspense fallback={<WindowChunkFallback label="Carregando LibreOffice Math…" />}>
+                <MathEditorWindow
                   onDirtyChange={getDirtyCallback(win.id)}
                 />
               </Suspense>

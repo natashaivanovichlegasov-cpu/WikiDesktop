@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   ChevronRight,
@@ -60,6 +60,9 @@ import {
   Library,
   Activity,
   ExternalLink,
+  Presentation,
+  Shapes,
+  Sigma,
   Terminal,
 } from 'lucide-react';
 import type {
@@ -134,6 +137,16 @@ import { RepoExplorerWindow } from './RepoExplorerWindow';
 import { TaskManagerWindow } from './TaskManagerWindow';
 import { ConsoleWindow } from './ConsoleWindow';
 
+const ImpressEditorWindow = lazy(() =>
+  import('./ImpressEditorWindow').then((m) => ({ default: m.ImpressEditorWindow }))
+);
+const DrawEditorWindow = lazy(() =>
+  import('./DrawEditorWindow').then((m) => ({ default: m.DrawEditorWindow }))
+);
+const MathEditorWindow = lazy(() =>
+  import('./MathEditorWindow').then((m) => ({ default: m.MathEditorWindow }))
+);
+
 const ROOT_PATH = 'raiz';
 const SYSTEM_ROOT = 'sistema';
 const SYSTEM_EXT_PARENT = 'sistema/extensões';
@@ -151,6 +164,9 @@ const ADMIN_ROOT = 'administracao';
 type EmbeddedAppId =
   | 'docs'
   | 'sheets'
+  | 'impress'
+  | 'draw'
+  | 'math'
   | 'gimp'
   | 'paint'
   | 'midi'
@@ -177,25 +193,58 @@ interface UnifiedAppDef {
 const UNIFIED_APPS: UnifiedAppDef[] = [
   {
     id: 'docs',
-    name: 'Editor de Texto (Word & Docs)',
-    shortName: 'Editor de Texto',
+    name: 'LibreOffice Writer (Texto & Docs)',
+    shortName: 'Writer (Texto)',
     group: 'editores',
     groupLabel: 'Editores',
-    sizeLabel: '.doc · .pdf · .json',
+    sizeLabel: '.fodt · .doc · .pdf',
     description:
-      'Processador de texto completo com faixas, tabelas, modelos, comentários, histórico e exportação .doc/PDF/JSON.',
+      'Processador de texto com Sumário automático, notas de rodapé, marcas ¶, marca d\'água, Flesch pt-BR e exportação .fodt/.doc/PDF.',
     icon: <FileText className="h-4 w-4 text-blue-500" />,
   },
   {
     id: 'sheets',
-    name: 'Editor de Planilhas (Excel & Sheets)',
-    shortName: 'Planilhas',
+    name: 'LibreOffice Calc (Planilhas)',
+    shortName: 'Calc (Planilhas)',
     group: 'editores',
     groupLabel: 'Editores',
     sizeLabel: '.xls · .csv · .json',
     description:
       'Planilhas multi-aba com 30+ fórmulas PT/EN, formatação, ordenação, gráficos e exportação CSV, Excel (.xls) e JSON.',
     icon: <FileSpreadsheet className="h-4 w-4 text-emerald-600" />,
+  },
+  {
+    id: 'impress',
+    name: 'LibreOffice Impress (Apresentações)',
+    shortName: 'Impress (Slides)',
+    group: 'editores',
+    groupLabel: 'Editores',
+    sizeLabel: '.fodp · .html · PDF',
+    description:
+      'Editor de slides com temas, layouts, notas do apresentador, modo apresentação tela cheia e exportação .fodp/HTML.',
+    icon: <Presentation className="h-4 w-4 text-orange-600" />,
+  },
+  {
+    id: 'draw',
+    name: 'LibreOffice Draw (Diagramas)',
+    shortName: 'Draw (Diagramas)',
+    group: 'editores',
+    groupLabel: 'Editores',
+    sizeLabel: '.fodg · .svg · .png',
+    description:
+      'Editor vetorial de fluxogramas e diagramas com formas, setas, camadas, grade magnética e exportação SVG/PNG/FODG.',
+    icon: <Shapes className="h-4 w-4 text-amber-500" />,
+  },
+  {
+    id: 'math',
+    name: 'LibreOffice Math (Fórmulas)',
+    shortName: 'Math (Fórmulas)',
+    group: 'editores',
+    groupLabel: 'Editores',
+    sizeLabel: '.fodf · .mml · JSON',
+    description:
+      'Editor de equações científicas em sintaxe StarMath com renderização MathML nativa, paleta de símbolos e biblioteca salva.',
+    icon: <Sigma className="h-4 w-4 text-rose-500" />,
   },
   {
     id: 'gimp',
@@ -1694,12 +1743,29 @@ export function UnifiedFileExplorerWindow({
     }
     const appAliases: Record<string, EmbeddedAppId> = {
       docs: 'docs',
+      writer: 'docs',
       texto: 'docs',
       word: 'docs',
       sheets: 'sheets',
+      calc_sheet: 'sheets',
       planilha: 'sheets',
       planilhas: 'sheets',
       excel: 'sheets',
+      impress: 'impress',
+      slides: 'impress',
+      apresentacao: 'impress',
+      'apresentação': 'impress',
+      draw: 'draw',
+      diagrama: 'draw',
+      diagramas: 'draw',
+      fluxograma: 'draw',
+      math: 'math',
+      formula: 'math',
+      formulas: 'math',
+      'fórmula': 'math',
+      'fórmulas': 'math',
+      equacao: 'math',
+      'equação': 'math',
       gimp: 'gimp',
       imagem: 'gimp',
       paint: 'paint',
@@ -3622,6 +3688,39 @@ export function UnifiedFileExplorerWindow({
             )}
             {activeEmbeddedAppId === 'sheets' && (
               <SheetsEditorWindow onDirtyChange={handleEmbeddedDirty} />
+            )}
+            {activeEmbeddedAppId === 'impress' && (
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center text-xs text-slate-500">
+                    Carregando LibreOffice Impress…
+                  </div>
+                }
+              >
+                <ImpressEditorWindow onDirtyChange={handleEmbeddedDirty} />
+              </Suspense>
+            )}
+            {activeEmbeddedAppId === 'draw' && (
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center text-xs text-slate-500">
+                    Carregando LibreOffice Draw…
+                  </div>
+                }
+              >
+                <DrawEditorWindow onDirtyChange={handleEmbeddedDirty} />
+              </Suspense>
+            )}
+            {activeEmbeddedAppId === 'math' && (
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center text-xs text-slate-500">
+                    Carregando LibreOffice Math…
+                  </div>
+                }
+              >
+                <MathEditorWindow onDirtyChange={handleEmbeddedDirty} />
+              </Suspense>
             )}
             {activeEmbeddedAppId === 'gimp' && (
               <GimpEditorWindow onDirtyChange={handleEmbeddedDirty} />

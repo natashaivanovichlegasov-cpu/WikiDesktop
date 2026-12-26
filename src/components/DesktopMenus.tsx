@@ -26,6 +26,9 @@ import {
   Layers,
   Calculator,
   FileSpreadsheet,
+  Presentation,
+  Shapes,
+  Sigma,
   Terminal,
 } from 'lucide-react';
 import type {
@@ -227,7 +230,7 @@ export function DesktopMenus({
               className={itemClass}
             >
               <FileText className="h-4 w-4 text-blue-500" />
-              <span>Editor de Texto (Docs)</span>
+              <span>Writer (Texto & Docs)</span>
             </button>
             <button
               type="button"
@@ -235,7 +238,31 @@ export function DesktopMenus({
               className={itemClass}
             >
               <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-              <span>Editor de Planilhas (Sheets)</span>
+              <span>Calc (Planilhas)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('impress')}
+              className={itemClass}
+            >
+              <Presentation className="h-4 w-4 text-orange-500" />
+              <span>Impress (Apresentações)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('draw')}
+              className={itemClass}
+            >
+              <Shapes className="h-4 w-4 text-amber-500" />
+              <span>Draw (Diagramas)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('math')}
+              className={itemClass}
+            >
+              <Sigma className="h-4 w-4 text-rose-500" />
+              <span>Math (Fórmulas)</span>
             </button>
             <button
               type="button"
@@ -567,7 +594,7 @@ export function DesktopMenus({
               className={itemClass}
             >
               <FileText className="h-4 w-4 text-blue-500" />
-              <span>Editor de Texto (Docs)</span>
+              <span>Writer (Texto & Docs)</span>
             </button>
             <button
               type="button"
@@ -575,7 +602,31 @@ export function DesktopMenus({
               className={itemClass}
             >
               <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-              <span>Editor de Planilhas (Sheets)</span>
+              <span>Calc (Planilhas)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('impress')}
+              className={itemClass}
+            >
+              <Presentation className="h-4 w-4 text-orange-500" />
+              <span>Impress (Apresentações)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('draw')}
+              className={itemClass}
+            >
+              <Shapes className="h-4 w-4 text-amber-500" />
+              <span>Draw (Diagramas)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('math')}
+              className={itemClass}
+            >
+              <Sigma className="h-4 w-4 text-rose-500" />
+              <span>Math (Fórmulas)</span>
             </button>
             <button
               type="button"

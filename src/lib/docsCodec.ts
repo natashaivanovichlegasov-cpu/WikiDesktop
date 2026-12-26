@@ -43,8 +43,22 @@ export interface TextDocument {
   starred: boolean;
   pageColor: string;
   columns: 1 | 2;
+  watermarkText?: string;
+  showPageBorder?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface DocReadabilityStats extends DocStats {
+  sentences: number;
+  syllables: number;
+  fleschPtBr: number;
+  fleschLevel: string;
+  headingsCount: number;
+  tablesCount: number;
+  imagesCount: number;
+  linksCount: number;
+  footnotesCount: number;
 }
 
 export interface DocStats {
@@ -401,6 +415,8 @@ export function createDocumentFromTemplate(tpl: DocTemplateDef = DOC_TEMPLATES[0
     starred: false,
     pageColor: '#ffffff',
     columns: 1,
+    watermarkText: '',
+    showPageBorder: false,
     createdAt: now,
     updatedAt: now,
   };
@@ -495,6 +511,8 @@ export function loadStoredDocs(): TextDocument[] {
         starred: Boolean(d.starred),
         pageColor: typeof d.pageColor === 'string' ? d.pageColor : '#ffffff',
         columns: d.columns === 2 ? 2 : 1,
+        watermarkText: typeof d.watermarkText === 'string' ? d.watermarkText : '',
+        showPageBorder: Boolean(d.showPageBorder),
       }));
   } catch {
     return [];
@@ -548,6 +566,95 @@ function escapeHtmlText(str: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function escapeXml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function estimateSyllablesPtBr(word: string): number {
+  const cleaned = word
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z]/g, '');
+  if (!cleaned) return 0;
+  if (cleaned.length <= 3) return 1;
+  const groups = cleaned.match(/[aeiou]+/g);
+  return Math.max(1, groups ? groups.length : 1);
+}
+
+/**
+ * Computes extended LibreOffice Writer-style statistics including
+ * Flesch Reading Ease adapted for Brazilian Portuguese (Martins et al.).
+ */
+export function computeReadabilityPtBr(html: string): DocReadabilityStats {
+  const base = computeDocStats(html);
+  const tmp = document.createElement('div');
+  tmp.innerHTML = html;
+  const text = (tmp.innerText || tmp.textContent || '').replace(/\u00a0/g, ' ').trim();
+  const sentences = text
+    ? Math.max(1, text.split(/[.!?]+(?:\s|$)/).filter((s) => s.trim().length > 0).length)
+    : 0;
+  const tokens = text ? text.split(/\s+/).filter(Boolean) : [];
+  const syllables = tokens.reduce((sum, tok) => sum + estimateSyllablesPtBr(tok), 0);
+  const fleschRaw =
+    base.words > 0 && sentences > 0
+      ? 248.835 - 1.015 * (base.words / sentences) - 84.6 * (syllables / base.words)
+      : 0;
+  const fleschPtBr = base.words > 0 ? Math.max(0, Math.min(100, Math.round(fleschRaw))) : 0;
+  let fleschLevel = 'Sem texto suficiente';
+  if (base.words >= 5) {
+    if (fleschPtBr >= 75) fleschLevel = 'Muito fácil';
+    else if (fleschPtBr >= 50) fleschLevel = 'Fácil / Adequado';
+    else if (fleschPtBr >= 25) fleschLevel = 'Moderadamente difícil';
+    else fleschLevel = 'Técnico / Difícil';
+  }
+  return {
+    ...base,
+    sentences,
+    syllables,
+    fleschPtBr,
+    fleschLevel,
+    headingsCount: tmp.querySelectorAll('h1, h2, h3, h4').length,
+    tablesCount: tmp.querySelectorAll('table').length,
+    imagesCount: tmp.querySelectorAll('img').length,
+    linksCount: tmp.querySelectorAll('a[href]').length,
+    footnotesCount: tmp.querySelectorAll('aside[data-footnote="true"], .doc-footnote').length,
+  };
+}
+
+/**
+ * Generates an automatic Table of Contents (Sumário) HTML block from H1-H4 headings.
+ */
+export function buildTocHtml(contentHtml: string): string {
+  const outline = extractDocOutline(contentHtml);
+  if (outline.length === 0) {
+    return (
+      '<div class="doc-toc" style="border:1px solid #cbd5e1;background:#f8fafc;padding:12px 16px;margin:12px 0;border-radius:4px;">' +
+      '<p style="margin:0 0 6px;font-weight:bold;font-size:11pt;color:#1e3a8a;">Sumário</p>' +
+      '<p style="margin:0;color:#64748b;font-size:9.5pt;"><em>Adicione títulos (Título 1 a 4) ao documento e insira o sumário novamente.</em></p>' +
+      '</div><p><br></p>'
+    );
+  }
+  const items = outline
+    .map((item, idx) => {
+      const indent = (item.level - 1) * 16;
+      const weight = item.level === 1 ? '600' : '400';
+      return `<li style="margin:3px 0 3px ${indent}px;font-weight:${weight};color:#1e293b;list-style:none;">${idx + 1}. ${escapeHtmlText(item.text)}</li>`;
+    })
+    .join('');
+  return (
+    '<div class="doc-toc" style="border:1px solid #cbd5e1;background:#f8fafc;padding:12px 16px;margin:12px 0;border-radius:4px;">' +
+    '<p style="margin:0 0 8px;font-weight:bold;font-size:11.5pt;color:#1e3a8a;border-bottom:1px solid #e2e8f0;padding-bottom:4px;">Sumário</p>' +
+    `<ul style="margin:0;padding:0;font-size:10pt;">${items}</ul>` +
+    '</div><p><br></p>'
+  );
+}
+
 function buildStandaloneHtml(doc: TextDocument, forWord: boolean): string {
   const pageDef = DOC_PAGE_SIZES[doc.pageSize];
   const marginDef = DOC_MARGIN_PRESETS[doc.marginPreset];
@@ -558,15 +665,19 @@ function buildStandaloneHtml(doc: TextDocument, forWord: boolean): string {
   const footerBlock = doc.footerText
     ? `<div class="doc-footer">${escapeHtmlText(doc.footerText)}</div>`
     : '';
+  const watermarkBlock = doc.watermarkText?.trim()
+    ? `<div class="doc-watermark">${escapeHtmlText(doc.watermarkText.trim())}</div>`
+    : '';
   const wordNs = forWord
     ? ' xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40"'
     : '';
+  const borderCss = doc.showPageBorder ? 'border: 1.5px solid #475569; padding: 18px;' : '';
 
   return `<!DOCTYPE html><html lang="pt-BR"${wordNs}><head><meta charset="utf-8"><title>${escapeHtmlText(
     doc.title
   )}</title><style>
 @page { size: ${pageCss}; margin: ${marginDef.cssMm}; }
-body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; background: ${doc.pageColor}; line-height: 1.5; font-size: 11pt; }
+body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; background: ${doc.pageColor}; line-height: 1.5; font-size: 11pt; position: relative; ${borderCss} }
 h1 { font-size: 20pt; margin: 14px 0 8px; }
 h2 { font-size: 15pt; margin: 12px 0 6px; color: #1e293b; }
 h3 { font-size: 12.5pt; margin: 10px 0 4px; color: #334155; }
@@ -579,12 +690,14 @@ img { max-width: 100%; height: auto; }
 .doc-body { ${doc.columns === 2 ? 'column-count: 2; column-gap: 28px;' : ''} }
 .doc-header { font-size: 9pt; color: #64748b; border-bottom: 1px solid #e2e8f0; padding-bottom: 6px; margin-bottom: 18px; }
 .doc-footer { font-size: 9pt; color: #64748b; border-top: 1px solid #e2e8f0; padding-top: 6px; margin-top: 24px; }
+.doc-watermark { position: fixed; top: 45%; left: 50%; transform: translate(-50%, -50%) rotate(-32deg); font-size: 54pt; font-weight: 700; letter-spacing: 0.14em; color: rgba(100,116,139,0.12); pointer-events: none; white-space: nowrap; z-index: 0; }
+.doc-footnote { border-top: 1px solid #cbd5e1; font-size: 9pt; color: #475569; margin-top: 14px; padding-top: 6px; }
 .doc-page-break { page-break-before: always; break-before: page; border: 0; margin: 0; }
 @media print {
   .doc-header { position: running(header); }
   body { background: #fff !important; }
 }
-</style></head><body>${headerBlock}<div class="doc-body">${doc.contentHtml}</div>${footerBlock}</body></html>`;
+</style></head><body>${watermarkBlock}${headerBlock}<div class="doc-body">${doc.contentHtml}</div>${footerBlock}</body></html>`;
 }
 
 function triggerDownload(blob: Blob, filename: string): void {
@@ -620,6 +733,117 @@ export function exportDocAsHtml(doc: TextDocument): void {
   triggerDownload(
     new Blob([html], { type: 'text/html;charset=utf-8' }),
     safeDocFilename(doc.title, 'html')
+  );
+}
+
+function htmlInlineToOdf(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) return escapeXml(node.textContent || '');
+  if (node.nodeType !== Node.ELEMENT_NODE) return '';
+  const el = node as HTMLElement;
+  const tag = el.tagName.toLowerCase();
+  const inner = () => Array.from(el.childNodes).map(htmlInlineToOdf).join('');
+  if (tag === 'strong' || tag === 'b') return `<text:span text:style-name="T_Bold">${inner()}</text:span>`;
+  if (tag === 'em' || tag === 'i') return `<text:span text:style-name="T_Italic">${inner()}</text:span>`;
+  if (tag === 'u') return `<text:span text:style-name="T_Underline">${inner()}</text:span>`;
+  if (tag === 'br') return '<text:line-break/>';
+  if (tag === 'a') {
+    const href = el.getAttribute('href') || '';
+    return `<text:a xlink:type="simple" xlink:href="${escapeXml(href)}">${inner()}</text:a>`;
+  }
+  return inner();
+}
+
+function htmlBlockToOdf(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) {
+    const txt = (node.textContent || '').trim();
+    return txt ? `<text:p>${escapeXml(txt)}</text:p>` : '';
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return '';
+  const el = node as HTMLElement;
+  const tag = el.tagName.toLowerCase();
+  if (/^h[1-4]$/.test(tag)) {
+    const level = tag[1];
+    return `<text:h text:outline-level="${level}" text:style-name="Heading_${level}">${htmlInlineToOdf(el)}</text:h>`;
+  }
+  if (tag === 'ul' || tag === 'ol') {
+    const items = Array.from(el.children)
+      .filter((c) => c.tagName.toLowerCase() === 'li')
+      .map((li) => `<text:list-item><text:p>${htmlInlineToOdf(li)}</text:p></text:list-item>`)
+      .join('');
+    return `<text:list>${items}</text:list>`;
+  }
+  if (tag === 'table') {
+    const rows = Array.from(el.querySelectorAll('tr'))
+      .map((tr) => {
+        const cells = Array.from(tr.querySelectorAll('th,td'))
+          .map(
+            (cell) =>
+              `<table:table-cell office:value-type="string"><text:p>${htmlInlineToOdf(cell)}</text:p></table:table-cell>`
+          )
+          .join('');
+        return `<table:table-row>${cells}</table:table-row>`;
+      })
+      .join('');
+    const maxCols = Math.max(
+      1,
+      ...Array.from(el.querySelectorAll('tr')).map((tr) => tr.querySelectorAll('th,td').length)
+    );
+    return `<table:table>${'<table:table-column/>'.repeat(maxCols)}${rows}</table:table>`;
+  }
+  if (tag === 'hr') {
+    return '<text:p text:style-name="Horizontal_Rule"/>';
+  }
+  if (tag === 'blockquote' || tag === 'div' || tag === 'aside') {
+    const children = Array.from(el.childNodes).map(htmlBlockToOdf).join('');
+    return children || `<text:p>${htmlInlineToOdf(el)}</text:p>`;
+  }
+  return `<text:p>${htmlInlineToOdf(el)}</text:p>`;
+}
+
+/**
+ * Exports the document as Flat OpenDocument Text (.fodt), natively opened by LibreOffice Writer.
+ */
+export function exportDocAsFodt(doc: TextDocument): void {
+  const parser = new DOMParser();
+  const parsed = parser.parseFromString(doc.contentHtml, 'text/html');
+  const bodyXml = Array.from(parsed.body.childNodes).map(htmlBlockToOdf).join('\n      ');
+  const stats = computeDocStats(doc.contentHtml);
+  const fodt = `<?xml version="1.0" encoding="UTF-8"?>
+<office:document
+  xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+  xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+  xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+  xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+  xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+  xmlns:xlink="http://www.w3.org/1999/xlink"
+  xmlns:dc="http://purl.org/dc/elements/1.1/"
+  xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0"
+  office:version="1.3"
+  office:mimetype="application/vnd.oasis.opendocument.text">
+  <office:meta>
+    <dc:title>${escapeXml(doc.title)}</dc:title>
+    <meta:generator>WazzimaGiygg Writer (LibreOffice FODT)</meta:generator>
+    <meta:creation-date>${escapeXml(doc.createdAt)}</meta:creation-date>
+    <dc:date>${escapeXml(doc.updatedAt)}</dc:date>
+    <meta:document-statistic meta:page-count="${stats.estimatedPages}" meta:paragraph-count="${stats.paragraphs}" meta:word-count="${stats.words}" meta:character-count="${stats.chars}"/>
+  </office:meta>
+  <office:automatic-styles>
+    <style:style style:name="T_Bold" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style>
+    <style:style style:name="T_Italic" style:family="text"><style:text-properties fo:font-style="italic"/></style:style>
+    <style:style style:name="T_Underline" style:family="text"><style:text-properties style:text-underline-style="solid"/></style:style>
+    <style:style style:name="Horizontal_Rule" style:family="paragraph"><style:paragraph-properties fo:border-bottom="0.75pt solid #94a3b8"/></style:style>
+  </office:automatic-styles>
+  <office:body>
+    <office:text>
+      ${doc.headerText ? `<text:p><text:span text:style-name="T_Italic">${escapeXml(doc.headerText)}</text:span></text:p>` : ''}
+      ${bodyXml || '<text:p/>'}
+      ${doc.footerText ? `<text:p><text:span text:style-name="T_Italic">${escapeXml(doc.footerText)}</text:span></text:p>` : ''}
+    </office:text>
+  </office:body>
+</office:document>`;
+  triggerDownload(
+    new Blob([fodt], { type: 'application/vnd.oasis.opendocument.text;charset=utf-8' }),
+    safeDocFilename(doc.title, 'fodt')
   );
 }
 
@@ -729,7 +953,10 @@ export function exportDocAsJson(doc: TextDocument): void {
       headerText: doc.headerText,
       footerText: doc.footerText,
       showPageNumbers: doc.showPageNumbers,
+      watermarkText: doc.watermarkText ?? '',
+      showPageBorder: Boolean(doc.showPageBorder),
       stats: computeDocStats(doc.contentHtml),
+      readability: computeReadabilityPtBr(doc.contentHtml),
       outline: extractDocOutline(doc.contentHtml),
       tables,
       plainText,
@@ -801,11 +1028,81 @@ function simpleMarkdownToHtml(md: string): string {
     .join('');
 }
 
+function parseOdfInlineToHtml(node: Node): string {
+  if (node.nodeType === Node.TEXT_NODE) return escapeHtmlText(node.textContent || '');
+  if (node.nodeType !== Node.ELEMENT_NODE) return '';
+  const el = node as Element;
+  const local = el.localName.toLowerCase();
+  const inner = () => Array.from(el.childNodes).map(parseOdfInlineToHtml).join('');
+  if (local === 'line-break') return '<br>';
+  if (local === 's') return '&nbsp;';
+  if (local === 'tab') return '&emsp;';
+  if (local === 'a') {
+    const href = el.getAttribute('xlink:href') || el.getAttribute('href') || '';
+    return `<a href="${escapeHtmlText(href)}">${inner()}</a>`;
+  }
+  if (local === 'span') {
+    const style = el.getAttribute('text:style-name') || el.getAttribute('style-name') || '';
+    if (/bold/i.test(style)) return `<strong>${inner()}</strong>`;
+    if (/italic/i.test(style)) return `<em>${inner()}</em>`;
+    if (/underline/i.test(style)) return `<u>${inner()}</u>`;
+  }
+  return inner();
+}
+
+function parseFodtToHtml(xmlRaw: string): { title?: string; contentHtml: string } {
+  const parser = new DOMParser();
+  const xml = parser.parseFromString(xmlRaw, 'application/xml');
+  const titleEl = xml.getElementsByTagName('dc:title')[0] || xml.getElementsByTagName('title')[0];
+  const bodyEl =
+    xml.getElementsByTagName('office:text')[0] || xml.getElementsByTagName('text')[0];
+  if (!bodyEl) {
+    throw new Error('Arquivo FODT inválido.');
+  }
+  const blocks: string[] = [];
+  Array.from(bodyEl.children).forEach((child) => {
+    const local = child.localName.toLowerCase();
+    if (local === 'h') {
+      const lvl = Math.min(4, Math.max(1, Number(child.getAttribute('text:outline-level') || '1')));
+      blocks.push(`<h${lvl}>${parseOdfInlineToHtml(child)}</h${lvl}>`);
+    } else if (local === 'p') {
+      const inner = parseOdfInlineToHtml(child);
+      blocks.push(inner ? `<p>${inner}</p>` : '<p><br></p>');
+    } else if (local === 'list') {
+      const items = Array.from(child.children)
+        .filter((li) => li.localName.toLowerCase() === 'list-item')
+        .map((li) => `<li>${parseOdfInlineToHtml(li)}</li>`)
+        .join('');
+      blocks.push(`<ul>${items}</ul>`);
+    } else if (local === 'table') {
+      const rows = Array.from(child.children)
+        .filter((r) => r.localName.toLowerCase() === 'table-row')
+        .map((r) => {
+          const cells = Array.from(r.children)
+            .filter((c) => c.localName.toLowerCase() === 'table-cell')
+            .map((c) => `<td style="border:1px solid #cbd5e1;padding:6px 10px;">${parseOdfInlineToHtml(c)}</td>`)
+            .join('');
+          return `<tr>${cells}</tr>`;
+        })
+        .join('');
+      blocks.push(`<table style="border-collapse:collapse;width:100%;margin:10px 0;"><tbody>${rows}</tbody></table>`);
+    }
+  });
+  return {
+    title: titleEl?.textContent?.trim() || undefined,
+    contentHtml: sanitizeDocHtml(blocks.join('') || '<p><br></p>'),
+  };
+}
+
 export async function importDocFile(file: File): Promise<{ title: string; contentHtml: string }> {
   const raw = await file.text();
   const ext = file.name.split('.').pop()?.toLowerCase() ?? 'txt';
   const baseTitle = file.name.replace(/\.[^.]+$/, '') || 'Documento importado';
 
+  if (ext === 'fodt' || ext === 'xml') {
+    const parsed = parseFodtToHtml(raw);
+    return { title: parsed.title || baseTitle, contentHtml: parsed.contentHtml };
+  }
   if (ext === 'json') {
     try {
       const parsed = JSON.parse(raw) as {

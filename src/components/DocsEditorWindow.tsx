@@ -4,6 +4,7 @@ import {
   AlignJustify,
   AlignLeft,
   AlignRight,
+  BarChart3,
   Bold,
   BookOpen,
   Calendar,
@@ -11,6 +12,7 @@ import {
   Check,
   CheckSquare,
   ChevronDown,
+  Clock,
   Columns2,
   Copy,
   Download,
@@ -29,6 +31,7 @@ import {
   Link2,
   List,
   ListOrdered,
+  ListTree,
   Maximize2,
   MessageSquarePlus,
   Minimize2,
@@ -37,6 +40,7 @@ import {
   Outdent,
   Paintbrush,
   Palette,
+  Pilcrow,
   Plus,
   Printer,
   Quote,
@@ -49,6 +53,8 @@ import {
   Search,
   SeparatorHorizontal,
   SpellCheck,
+  Square,
+  Stamp,
   Star,
   Strikethrough,
   Subscript,
@@ -63,7 +69,9 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
+  buildTocHtml,
   computeDocStats,
+  computeReadabilityPtBr,
   createDocumentFromTemplate,
   DOC_FONT_SIZES,
   DOC_FONTS,
@@ -74,6 +82,7 @@ import {
   DOC_SPECIAL_CHARS,
   DOC_TEMPLATES,
   DOC_TEXT_COLORS,
+  exportDocAsFodt,
   exportDocAsHtml,
   exportDocAsJson,
   exportDocAsMarkdown,
@@ -269,6 +278,10 @@ export function DocsEditorWindow({
   const [imgUrlOpen, setImgUrlOpen] = useState(false);
   const [imgUrl, setImgUrl] = useState('');
   const [formatPainterStyle, setFormatPainterStyle] = useState<string | null>(null);
+  const [showFormattingMarks, setShowFormattingMarks] = useState(false);
+  const [propertiesOpen, setPropertiesOpen] = useState(false);
+  const [watermarkOpen, setWatermarkOpen] = useState(false);
+  const [fieldsOpen, setFieldsOpen] = useState(false);
 
   // Header/footer inline edit state
   const [editingHeader, setEditingHeader] = useState(false);
@@ -880,10 +893,50 @@ export function DocsEditorWindow({
     () => computeDocStats(activeDoc?.contentHtml ?? ''),
     [activeDoc?.contentHtml]
   );
+  const readability = useMemo(
+    () => (propertiesOpen ? computeReadabilityPtBr(activeDoc?.contentHtml ?? '') : null),
+    [propertiesOpen, activeDoc?.contentHtml]
+  );
   const outline = useMemo(
     () => extractDocOutline(activeDoc?.contentHtml ?? ''),
     [activeDoc?.contentHtml]
   );
+
+  const handleInsertToc = () => {
+    if (!editorRef.current) return;
+    const tocHtml = buildTocHtml(editorRef.current.innerHTML);
+    insertHtml(tocHtml);
+    flash('ok', 'Sumário automático inserido.');
+  };
+
+  const handleInsertFootnote = () => {
+    if (!editorRef.current) return;
+    const existing = editorRef.current.querySelectorAll('aside[data-footnote="true"], .doc-footnote').length;
+    const num = existing + 1;
+    insertHtml(`<sup style="color:#2563eb;font-weight:600;">[${num}]</sup>`);
+    const noteEl = document.createElement('aside');
+    noteEl.setAttribute('data-footnote', 'true');
+    noteEl.className = 'doc-footnote';
+    noteEl.style.cssText =
+      'border-top:1px solid #cbd5e1;margin-top:14px;padding-top:6px;font-size:9pt;color:#475569;';
+    noteEl.innerHTML = `<strong>[${num}]</strong> Nota de rodapé — clique para editar.`;
+    editorRef.current.appendChild(noteEl);
+    syncEditorContent(true);
+    flash('ok', `Nota de rodapé [${num}] inserida.`);
+  };
+
+  const handleInsertField = (kind: 'date' | 'time' | 'author' | 'words') => {
+    const now = new Date();
+    const safeAuthor = authorName.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const htmlMap = {
+      date: `<span style="background:#f1f5f9;padding:0 3px;border-radius:2px;">${now.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' })}</span>`,
+      time: `<span style="background:#f1f5f9;padding:0 3px;border-radius:2px;">${now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</span>`,
+      author: `<span style="background:#f1f5f9;padding:0 3px;border-radius:2px;">${safeAuthor}</span>`,
+      words: `<span style="background:#f1f5f9;padding:0 3px;border-radius:2px;">${stats.words} palavras</span>`,
+    };
+    insertHtml(htmlMap[kind]);
+    setFieldsOpen(false);
+  };
 
   const filteredDocs = useMemo(() => {
     const q = docSearch.trim().toLowerCase();
@@ -917,7 +970,7 @@ export function DocsEditorWindow({
       <input
         ref={importInputRef}
         type="file"
-        accept=".html,.htm,.doc,.md,.markdown,.txt,.json"
+        accept=".fodt,.xml,.html,.htm,.doc,.md,.markdown,.txt,.json"
         className="hidden"
         onChange={handleImportFile}
       />
@@ -1048,6 +1101,18 @@ export function DocsEditorWindow({
                   className="absolute right-0 z-50 mt-1 w-48 rounded-lg border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-slate-900"
                   onMouseLeave={() => setExportMenuOpen(false)}
                 >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportDocAsFodt(activeDoc);
+                      setExportMenuOpen(false);
+                      flash('ok', 'Exportado para LibreOffice Writer (.fodt).');
+                    }}
+                    className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <FileDown className="h-3.5 w-3.5 text-sky-600" />
+                    LibreOffice Writer (.fodt)
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -1724,6 +1789,72 @@ export function DocsEditorWindow({
               )}
             </div>
 
+            <button
+              type="button"
+              onClick={handleInsertToc}
+              className={tbtn()}
+              title="Gerar Sumário automático a partir dos títulos H1–H4"
+            >
+              <ListTree className="h-3.5 w-3.5 text-blue-600" />
+              Sumário
+            </button>
+            <button
+              type="button"
+              onClick={handleInsertFootnote}
+              className={tbtn()}
+              title="Inserir nota de rodapé numerada"
+            >
+              <Superscript className="h-3.5 w-3.5 text-indigo-600" />
+              Nota
+            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  saveSelection();
+                  setFieldsOpen((v) => !v);
+                }}
+                className={tbtn(fieldsOpen)}
+                title="Inserir campos dinâmicos (Data, Hora, Autor, Contagem)"
+              >
+                <Clock className="h-3.5 w-3.5" />
+                Campos
+              </button>
+              {fieldsOpen && (
+                <div className="absolute left-0 z-50 mt-1 w-44 rounded-lg border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                  <button
+                    type="button"
+                    onClick={() => { restoreSelection(); handleInsertField('date'); }}
+                    className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Calendar className="h-3.5 w-3.5 text-sky-600" /> Data atual
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { restoreSelection(); handleInsertField('time'); }}
+                    className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Clock className="h-3.5 w-3.5 text-indigo-600" /> Hora atual
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { restoreSelection(); handleInsertField('author'); }}
+                    className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <FileText className="h-3.5 w-3.5 text-emerald-600" /> Autor
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { restoreSelection(); handleInsertField('words'); }}
+                    className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <BarChart3 className="h-3.5 w-3.5 text-amber-600" /> Contagem palavras
+                  </button>
+                </div>
+              )}
+            </div>
+
             <div className="mx-0.5 h-5 w-px bg-slate-300 dark:bg-slate-600" />
 
             <button
@@ -1843,6 +1974,71 @@ export function DocsEditorWindow({
             >
               Nº Página
             </button>
+            <button
+              type="button"
+              onClick={() => updateActiveDoc((d) => ({ ...d, showPageBorder: !d.showPageBorder }))}
+              className={tbtn(Boolean(activeDoc.showPageBorder))}
+              title="Exibir borda ao redor da página"
+            >
+              <Square className="h-3.5 w-3.5" />
+              Borda
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowFormattingMarks((v) => !v)}
+              className={tbtn(showFormattingMarks)}
+              title="Alternar marcas de formatação (¶)"
+            >
+              <Pilcrow className="h-3.5 w-3.5" />
+              Marcas ¶
+            </button>
+
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setWatermarkOpen((v) => !v)}
+                className={tbtn(Boolean(activeDoc.watermarkText?.trim()) || watermarkOpen)}
+                title="Adicionar ou remover marca d'água"
+              >
+                <Stamp className="h-3.5 w-3.5" />
+                Marca d&apos;água
+              </button>
+              {watermarkOpen && (
+                <div className="absolute right-0 z-50 mt-1 w-60 rounded-lg border border-slate-200 bg-white p-2.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                  <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold">
+                    <span>Marca d&apos;água</span>
+                    <button
+                      type="button"
+                      onClick={() => setWatermarkOpen(false)}
+                      className="rounded p-0.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                  <input
+                    type="text"
+                    value={activeDoc.watermarkText ?? ''}
+                    onChange={(e) =>
+                      updateActiveDoc((d) => ({ ...d, watermarkText: e.target.value }))
+                    }
+                    placeholder="Ex.: RASCUNHO"
+                    className="mb-2 w-full rounded border border-slate-300 px-2 py-1 text-xs focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-800"
+                  />
+                  <div className="flex flex-wrap gap-1">
+                    {['', 'RASCUNHO', 'CONFIDENCIAL', 'REVISÃO', 'CÓPIA CONTROLADA'].map((preset) => (
+                      <button
+                        key={preset || 'none'}
+                        type="button"
+                        onClick={() => updateActiveDoc((d) => ({ ...d, watermarkText: preset }))}
+                        className="rounded border border-slate-200 px-1.5 py-0.5 text-[10px] hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+                      >
+                        {preset || 'Remover'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           </>
         )}
 
@@ -1893,6 +2089,15 @@ export function DocsEditorWindow({
               <Maximize2 className="h-3.5 w-3.5" />
               Modo Foco
             </button>
+            <button
+              type="button"
+              onClick={() => setPropertiesOpen(true)}
+              className={tbtn(propertiesOpen)}
+              title="Propriedades do documento e índice de legibilidade Flesch (pt-BR)"
+            >
+              <BarChart3 className="h-3.5 w-3.5 text-sky-600" />
+              Propriedades
+            </button>
             <div className="ml-auto hidden items-center gap-3 pr-1 text-[10px] text-slate-600 md:flex dark:text-slate-300">
               <span><strong>{stats.words}</strong> palavras</span>
               <span><strong>{stats.chars}</strong> caracteres</span>
@@ -1915,13 +2120,24 @@ export function DocsEditorWindow({
             </button>
             <button type="button" onClick={() => importInputRef.current?.click()} className={tbtn()}>
               <Upload className="h-3.5 w-3.5 text-emerald-600" />
-              Abrir arquivo (.doc/.html/.md/.txt/.json)
+              Abrir arquivo (.fodt/.doc/.html/.md/.txt/.json)
             </button>
             <button type="button" onClick={handleDuplicateDoc} className={tbtn()}>
               <Copy className="h-3.5 w-3.5" />
               Duplicar
             </button>
             <div className="mx-0.5 h-5 w-px bg-slate-300 dark:bg-slate-600" />
+            <button
+              type="button"
+              onClick={() => {
+                exportDocAsFodt(activeDoc);
+                flash('ok', 'Exportado para LibreOffice Writer (.fodt).');
+              }}
+              className={tbtn()}
+            >
+              <FileDown className="h-3.5 w-3.5 text-sky-600" />
+              Writer (.fodt)
+            </button>
             <button
               type="button"
               onClick={() => {
@@ -2143,7 +2359,11 @@ export function DocsEditorWindow({
 
             {/* Physical Paper Sheet */}
             <div
-              className="relative mx-auto flex flex-col rounded-sm border border-slate-300 shadow-[0_6px_28px_rgba(15,23,42,0.14)]"
+              className={`relative mx-auto flex flex-col overflow-hidden rounded-sm border shadow-[0_6px_28px_rgba(15,23,42,0.14)] ${
+                activeDoc.showPageBorder
+                  ? 'border-2 border-slate-600 ring-1 ring-inset ring-slate-400/50'
+                  : 'border-slate-300'
+              }`}
               style={{
                 width: `${pageWidthPx}px`,
                 minHeight: `${pageMinHeightPx}px`,
@@ -2151,6 +2371,17 @@ export function DocsEditorWindow({
                 color: '#0f172a',
               }}
             >
+              {/* Optional Paper Watermark */}
+              {activeDoc.watermarkText?.trim() && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 z-0 flex items-center justify-center overflow-hidden select-none"
+                >
+                  <span className="-rotate-32 whitespace-nowrap text-6xl font-bold tracking-[0.18em] text-slate-400/20">
+                    {activeDoc.watermarkText.trim()}
+                  </span>
+                </div>
+              )}
               {/* Header Strip */}
               <div
                 onClick={() => setEditingHeader(true)}
@@ -2210,7 +2441,11 @@ export function DocsEditorWindow({
                   fontSize: '11pt',
                   fontFamily: 'Arial, Helvetica, sans-serif',
                 }}
-                className="flex-1 outline-none [&_a]:text-blue-600 [&_a]:underline [&_blockquote]:my-3 [&_blockquote]:border-l-4 [&_blockquote]:border-blue-500 [&_blockquote]:bg-slate-50 [&_blockquote]:px-3.5 [&_blockquote]:py-2 [&_blockquote]:text-slate-700 [&_h1]:mt-3 [&_h1]:mb-2 [&_h1]:text-2xl [&_h1]:font-bold [&_h2]:mt-4 [&_h2]:mb-2 [&_h2]:text-lg [&_h2]:font-bold [&_h3]:mt-3 [&_h3]:mb-1.5 [&_h3]:text-base [&_h3]:font-semibold [&_h4]:mt-2 [&_h4]:mb-1 [&_h4]:text-sm [&_h4]:font-semibold [&_h4]:uppercase [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:mb-2 [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-slate-300 [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:border [&_th]:border-slate-300 [&_th]:bg-slate-100 [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-semibold [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-6"
+                className={`relative z-10 flex-1 outline-none [&_a]:text-blue-600 [&_a]:underline [&_blockquote]:my-3 [&_blockquote]:border-l-4 [&_blockquote]:border-blue-500 [&_blockquote]:bg-slate-50 [&_blockquote]:px-3.5 [&_blockquote]:py-2 [&_blockquote]:text-slate-700 [&_h1]:mt-3 [&_h1]:mb-2 [&_h1]:text-2xl [&_h1]:font-bold [&_h2]:mt-4 [&_h2]:mb-2 [&_h2]:text-lg [&_h2]:font-bold [&_h3]:mt-3 [&_h3]:mb-1.5 [&_h3]:text-base [&_h3]:font-semibold [&_h4]:mt-2 [&_h4]:mb-1 [&_h4]:text-sm [&_h4]:font-semibold [&_h4]:uppercase [&_ol]:my-2 [&_ol]:list-decimal [&_ol]:pl-6 [&_p]:mb-2 [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_td]:border [&_td]:border-slate-300 [&_td]:px-2.5 [&_td]:py-1.5 [&_th]:border [&_th]:border-slate-300 [&_th]:bg-slate-100 [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-semibold [&_ul]:my-2 [&_ul]:list-disc [&_ul]:pl-6 ${
+                  showFormattingMarks
+                    ? "[&_h1]:after:ml-1 [&_h1]:after:text-sky-500/70 [&_h1]:after:content-['¶'] [&_h2]:after:ml-1 [&_h2]:after:text-sky-500/70 [&_h2]:after:content-['¶'] [&_h3]:after:ml-1 [&_h3]:after:text-sky-500/70 [&_h3]:after:content-['¶'] [&_li]:after:ml-1 [&_li]:after:text-sky-500/70 [&_li]:after:content-['↵'] [&_p]:after:ml-0.5 [&_p]:after:text-sky-500/60 [&_p]:after:content-['¶']"
+                    : ''
+                }`}
               />
 
               {/* Footer Strip */}
@@ -2611,6 +2846,80 @@ export function DocsEditorWindow({
                   </span>
                 </button>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Writer Document Properties & Readability Modal */}
+      {propertiesOpen && readability && (
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-4 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+            <div className="mb-3 flex items-center justify-between border-b border-slate-200 pb-2 dark:border-slate-800">
+              <div>
+                <h2 className="text-sm font-bold">Propriedades do Documento</h2>
+                <p className="text-[11px] text-slate-500">
+                  Estatísticas estruturais e índice de legibilidade Flesch (pt-BR)
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPropertiesOpen(false)}
+                className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {[
+                  ['Palavras', readability.words],
+                  ['Caracteres', readability.chars],
+                  ['Sem espaços', readability.charsNoSpaces],
+                  ['Parágrafos', readability.paragraphs],
+                  ['Frases', readability.sentences],
+                  ['Sílabas (est.)', readability.syllables],
+                  ['Títulos', readability.headingsCount],
+                  ['Tabelas', readability.tablesCount],
+                  ['Imagens', readability.imagesCount],
+                  ['Links', readability.linksCount],
+                  ['Notas rodapé', readability.footnotesCount],
+                  ['Páginas (est.)', readability.estimatedPages],
+                ].map(([label, val]) => (
+                  <div
+                    key={String(label)}
+                    className="rounded border border-slate-200 bg-slate-50 px-2.5 py-2 dark:border-slate-800 dark:bg-slate-800/60"
+                  >
+                    <div className="text-[10px] text-slate-500">{label}</div>
+                    <div className="font-mono-wiki text-sm font-bold">{val}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="rounded border border-sky-200 bg-sky-50/60 p-3 dark:border-sky-800/60 dark:bg-sky-950/30">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-sky-900 dark:text-sky-200">
+                    Legibilidade Flesch (pt-BR)
+                  </span>
+                  <span className="font-mono-wiki text-base font-bold text-sky-700 dark:text-sky-300">
+                    {readability.fleschPtBr} / 100
+                  </span>
+                </div>
+                <div className="mt-1.5 h-2 w-full overflow-hidden rounded bg-sky-200/70 dark:bg-sky-900/60">
+                  <div
+                    className="h-full bg-sky-600 transition-all"
+                    style={{ width: `${readability.fleschPtBr}%` }}
+                  />
+                </div>
+                <div className="mt-1.5 flex items-center justify-between text-[11px] text-sky-800 dark:text-sky-300">
+                  <span>{readability.fleschLevel}</span>
+                  <span>~{readability.readingTimeMin} min de leitura</span>
+                </div>
+              </div>
+              <div className="space-y-0.5 border-t border-slate-200 pt-2 text-[10px] text-slate-500 dark:border-slate-800">
+                <div>Criado em: {new Date(activeDoc.createdAt).toLocaleString('pt-BR')}</div>
+                <div>Atualizado em: {new Date(activeDoc.updatedAt).toLocaleString('pt-BR')}</div>
+                <div>Formato padrão de intercâmbio: OpenDocument Flat Text (.fodt)</div>
+              </div>
             </div>
           </div>
         </div>

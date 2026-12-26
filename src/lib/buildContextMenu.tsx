@@ -29,11 +29,14 @@ import {
   Music,
   Newspaper,
   Pencil,
+  Presentation,
   Printer,
   RefreshCw,
   Scissors,
   Search,
   Settings,
+  Shapes,
+  Sigma,
   Sun,
   Table2,
   Trash2,
@@ -873,14 +876,29 @@ export function buildContextMenuEntries(deps: ContextMenuBuilderDeps): ContextMe
     onSelect: () => deps.onOpenWindow('midi'),
   });
   act({
-    label: 'Editor de Texto (Docs)',
+    label: 'Writer (Texto & Docs)',
     icon: <FileText className="h-3.5 w-3.5 text-blue-500" />,
     onSelect: () => deps.onOpenWindow('docs'),
   });
   act({
-    label: 'Editor de Planilhas (Sheets)',
+    label: 'Calc (Planilhas)',
     icon: <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />,
     onSelect: () => deps.onOpenWindow('sheets'),
+  });
+  act({
+    label: 'Impress (Apresentações)',
+    icon: <Presentation className="h-3.5 w-3.5 text-orange-500" />,
+    onSelect: () => deps.onOpenWindow('impress'),
+  });
+  act({
+    label: 'Draw (Diagramas)',
+    icon: <Shapes className="h-3.5 w-3.5 text-amber-500" />,
+    onSelect: () => deps.onOpenWindow('draw'),
+  });
+  act({
+    label: 'Math (Fórmulas)',
+    icon: <Sigma className="h-3.5 w-3.5 text-rose-500" />,
+    onSelect: () => deps.onOpenWindow('math'),
   });
   act({
     label: 'Calculadora',

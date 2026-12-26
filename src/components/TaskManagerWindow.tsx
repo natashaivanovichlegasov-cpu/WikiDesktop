@@ -33,6 +33,9 @@ import {
   FileText,
   Calculator,
   FileSpreadsheet,
+  Presentation,
+  Shapes,
+  Sigma,
   Terminal,
 } from 'lucide-react';
 import type {
@@ -101,8 +104,11 @@ const WINDOW_KIND_LABELS: Record<WindowKind, string> = {
   paint: 'Editor de Imagens',
   gimp: 'Editor de Imagem (GIMP)',
   midi: 'Editor MIDI',
-  docs: 'Editor de Texto',
-  sheets: 'Editor de Planilhas',
+  docs: 'LibreOffice Writer',
+  sheets: 'LibreOffice Calc',
+  impress: 'LibreOffice Impress',
+  draw: 'LibreOffice Draw',
+  math: 'LibreOffice Math',
   calculator: 'Calculadora',
   news: 'Importador de Notícias',
   repos: 'Explorador Científico',
@@ -123,6 +129,9 @@ const WINDOW_BASE_WEIGHT_MB: Record<WindowKind, number> = {
   midi: 9.8,
   docs: 8.6,
   sheets: 10.2,
+  impress: 8.4,
+  draw: 7.8,
+  math: 4.5,
   calculator: 2.8,
   repos: 7.2,
   wiki: 6.4,
@@ -164,6 +173,12 @@ function renderWindowKindIcon(kind: WindowKind) {
       return <FileText className="h-3.5 w-3.5 text-blue-500" />;
     case 'sheets':
       return <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />;
+    case 'impress':
+      return <Presentation className="h-3.5 w-3.5 text-orange-500" />;
+    case 'draw':
+      return <Shapes className="h-3.5 w-3.5 text-amber-500" />;
+    case 'math':
+      return <Sigma className="h-3.5 w-3.5 text-rose-500" />;
     case 'calculator':
       return <Calculator className="h-3.5 w-3.5 text-sky-500" />;
     case 'news':
