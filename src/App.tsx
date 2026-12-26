@@ -35,6 +35,7 @@ import {
   Shapes,
   Sigma,
   Terminal,
+  Gamepad2,
 } from 'lucide-react';
 import {
   auth,
@@ -164,6 +165,11 @@ const RepoExplorerWindow = lazy(() =>
     default: m.RepoExplorerWindow,
   }))
 );
+const SourceGameWindow = lazy(() =>
+  import('./components/SourceGameWindow').then((m) => ({
+    default: m.SourceGameWindow,
+  }))
+);
 
 function WindowChunkFallback({ label }: { label: string }) {
   return (
@@ -285,6 +291,8 @@ function windowIcon(kind: WindowKind) {
       return <Activity className="h-3.5 w-3.5" />;
     case 'console':
       return <Terminal className="h-3.5 w-3.5" />;
+    case 'sourcegame':
+      return <Gamepad2 className="h-3.5 w-3.5 text-amber-400" />;
   }
 }
 
@@ -343,6 +351,13 @@ function DesktopOSApp() {
     'start' | 'admin' | 'tools' | 'user' | 'notifications' | 'search' | null
   >(null);
   const [selectedIconId, setSelectedIconId] = useState<string | null>(null);
+  const [desktopIconsHidden, setDesktopIconsHidden] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('wazzima_desktop_icons_hidden_v1') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [globalMenu, setGlobalMenu] = useState<GlobalContextMenuState | null>(null);
   const [ctxToast, setCtxToast] = useState<string | null>(null);
   const [dirtyWindowIds, setDirtyWindowIds] = useState<string[]>([]);
@@ -708,6 +723,7 @@ function DesktopOSApp() {
         'repos',
         'taskmanager',
         'console',
+        'sourcegame',
       ]);
 
       if (kind === 'dbbrowser') {
@@ -856,6 +872,7 @@ function DesktopOSApp() {
           usermgmt: { title: 'Administração & Burocracia', w: Math.min(1140, vw - 64), h: Math.min(680, vh - 48) },
           taskmanager: { title: 'Gerenciador de Tarefas', w: Math.min(960, vw - 80), h: Math.min(620, vh - 56) },
           console: { title: 'Console da Wiki', w: Math.min(980, vw - 72), h: Math.min(640, vh - 52) },
+          sourcegame: { title: 'Source Engine — Half-Life 2 Arena', w: Math.min(1260, vw - 36), h: Math.min(780, vh - 32) },
         };
 
         const d = defaults[effectiveKind];
@@ -1160,6 +1177,24 @@ function DesktopOSApp() {
     }
   };
 
+  const handleToggleDesktopIcons = useCallback(() => {
+    setDesktopIconsHidden((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('wazzima_desktop_icons_hidden_v1', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      if (next) setSelectedIconId(null);
+      showCtxToast(
+        next
+          ? 'Atalhos do desktop ocultados.'
+          : 'Atalhos do desktop exibidos novamente.'
+      );
+      return next;
+    });
+  }, [showCtxToast]);
+
   const handleResetIcons = async () => {
     const fresh: Record<string, { x: number; y: number }> = {};
     for (const s of DEFAULT_DESKTOP_SHORTCUTS) {
@@ -1364,6 +1399,8 @@ function DesktopOSApp() {
           onMinimizeAll: handleMinimizeAll,
           onRestoreAll: handleRestoreAll,
           onToggleTheme: () => void handleChangeTheme(theme === 'dark' ? 'light' : 'dark'),
+          desktopIconsHidden,
+          onToggleDesktopIcons: handleToggleDesktopIcons,
           onResetIcons: () => void handleResetIcons(),
           onOpenSearch: () => setActiveMenu('search'),
           onToggleWatchlist: (pageId) => void handleToggleWatchlist(pageId),
@@ -1388,7 +1425,7 @@ function DesktopOSApp() {
 
       {/* Desktop Shortcut Icons Area */}
       <main id="desktop-area" className="desktop-area relative h-[calc(100%-48px)] w-full">
-        {DEFAULT_DESKTOP_SHORTCUTS.filter(
+        {!desktopIconsHidden && DEFAULT_DESKTOP_SHORTCUTS.filter(
           (s) => s.actionKind !== 'usermgmt' || canManageUsers
         ).map((s) => {
           const pos = iconPositions[s.id] ?? { x: s.defaultX, y: s.defaultY };
@@ -1574,6 +1611,14 @@ function DesktopOSApp() {
             {win.kind === 'math' && (
               <Suspense fallback={<WindowChunkFallback label="Carregando LibreOffice Math…" />}>
                 <MathEditorWindow
+                  onDirtyChange={getDirtyCallback(win.id)}
+                />
+              </Suspense>
+            )}
+
+            {win.kind === 'sourcegame' && (
+              <Suspense fallback={<WindowChunkFallback label="Carregando Wazzima Source Engine…" />}>
+                <SourceGameWindow
                   onDirtyChange={getDirtyCallback(win.id)}
                 />
               </Suspense>

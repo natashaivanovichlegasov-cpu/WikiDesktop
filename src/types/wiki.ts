@@ -295,7 +295,8 @@ export type WindowKind =
   | 'privacy'
   | 'usermgmt'
   | 'taskmanager'
-  | 'console';
+  | 'console'
+  | 'sourcegame';
 
 export interface DesktopWindowState {
   id: string;

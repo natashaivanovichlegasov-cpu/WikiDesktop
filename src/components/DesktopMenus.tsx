@@ -30,6 +30,7 @@ import {
   Shapes,
   Sigma,
   Terminal,
+  Gamepad2,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -263,6 +264,14 @@ export function DesktopMenus({
             >
               <Sigma className="h-4 w-4 text-rose-500" />
               <span>Math (Fórmulas)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('sourcegame')}
+              className={itemClass}
+            >
+              <Gamepad2 className="h-4 w-4 text-amber-500" />
+              <span>Source Engine (HL2)</span>
             </button>
             <button
               type="button"
@@ -627,6 +636,14 @@ export function DesktopMenus({
             >
               <Sigma className="h-4 w-4 text-rose-500" />
               <span>Math (Fórmulas)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('sourcegame')}
+              className={itemClass}
+            >
+              <Gamepad2 className="h-4 w-4 text-amber-500" />
+              <span>Source Engine (HL2)</span>
             </button>
             <button
               type="button"

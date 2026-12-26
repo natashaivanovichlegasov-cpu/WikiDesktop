@@ -11,10 +11,13 @@ import {
   Copy,
   ClipboardPaste,
   ExternalLink,
+  Eye,
+  EyeOff,
   FilePlus,
   FileSpreadsheet,
   FileText,
   FolderOpen,
+  Gamepad2,
   History,
   Image as ImageIcon,
   Info,
@@ -91,6 +94,8 @@ export interface ContextMenuBuilderDeps {
   onMinimizeAll: () => void;
   onRestoreAll: () => void;
   onToggleTheme: () => void;
+  desktopIconsHidden: boolean;
+  onToggleDesktopIcons: () => void;
   onResetIcons: () => void;
   onOpenSearch: () => void;
   onToggleWatchlist: (pageId: string) => void;
@@ -901,6 +906,11 @@ export function buildContextMenuEntries(deps: ContextMenuBuilderDeps): ContextMe
     onSelect: () => deps.onOpenWindow('math'),
   });
   act({
+    label: 'Source Engine (HL2)',
+    icon: <Gamepad2 className="h-3.5 w-3.5 text-amber-500" />,
+    onSelect: () => deps.onOpenWindow('sourcegame'),
+  });
+  act({
     label: 'Calculadora',
     icon: <Calculator className="h-3.5 w-3.5 text-sky-500" />,
     onSelect: () => deps.onOpenWindow('calculator'),
@@ -916,6 +926,17 @@ export function buildContextMenuEntries(deps: ContextMenuBuilderDeps): ContextMe
     label: 'Organizar ícones',
     icon: <RefreshCw className="h-3.5 w-3.5 text-slate-400" />,
     onSelect: deps.onResetIcons,
+  });
+  act({
+    label: deps.desktopIconsHidden
+      ? 'Mostrar atalhos do desktop'
+      : 'Ocultar atalhos do desktop',
+    icon: deps.desktopIconsHidden ? (
+      <Eye className="h-3.5 w-3.5 text-sky-400" />
+    ) : (
+      <EyeOff className="h-3.5 w-3.5 text-slate-400" />
+    ),
+    onSelect: deps.onToggleDesktopIcons,
   });
   act({
     label: theme === 'dark' ? 'Tema claro' : 'Tema escuro',

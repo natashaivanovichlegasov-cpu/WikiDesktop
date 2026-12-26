@@ -508,6 +508,16 @@ export function GlobalSearchPopup({
         onSelect: () => launch('math'),
       },
       {
+        id: 'sys-sourcegame',
+        title: 'Source Engine (Half-Life 2 Arena)',
+        subtitle: 'FPS 3D inspirado na Source Engine da Valve com física de movimento, Arma de Gravidade, 3 mapas e Console [~]',
+        typeLabel: 'Jogo 3D',
+        category: 'sistema',
+        keywords: 'source engine valve half life 2 hl2 jogo fps 3d gravity gun arma gravidade combine headcrab ravenholm cidade 17',
+        icon: 'tool',
+        onSelect: () => launch('sourcegame'),
+      },
+      {
         id: 'sys-news',
         title: 'Importar Notícias Recentes',
         subtitle: 'Buscar e importar notícias atuais e recentes para a wiki',

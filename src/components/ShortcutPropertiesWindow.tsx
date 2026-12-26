@@ -130,6 +130,7 @@ const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
   usermgmt: 'Gestão de Usuários (Admin / Burocrata)',
   taskmanager: 'Gerenciador de Tarefas',
   console: 'Console da Wiki (CLI)',
+  sourcegame: 'Source Engine (Half-Life 2 Arena)',
 };
 
 function renderLargeIcon(kind: DesktopShortcutDef['icon']) {

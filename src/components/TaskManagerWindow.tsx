@@ -37,6 +37,7 @@ import {
   Shapes,
   Sigma,
   Terminal,
+  Gamepad2,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -121,6 +122,7 @@ const WINDOW_KIND_LABELS: Record<WindowKind, string> = {
   usermgmt: 'Administração',
   taskmanager: 'Gerenciador de Tarefas',
   console: 'Console da Wiki',
+  sourcegame: 'Source Engine (HL2)',
 };
 
 const WINDOW_BASE_WEIGHT_MB: Record<WindowKind, number> = {
@@ -149,6 +151,7 @@ const WINDOW_BASE_WEIGHT_MB: Record<WindowKind, number> = {
   properties: 1.9,
   taskmanager: 3.0,
   console: 3.2,
+  sourcegame: 24.5,
 };
 
 function renderWindowKindIcon(kind: WindowKind) {
@@ -179,6 +182,8 @@ function renderWindowKindIcon(kind: WindowKind) {
       return <Shapes className="h-3.5 w-3.5 text-amber-500" />;
     case 'math':
       return <Sigma className="h-3.5 w-3.5 text-rose-500" />;
+    case 'sourcegame':
+      return <Gamepad2 className="h-3.5 w-3.5 text-amber-500" />;
     case 'calculator':
       return <Calculator className="h-3.5 w-3.5 text-sky-500" />;
     case 'news':

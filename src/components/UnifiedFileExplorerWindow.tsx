@@ -64,6 +64,7 @@ import {
   Shapes,
   Sigma,
   Terminal,
+  Gamepad2,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -146,6 +147,9 @@ const DrawEditorWindow = lazy(() =>
 const MathEditorWindow = lazy(() =>
   import('./MathEditorWindow').then((m) => ({ default: m.MathEditorWindow }))
 );
+const SourceGameWindow = lazy(() =>
+  import('./SourceGameWindow').then((m) => ({ default: m.SourceGameWindow }))
+);
 
 const ROOT_PATH = 'raiz';
 const SYSTEM_ROOT = 'sistema';
@@ -175,7 +179,8 @@ type EmbeddedAppId =
   | 'news'
   | 'repos'
   | 'taskmanager'
-  | 'console';
+  | 'console'
+  | 'sourcegame';
 
 type AppCategoryFilter = 'todos' | 'editores' | 'utilitarios' | 'pesquisa';
 
@@ -245,6 +250,17 @@ const UNIFIED_APPS: UnifiedAppDef[] = [
     description:
       'Editor de equações científicas em sintaxe StarMath com renderização MathML nativa, paleta de símbolos e biblioteca salva.',
     icon: <Sigma className="h-4 w-4 text-rose-500" />,
+  },
+  {
+    id: 'sourcegame',
+    name: 'Source Engine (Half-Life 2 Arena)',
+    shortName: 'Source Engine',
+    group: 'utilitarios',
+    groupLabel: 'Utilitários',
+    sizeLabel: 'WebGL 3D · HL2',
+    description:
+      'FPS 3D inspirado na Source Engine da Valve com física de movimento, Arma de Gravidade, 3 mapas, IA Combine/Headcrab e Console [~].',
+    icon: <Gamepad2 className="h-4 w-4 text-amber-500" />,
   },
   {
     id: 'gimp',
@@ -1766,6 +1782,13 @@ export function UnifiedFileExplorerWindow({
       'fórmulas': 'math',
       equacao: 'math',
       'equação': 'math',
+      source: 'sourcegame',
+      sourcegame: 'sourcegame',
+      hl2: 'sourcegame',
+      halflife: 'sourcegame',
+      'half-life': 'sourcegame',
+      valve: 'sourcegame',
+      jogo: 'sourcegame',
       gimp: 'gimp',
       imagem: 'gimp',
       paint: 'paint',
@@ -3720,6 +3743,17 @@ export function UnifiedFileExplorerWindow({
                 }
               >
                 <MathEditorWindow onDirtyChange={handleEmbeddedDirty} />
+              </Suspense>
+            )}
+            {activeEmbeddedAppId === 'sourcegame' && (
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center text-xs text-amber-400">
+                    Carregando Wazzima Source Engine…
+                  </div>
+                }
+              >
+                <SourceGameWindow onDirtyChange={handleEmbeddedDirty} />
               </Suspense>
             )}
             {activeEmbeddedAppId === 'gimp' && (
