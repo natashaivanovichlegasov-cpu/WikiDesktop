@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -98,7 +98,6 @@ import { Taskbar } from './components/Taskbar';
 import { DesktopMenus } from './components/DesktopMenus';
 import { WikiBrowserWindow } from './components/WikiBrowserWindow';
 import { NewPageWindow, SandboxWindow } from './components/SpecialToolsWindows';
-import { UnifiedFileExplorerWindow } from './components/UnifiedFileExplorerWindow';
 import { SystemPropertiesWindow } from './components/SystemPropertiesWindow';
 import { ShortcutPropertiesWindow } from './components/ShortcutPropertiesWindow';
 import { ShortcutIconGraphic } from './components/ShortcutIconGraphic';
@@ -107,16 +106,55 @@ import { ExtensionBootScreen } from './components/ExtensionBootScreen';
 import { GlobalSearchPopup } from './components/GlobalSearchPopup';
 import { PrivacyComplianceWindow } from './components/PrivacyComplianceWindow';
 import { UserManagementWindow } from './components/UserManagementWindow';
-import { PaintEditorWindow } from './components/PaintEditorWindow';
-import { MidiEditorWindow } from './components/MidiEditorWindow';
-import { DocsEditorWindow } from './components/DocsEditorWindow';
-import { GimpEditorWindow } from './components/GimpEditorWindow';
 import { CalculatorWindow } from './components/CalculatorWindow';
-import { SheetsEditorWindow } from './components/SheetsEditorWindow';
 import { NewsImporterWindow } from './components/NewsImporterWindow';
-import { RepoExplorerWindow } from './components/RepoExplorerWindow';
 import { TaskManagerWindow } from './components/TaskManagerWindow';
 import { ConsoleWindow } from './components/ConsoleWindow';
+
+const UnifiedFileExplorerWindow = lazy(() =>
+  import('./components/UnifiedFileExplorerWindow').then((m) => ({
+    default: m.UnifiedFileExplorerWindow,
+  }))
+);
+const PaintEditorWindow = lazy(() =>
+  import('./components/PaintEditorWindow').then((m) => ({
+    default: m.PaintEditorWindow,
+  }))
+);
+const MidiEditorWindow = lazy(() =>
+  import('./components/MidiEditorWindow').then((m) => ({
+    default: m.MidiEditorWindow,
+  }))
+);
+const DocsEditorWindow = lazy(() =>
+  import('./components/DocsEditorWindow').then((m) => ({
+    default: m.DocsEditorWindow,
+  }))
+);
+const GimpEditorWindow = lazy(() =>
+  import('./components/GimpEditorWindow').then((m) => ({
+    default: m.GimpEditorWindow,
+  }))
+);
+const SheetsEditorWindow = lazy(() =>
+  import('./components/SheetsEditorWindow').then((m) => ({
+    default: m.SheetsEditorWindow,
+  }))
+);
+const RepoExplorerWindow = lazy(() =>
+  import('./components/RepoExplorerWindow').then((m) => ({
+    default: m.RepoExplorerWindow,
+  }))
+);
+
+function WindowChunkFallback({ label }: { label: string }) {
+  return (
+    <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-slate-50/90 text-slate-600 dark:bg-slate-900/90 dark:text-slate-300">
+      <RefreshCw className="h-5 w-5 animate-spin text-sky-500" />
+      <p className="text-xs font-medium tracking-wide">{label}</p>
+    </div>
+  );
+}
 import {
   GlobalContextMenu,
   type GlobalContextMenuState,
@@ -1444,37 +1482,47 @@ function DesktopOSApp() {
             )}
 
             {win.kind === 'paint' && (
-              <PaintEditorWindow
-                user={user}
-                publicUser={publicUser}
-                canManageAll={canManageUsers}
-                onDirtyChange={getDirtyCallback(win.id)}
-              />
+              <Suspense fallback={<WindowChunkFallback label="Carregando Editor Paint…" />}>
+                <PaintEditorWindow
+                  user={user}
+                  publicUser={publicUser}
+                  canManageAll={canManageUsers}
+                  onDirtyChange={getDirtyCallback(win.id)}
+                />
+              </Suspense>
             )}
 
             {win.kind === 'gimp' && (
-              <GimpEditorWindow
-                onDirtyChange={getDirtyCallback(win.id)}
-              />
+              <Suspense fallback={<WindowChunkFallback label="Carregando Editor de Imagem…" />}>
+                <GimpEditorWindow
+                  onDirtyChange={getDirtyCallback(win.id)}
+                />
+              </Suspense>
             )}
 
             {win.kind === 'midi' && (
-              <MidiEditorWindow
-                onDirtyChange={getDirtyCallback(win.id)}
-              />
+              <Suspense fallback={<WindowChunkFallback label="Carregando Estúdio MIDI…" />}>
+                <MidiEditorWindow
+                  onDirtyChange={getDirtyCallback(win.id)}
+                />
+              </Suspense>
             )}
 
             {win.kind === 'docs' && (
-              <DocsEditorWindow
-                authorName={publicUser?.displayName || user.displayName || user.email || 'Você'}
-                onDirtyChange={getDirtyCallback(win.id)}
-              />
+              <Suspense fallback={<WindowChunkFallback label="Carregando Editor de Texto…" />}>
+                <DocsEditorWindow
+                  authorName={publicUser?.displayName || user.displayName || user.email || 'Você'}
+                  onDirtyChange={getDirtyCallback(win.id)}
+                />
+              </Suspense>
             )}
 
             {win.kind === 'sheets' && (
-              <SheetsEditorWindow
-                onDirtyChange={getDirtyCallback(win.id)}
-              />
+              <Suspense fallback={<WindowChunkFallback label="Carregando Editor de Planilhas…" />}>
+                <SheetsEditorWindow
+                  onDirtyChange={getDirtyCallback(win.id)}
+                />
+              </Suspense>
             )}
 
             {win.kind === 'calculator' && (
@@ -1540,12 +1588,14 @@ function DesktopOSApp() {
             )}
 
             {win.kind === 'repos' && (
-              <RepoExplorerWindow
-                user={user}
-                publicUser={publicUser}
-                existingPages={allAccessiblePages}
-                onOpenPage={(pageId) => openWindow('wiki', { pageId })}
-              />
+              <Suspense fallback={<WindowChunkFallback label="Carregando Explorador Científico…" />}>
+                <RepoExplorerWindow
+                  user={user}
+                  publicUser={publicUser}
+                  existingPages={allAccessiblePages}
+                  onOpenPage={(pageId) => openWindow('wiki', { pageId })}
+                />
+              </Suspense>
             )}
 
             {win.kind === 'newpage' && (
@@ -1583,76 +1633,78 @@ function DesktopOSApp() {
             )}
 
             {win.kind === 'filebrowser' && (
-              <UnifiedFileExplorerWindow
-                user={user}
-                isAdmin={isAdmin}
-                isBureaucrat={isBureaucrat}
-                canManageUsers={canManageUsers}
-                publicUser={publicUser}
-                privateUser={privateUser}
-                wallpaper={wallpaper}
-                theme={theme}
-                initialPath={win.initialPath || 'raiz'}
-                extensions={extensions}
-                bots={bots}
-                templates={templates}
-                wikiImages={wikiImages}
-                pages={pages}
-                drafts={drafts}
-                recentChanges={recentChanges}
-                watchlistIds={privateUser?.watchlist ?? []}
-                notifications={notifications}
-                consent={privacyConsent}
-                windows={windows}
-                activeWindowId={activeWindowId}
-                onRefreshExtensions={() => {
-                  void (async () => {
-                    await seedInitialExtensionsIfMissing(user);
-                    await runExtensionBoot();
-                  })();
-                }}
-                onOpenWikiPage={(pageId, initialTab) =>
-                  openWindow('wiki', { pageId, initialTab })
-                }
-                onNavigateSlug={handleNavigateSlug}
-                onOpenNewPage={(opts) =>
-                  openWindow('newpage', {
-                    initialCategory: opts?.initialCategory,
-                    initialNamespace: opts?.initialNamespace,
-                    template: opts?.template,
-                  })
-                }
-                onOpenSandbox={() => openWindow('sandbox')}
-                onOpenApp={(appKind, opts) => openWindow(appKind, opts)}
-                onOpenWindow={(k, o) => openWindow(k, o)}
-                onOpenSystemProperties={() =>
-                  openWindow('filebrowser', {
-                    initialPath: 'configuracoes/propriedades',
-                  })
-                }
-                onChangeWallpaper={(wpId) => void handleChangeWallpaper(wpId)}
-                onChangeTheme={(t) => void handleChangeTheme(t)}
-                onResetIcons={() => void handleResetIcons()}
-                onProfileUpdated={(displayName, bio) =>
-                  setPublicUser((cur) =>
-                    cur ? { ...cur, displayName, bio } : cur
-                  )
-                }
-                onToggleWatchlist={(pageId) => void handleToggleWatchlist(pageId)}
-                onMarkNotifRead={(id) => void markNotificationRead(id)}
-                onDeleteNotif={(id) => void deleteNotification(id)}
-                onConsentUpdated={(next) => setPrivacyConsent(next)}
-                onRevokeConsent={handleRevokeConsent}
-                onFocusWindow={handleFocusWindow}
-                onMinimizeWindow={handleMinimizeWindow}
-                onToggleMaximize={handleToggleMaximize}
-                onCloseWindow={handleCloseWindow}
-                onCascadeWindows={handleCascadeWindows}
-                onMinimizeAll={handleMinimizeAll}
-                onRestoreAll={handleRestoreAll}
-                onDirtyChange={getDirtyCallback(win.id)}
-                onLogout={() => void handleLogout()}
-              />
+              <Suspense fallback={<WindowChunkFallback label="Carregando Navegador de Arquivos…" />}>
+                <UnifiedFileExplorerWindow
+                  user={user}
+                  isAdmin={isAdmin}
+                  isBureaucrat={isBureaucrat}
+                  canManageUsers={canManageUsers}
+                  publicUser={publicUser}
+                  privateUser={privateUser}
+                  wallpaper={wallpaper}
+                  theme={theme}
+                  initialPath={win.initialPath || 'raiz'}
+                  extensions={extensions}
+                  bots={bots}
+                  templates={templates}
+                  wikiImages={wikiImages}
+                  pages={pages}
+                  drafts={drafts}
+                  recentChanges={recentChanges}
+                  watchlistIds={privateUser?.watchlist ?? []}
+                  notifications={notifications}
+                  consent={privacyConsent}
+                  windows={windows}
+                  activeWindowId={activeWindowId}
+                  onRefreshExtensions={() => {
+                    void (async () => {
+                      await seedInitialExtensionsIfMissing(user);
+                      await runExtensionBoot();
+                    })();
+                  }}
+                  onOpenWikiPage={(pageId, initialTab) =>
+                    openWindow('wiki', { pageId, initialTab })
+                  }
+                  onNavigateSlug={handleNavigateSlug}
+                  onOpenNewPage={(opts) =>
+                    openWindow('newpage', {
+                      initialCategory: opts?.initialCategory,
+                      initialNamespace: opts?.initialNamespace,
+                      template: opts?.template,
+                    })
+                  }
+                  onOpenSandbox={() => openWindow('sandbox')}
+                  onOpenApp={(appKind, opts) => openWindow(appKind, opts)}
+                  onOpenWindow={(k, o) => openWindow(k, o)}
+                  onOpenSystemProperties={() =>
+                    openWindow('filebrowser', {
+                      initialPath: 'configuracoes/propriedades',
+                    })
+                  }
+                  onChangeWallpaper={(wpId) => void handleChangeWallpaper(wpId)}
+                  onChangeTheme={(t) => void handleChangeTheme(t)}
+                  onResetIcons={() => void handleResetIcons()}
+                  onProfileUpdated={(displayName, bio) =>
+                    setPublicUser((cur) =>
+                      cur ? { ...cur, displayName, bio } : cur
+                    )
+                  }
+                  onToggleWatchlist={(pageId) => void handleToggleWatchlist(pageId)}
+                  onMarkNotifRead={(id) => void markNotificationRead(id)}
+                  onDeleteNotif={(id) => void deleteNotification(id)}
+                  onConsentUpdated={(next) => setPrivacyConsent(next)}
+                  onRevokeConsent={handleRevokeConsent}
+                  onFocusWindow={handleFocusWindow}
+                  onMinimizeWindow={handleMinimizeWindow}
+                  onToggleMaximize={handleToggleMaximize}
+                  onCloseWindow={handleCloseWindow}
+                  onCascadeWindows={handleCascadeWindows}
+                  onMinimizeAll={handleMinimizeAll}
+                  onRestoreAll={handleRestoreAll}
+                  onDirtyChange={getDirtyCallback(win.id)}
+                  onLogout={() => void handleLogout()}
+                />
+              </Suspense>
             )}
 
             {win.kind === 'properties' &&
