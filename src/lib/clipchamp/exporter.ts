@@ -118,11 +118,12 @@ async function renderAudioMixOffline(
             );
           }
         }
-      } else if (clip.assetId) {
-        const asset = assets.get(clip.assetId);
-        if (!asset?.url) continue;
+      } else if (clip.assetId || clip.sourceUrl) {
+        const asset = clip.assetId ? assets.get(clip.assetId) : undefined;
+        const audioUrl = asset?.url ?? clip.sourceUrl;
+        if (!audioUrl) continue;
         try {
-          const resp = await fetch(asset.url);
+          const resp = await fetch(audioUrl);
           const arr = await resp.arrayBuffer();
           const decoded = await offline.decodeAudioData(arr.slice(0));
           const src = offline.createBufferSource();

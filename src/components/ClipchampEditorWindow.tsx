@@ -23,6 +23,7 @@ import {
   Play,
   Plus,
   Redo2,
+  RefreshCw,
   Repeat,
   RotateCcw,
   Save,
@@ -102,6 +103,35 @@ export interface ClipchampEditorWindowProps {
   onDirtyChange?: (dirty: boolean) => void;
 }
 
+interface RepoMusicTrack {
+  id: string;
+  name: string;
+  fileName: string;
+  folder: string;
+  url: string;
+  sizeBytes: number;
+  modifiedAt: string;
+}
+
+function makeTrackWaveform(seed: string, bars = 40): number[] {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Array.from({ length: bars }, (_, i) => {
+    const x = Math.sin((h >>> 0) * 0.001 + i * 0.72) * 0.5 + 0.5;
+    const y = Math.cos(i * 0.35 + ((h >>> 4) % 7)) * 0.5 + 0.5;
+    return Number((0.22 + 0.72 * (x * 0.65 + y * 0.35)).toFixed(2));
+  });
+}
+
+function formatMusicSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 type LeftTab =
   | 'media'
   | 'record'
@@ -164,6 +194,12 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
   const [pxPerSec, setPxPerSec] = useState(64);
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [previewingAudioId, setPreviewingAudioId] = useState<AudioSynthId | null>(null);
+  const [repoMusic, setRepoMusic] = useState<RepoMusicTrack[]>([]);
+  const [repoMusicLoading, setRepoMusicLoading] = useState(false);
+  const [repoMusicError, setRepoMusicError] = useState<string | null>(null);
+  const [repoMusicFolder, setRepoMusicFolder] = useState<string>('todas');
+  const [repoMusicDurations, setRepoMusicDurations] = useState<Record<string, number>>({});
+  const [previewingRepoUrl, setPreviewingRepoUrl] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [templateCategory, setTemplateCategory] = useState<TemplateCategoryId>('todos');
   const [filterCategory, setFilterCategory] = useState<FilterCategoryId>('todos');
@@ -196,6 +232,7 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const videoCacheRef = useRef<Map<string, HTMLVideoElement>>(new Map());
   const audioCacheRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const repoPreviewAudioRef = useRef<HTMLAudioElement | null>(null);
   const dragStateRef = useRef<DragState | null>(null);
   const scrubbingRef = useRef(false);
   const exportCancelRef = useRef(false);
@@ -261,8 +298,87 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
         a.pause();
         a.src = '';
       });
+      if (repoPreviewAudioRef.current) {
+        repoPreviewAudioRef.current.pause();
+        repoPreviewAudioRef.current.src = '';
+        repoPreviewAudioRef.current = null;
+      }
     };
   }, []);
+
+  const fetchRepoMusic = useCallback(async (showToast = false) => {
+    setRepoMusicLoading(true);
+    setRepoMusicError(null);
+    try {
+      const resp = await fetch('/api/music', { cache: 'no-store' });
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      const data = (await resp.json()) as {
+        folder?: string;
+        total?: number;
+        tracks?: RepoMusicTrack[];
+      };
+      const tracks = Array.isArray(data.tracks) ? data.tracks : [];
+      setRepoMusic(tracks);
+
+      // Register MediaAssets + HTMLAudioElement metadata for instant playback/export
+      setAssets((prev) => {
+        const byId = new Map(prev.map((a) => [a.id, a]));
+        let changed = false;
+        for (const t of tracks) {
+          if (!byId.has(t.id)) {
+            byId.set(t.id, {
+              id: t.id,
+              name: t.name,
+              kind: 'audio',
+              duration: 12,
+              url: t.url,
+              color: '#10b981',
+              waveform: makeTrackWaveform(t.id),
+            });
+            changed = true;
+          }
+        }
+        return changed ? Array.from(byId.values()) : prev;
+      });
+
+      for (const t of tracks) {
+        if (!audioCacheRef.current.has(t.id)) {
+          const aud = new Audio();
+          aud.preload = 'metadata';
+          aud.src = t.url;
+          aud.addEventListener('loadedmetadata', () => {
+            if (Number.isFinite(aud.duration) && aud.duration > 0) {
+              const dur = Number(aud.duration.toFixed(1));
+              setRepoMusicDurations((prev) => (prev[t.id] === dur ? prev : { ...prev, [t.id]: dur }));
+              setAssets((prev) =>
+                prev.map((a) => (a.id === t.id ? { ...a, duration: dur } : a))
+              );
+            }
+          });
+          audioCacheRef.current.set(t.id, aud);
+        }
+      }
+
+      if (showToast) {
+        notifyStatus(
+          tracks.length === 0
+            ? 'Nenhum arquivo MP3 encontrado em public/music'
+            : `${tracks.length} ${tracks.length === 1 ? 'música MP3 carregada' : 'músicas MP3 carregadas'} do repositório`
+        );
+      }
+    } catch {
+      setRepoMusicError('Não foi possível ler a pasta public/music.');
+    } finally {
+      setRepoMusicLoading(false);
+    }
+  }, [notifyStatus]);
+
+  // Automatically scan public/music/*.mp3 when the editor opens
+  useEffect(() => {
+    void fetchRepoMusic(false);
+  }, [fetchRepoMusic]);
 
   const commitClips = useCallback(
     (updater: (prev: ClipItem[]) => ClipItem[]) => {
@@ -585,13 +701,15 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
     (time: number, playing: boolean) => {
       const ts = projectRef.current.trackSettings ?? DEFAULT_TRACK_SETTINGS;
       for (const clip of projectRef.current.clips) {
-        if (!clip.assetId) continue;
+        const audioKey = clip.assetId ?? clip.sourceUrl;
+        if (!audioKey) continue;
         const active = time >= clip.start && time < clip.start + clip.duration;
         const targetTime = Math.max(0, clip.trimStart + (time - clip.start) * clip.speed);
         const trackAud = isTrackAudible(clip.track, ts);
         const trackVol = ts[clip.track].volume;
 
         if (clip.kind === 'video') {
+          if (!clip.assetId) continue;
           const vid = videoCacheRef.current.get(clip.assetId);
           if (!vid) continue;
           vid.muted = globalMuted || !trackAud || clip.muted;
@@ -609,7 +727,13 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
             }
           }
         } else if (clip.kind === 'audio') {
-          const aud = audioCacheRef.current.get(clip.assetId);
+          let aud = audioCacheRef.current.get(audioKey);
+          if (!aud && clip.sourceUrl && clip.sourceUrl.startsWith('/music/')) {
+            aud = new Audio();
+            aud.preload = 'metadata';
+            aud.src = clip.sourceUrl;
+            audioCacheRef.current.set(audioKey, aud);
+          }
           if (!aud) continue;
           aud.muted = globalMuted || !trackAud || clip.muted;
           aud.volume = Math.min(1, Math.max(0, clip.volume * trackVol));
@@ -1138,6 +1262,66 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
       notifyStatus(`Áudio "${def.name}" adicionado`);
     },
     [commitClips, notifyStatus]
+  );
+
+  const addRepoMusicToTimeline = useCallback(
+    (track: RepoMusicTrack) => {
+      const dur = repoMusicDurations[track.id] || 12;
+      const folderColors: Record<string, string> = {
+        lofi: '#0ea5e9',
+        eletronica: '#8b5cf6',
+        cinema: '#f59e0b',
+        ambiente: '#10b981',
+      };
+      const color = folderColors[track.folder.toLowerCase()] ?? '#10b981';
+      const clip = makeBaseClip({
+        track: 'audio',
+        name: track.name,
+        kind: 'audio',
+        assetId: track.id,
+        sourceUrl: track.url,
+        start: 0,
+        duration: dur,
+        color,
+        volume: 0.55,
+        fadeOut: Math.min(1.0, dur * 0.15),
+        waveform: makeTrackWaveform(track.id),
+      });
+      commitClips((prev) => [...prev, clip]);
+      setSelectedClipId(clip.id);
+      notifyStatus(`MP3 "${track.name}" adicionado à timeline`);
+    },
+    [commitClips, notifyStatus, repoMusicDurations]
+  );
+
+  const togglePreviewRepoMusic = useCallback(
+    (track: RepoMusicTrack) => {
+      audioEngineRef.current?.stopAll();
+      setPreviewingAudioId(null);
+
+      if (previewingRepoUrl === track.url) {
+        repoPreviewAudioRef.current?.pause();
+        setPreviewingRepoUrl(null);
+        return;
+      }
+
+      if (!repoPreviewAudioRef.current) {
+        const el = new Audio();
+        el.addEventListener('ended', () => setPreviewingRepoUrl(null));
+        repoPreviewAudioRef.current = el;
+      }
+      const el = repoPreviewAudioRef.current;
+      el.pause();
+      el.src = track.url;
+      el.currentTime = 0;
+      el.volume = 0.65;
+      void el.play().catch(() => {
+        setPreviewingRepoUrl(null);
+        notifyStatus(`Não foi possível reproduzir "${track.name}"`);
+      });
+      setPreviewingRepoUrl(track.url);
+    },
+    [notifyStatus, previewingRepoUrl]
   );
 
   const applyTemplate = useCallback(
@@ -1918,57 +2102,183 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
                 );
               })()}
 
-              {activeTab === 'music' && (
-                <div className="flex flex-col gap-2">
-                  <p className="text-[11px] text-[#9ea3b5]">
-                    Trilhas e efeitos sintetizados localmente sem direitos autorais.
-                  </p>
-                  {AUDIO_SYNTH_LIBRARY.map((a) => {
-                    const playingThis = previewingAudioId === a.id;
-                    return (
-                      <div
-                        key={a.id}
-                        className="flex items-center gap-2 rounded-md border border-[#2f313f] bg-[#242632] p-2"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (playingThis) {
-                              audioEngineRef.current?.stopAll();
-                              setPreviewingAudioId(null);
-                            } else {
-                              audioEngineRef.current?.startLoop(a.id, 0.45);
-                              setPreviewingAudioId(a.id);
-                            }
-                          }}
-                          title={playingThis ? 'Parar prévia' : 'Ouvir prévia'}
-                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-[#323544] text-white hover:bg-[#7c5cff]"
-                        >
-                          {playingThis ? (
-                            <Pause className="h-3.5 w-3.5" />
-                          ) : (
-                            <Play className="h-3.5 w-3.5" />
-                          )}
-                        </button>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-xs font-medium text-[#eceef4]">{a.name}</p>
-                          <p className="text-[10px] text-[#9ea3b5] tabular-nums">
-                            {a.category === 'music' ? `Música · ${a.bpm} BPM` : 'Efeito SFX'} · {a.duration}s
+              {activeTab === 'music' && (() => {
+                const folders = Array.from(new Set(repoMusic.map((m) => m.folder))).sort((a, b) =>
+                  a.localeCompare(b, 'pt-BR')
+                );
+                const visibleRepoTracks = repoMusic.filter(
+                  (m) => repoMusicFolder === 'todas' || m.folder === repoMusicFolder
+                );
+                return (
+                  <div className="flex flex-col gap-3">
+                    <div className="flex flex-col gap-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-semibold text-[#eceef4]">
+                            Músicas MP3 do repositório
+                          </p>
+                          <p className="truncate text-[10px] text-[#9ea3b5]">
+                            Pasta: public/music ({repoMusic.length}{' '}
+                            {repoMusic.length === 1 ? 'arquivo' : 'arquivos'})
                           </p>
                         </div>
                         <button
                           type="button"
-                          onClick={() => addSynthAudioToTimeline(a.id)}
-                          title="Adicionar à trilha de áudio"
-                          className="rounded bg-[#7c5cff] p-1.5 text-white hover:bg-[#6a48f5]"
+                          onClick={() => void fetchRepoMusic(true)}
+                          disabled={repoMusicLoading}
+                          title="Buscar novamente arquivos MP3 na pasta public/music"
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[#2f313f] bg-[#242632] text-[#d5d7e0] transition-colors hover:border-[#7c5cff] hover:text-white disabled:opacity-50"
                         >
-                          <Plus className="h-3 w-3" />
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${repoMusicLoading ? 'animate-spin' : ''}`}
+                          />
                         </button>
                       </div>
-                    );
-                  })}
-                </div>
-              )}
+
+                      {folders.length > 1 && (
+                        <div className="flex flex-wrap gap-1">
+                          {['todas', ...folders].map((f) => {
+                            const active = repoMusicFolder === f;
+                            return (
+                              <button
+                                key={f}
+                                type="button"
+                                onClick={() => setRepoMusicFolder(f)}
+                                className={`rounded border px-2 py-0.5 text-[10px] font-medium capitalize transition-colors ${
+                                  active
+                                    ? 'border-[#10b981] bg-[#14332a] text-[#d1fae5]'
+                                    : 'border-[#2e303e] bg-[#232531] text-[#b4b8c8] hover:border-[#10b981]'
+                                }`}
+                              >
+                                {f === 'todas' ? 'Todas' : f}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {repoMusicError && (
+                        <p className="rounded border border-[#7f1d1d] bg-[#2a1517] px-2.5 py-2 text-[10px] text-[#fca5a5]">
+                          {repoMusicError}
+                        </p>
+                      )}
+
+                      {repoMusicLoading && repoMusic.length === 0 ? (
+                        <p className="py-3 text-center text-[11px] text-[#9ea3b5]">
+                          Buscando arquivos MP3…
+                        </p>
+                      ) : visibleRepoTracks.length === 0 ? (
+                        <p className="rounded border border-[#2f313f] bg-[#1d1f29] px-2.5 py-2.5 text-[10px] text-[#9ea3b5]">
+                          Nenhum arquivo .mp3 encontrado em <code className="text-[#d5d7e0]">public/music</code>.
+                        </p>
+                      ) : (
+                        <div className="flex flex-col gap-1.5">
+                          {visibleRepoTracks.map((m) => {
+                            const playingThis = previewingRepoUrl === m.url;
+                            const dur = repoMusicDurations[m.id];
+                            return (
+                              <div
+                                key={m.id}
+                                className="flex items-center gap-2 rounded-md border border-[#2f313f] bg-[#242632] p-2"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => togglePreviewRepoMusic(m)}
+                                  title={playingThis ? 'Parar prévia' : 'Ouvir MP3'}
+                                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded text-white transition-colors ${
+                                    playingThis
+                                      ? 'bg-[#10b981]'
+                                      : 'bg-[#323544] hover:bg-[#10b981]'
+                                  }`}
+                                >
+                                  {playingThis ? (
+                                    <Pause className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <Play className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-xs font-medium text-[#eceef4]">
+                                    {m.name}
+                                  </p>
+                                  <p className="truncate text-[10px] text-[#9ea3b5] tabular-nums">
+                                    MP3 · {m.folder}
+                                    {dur ? ` · ${dur}s` : ''} · {formatMusicSize(m.sizeBytes)}
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => addRepoMusicToTimeline(m)}
+                                  title="Adicionar MP3 à trilha de áudio"
+                                  className="rounded bg-[#10b981] p-1.5 text-white hover:bg-[#059669]"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="border-t border-[#2d2f3c] pt-2.5">
+                      <p className="mb-1.5 text-[11px] font-semibold text-[#eceef4]">
+                        Trilhas e efeitos sintetizados
+                      </p>
+                      <div className="flex flex-col gap-1.5">
+                        {AUDIO_SYNTH_LIBRARY.map((a) => {
+                          const playingThis = previewingAudioId === a.id;
+                          return (
+                            <div
+                              key={a.id}
+                              className="flex items-center gap-2 rounded-md border border-[#2f313f] bg-[#242632] p-2"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (repoPreviewAudioRef.current) {
+                                    repoPreviewAudioRef.current.pause();
+                                    setPreviewingRepoUrl(null);
+                                  }
+                                  if (playingThis) {
+                                    audioEngineRef.current?.stopAll();
+                                    setPreviewingAudioId(null);
+                                  } else {
+                                    audioEngineRef.current?.startLoop(a.id, 0.45);
+                                    setPreviewingAudioId(a.id);
+                                  }
+                                }}
+                                title={playingThis ? 'Parar prévia' : 'Ouvir prévia'}
+                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded bg-[#323544] text-white hover:bg-[#7c5cff]"
+                              >
+                                {playingThis ? (
+                                  <Pause className="h-3.5 w-3.5" />
+                                ) : (
+                                  <Play className="h-3.5 w-3.5" />
+                                )}
+                              </button>
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-xs font-medium text-[#eceef4]">{a.name}</p>
+                                <p className="text-[10px] text-[#9ea3b5] tabular-nums">
+                                  {a.category === 'music' ? `Música · ${a.bpm} BPM` : 'Efeito SFX'} · {a.duration}s
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => addSynthAudioToTimeline(a.id)}
+                                title="Adicionar à trilha de áudio"
+                                className="rounded bg-[#7c5cff] p-1.5 text-white hover:bg-[#6a48f5]"
+                              >
+                                <Plus className="h-3 w-3" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {activeTab === 'elements' && (
                 <div className="flex flex-col gap-2">

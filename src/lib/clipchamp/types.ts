@@ -32,7 +32,19 @@ export type FilterPresetId =
   | 'arctic'
   | 'dreamy'
   | 'retro'
-  | 'infrared';
+  | 'infrared'
+  | 'blockbuster'
+  | 'thrillerDark'
+  | 'indieWarm'
+  | 'polaroid'
+  | 'super8'
+  | 'sepiaNoir'
+  | 'sunsetGlow'
+  | 'oceanic'
+  | 'tropical'
+  | 'highKey'
+  | 'charcoal'
+  | 'duotoneNeon';
 
 export type TransitionId =
   | 'none'
@@ -158,6 +170,7 @@ export interface ClipItem {
   duration: number; // visible duration on timeline (seconds)
   trimStart: number; // source offset in seconds
   assetId?: string;
+  sourceUrl?: string;
   sceneId?: ProceduralSceneId;
   synthId?: AudioSynthId;
   stickerKind?: StickerKind;
@@ -485,6 +498,78 @@ export const FILTER_PRESETS: Record<
     category: 'criativo',
     css: 'hue-rotate(285deg) saturate(1.6) contrast(1.22)',
     preview: 'linear-gradient(135deg,#831843,#f472b6,#fef2f2)',
+  },
+  blockbuster: {
+    label: 'Blockbuster Azul',
+    category: 'cinema',
+    css: 'contrast(1.3) saturate(1.18) brightness(0.95) hue-rotate(12deg)',
+    preview: 'linear-gradient(135deg,#0f172a,#0284c7,#f59e0b)',
+  },
+  thrillerDark: {
+    label: 'Suspense Sombrio',
+    category: 'cinema',
+    css: 'contrast(1.38) saturate(0.58) brightness(0.84) hue-rotate(165deg)',
+    preview: 'linear-gradient(135deg,#020617,#1e293b,#334155)',
+  },
+  indieWarm: {
+    label: 'Indie Quente',
+    category: 'cinema',
+    css: 'contrast(0.95) saturate(1.08) sepia(0.28) brightness(1.05)',
+    preview: 'linear-gradient(135deg,#451a03,#b45309,#fde68a)',
+  },
+  polaroid: {
+    label: 'Polaroid',
+    category: 'vintage',
+    css: 'contrast(0.92) brightness(1.12) saturate(0.88) sepia(0.22)',
+    preview: 'linear-gradient(135deg,#d6d3d1,#a8a29e,#fef3c7)',
+  },
+  super8: {
+    label: 'Super 8mm',
+    category: 'vintage',
+    css: 'sepia(0.52) contrast(1.16) saturate(0.92) brightness(0.96)',
+    preview: 'linear-gradient(135deg,#292524,#92400e,#d97706)',
+  },
+  sepiaNoir: {
+    label: 'Sépia Noir',
+    category: 'vintage',
+    css: 'sepia(0.68) contrast(1.42) brightness(0.88)',
+    preview: 'linear-gradient(135deg,#1c1917,#57534e,#a8a29e)',
+  },
+  sunsetGlow: {
+    label: 'Brilho Poente',
+    category: 'cor',
+    css: 'saturate(1.62) contrast(1.1) sepia(0.22) hue-rotate(-18deg) brightness(1.06)',
+    preview: 'linear-gradient(135deg,#7f1d1d,#f97316,#fde047)',
+  },
+  oceanic: {
+    label: 'Oceânico',
+    category: 'cor',
+    css: 'saturate(1.28) contrast(1.1) hue-rotate(155deg) brightness(1.02)',
+    preview: 'linear-gradient(135deg,#083344,#0891b2,#67e8f9)',
+  },
+  tropical: {
+    label: 'Tropical',
+    category: 'cor',
+    css: 'saturate(1.7) contrast(1.14) brightness(1.06) hue-rotate(6deg)',
+    preview: 'linear-gradient(135deg,#047857,#14b8a6,#facc15)',
+  },
+  highKey: {
+    label: 'P&B High-Key',
+    category: 'pb',
+    css: 'grayscale(1) brightness(1.24) contrast(1.22)',
+    preview: 'linear-gradient(135deg,#71717a,#e4e4e7,#ffffff)',
+  },
+  charcoal: {
+    label: 'Carvão Fosco',
+    category: 'pb',
+    css: 'grayscale(1) contrast(1.28) brightness(0.9)',
+    preview: 'linear-gradient(135deg,#09090b,#27272a,#52525b)',
+  },
+  duotoneNeon: {
+    label: 'Duotone Roxo',
+    category: 'criativo',
+    css: 'sepia(1) hue-rotate(235deg) saturate(2.1) contrast(1.2)',
+    preview: 'linear-gradient(135deg,#3b0764,#9333ea,#22d3ee)',
   },
 };
 

@@ -815,6 +815,132 @@ async function startServer() {
     }
   });
 
+  // Repository MP3 music library (auto-discovered when the video editor opens)
+  const MUSIC_DIR = path.resolve(APP_ROOT, 'public', 'music');
+  const REAL_MUSIC_DIR = (() => {
+    try {
+      return fs.realpathSync(MUSIC_DIR);
+    } catch {
+      return MUSIC_DIR;
+    }
+  })();
+
+  interface RepoMusicTrack {
+    id: string;
+    name: string;
+    fileName: string;
+    folder: string;
+    url: string;
+    sizeBytes: number;
+    modifiedAt: string;
+  }
+
+  function formatMusicDisplayName(fileName: string): string {
+    const base = fileName.replace(/\.mp3$/i, '');
+    return base
+      .replace(/[_-]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/\b\w/g, (ch) => ch.toUpperCase());
+  }
+
+  function scanMusicDir(dir: string, relParts: string[], depth: number, acc: RepoMusicTrack[]): void {
+    if (depth > 3 || acc.length >= 200) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+    for (const entry of entries) {
+      if (acc.length >= 200) break;
+      if (entry.name.startsWith('.')) continue;
+      const fullPath = path.resolve(dir, entry.name);
+      if (!isInsideRoot(fullPath, MUSIC_DIR)) continue;
+
+      let realPath: string;
+      try {
+        realPath = fs.realpathSync(fullPath);
+      } catch {
+        continue;
+      }
+      if (!isInsideRoot(realPath, REAL_MUSIC_DIR)) continue;
+
+      let stat: fs.Stats;
+      try {
+        stat = fs.statSync(realPath);
+      } catch {
+        continue;
+      }
+
+      if (stat.isDirectory()) {
+        scanMusicDir(realPath, [...relParts, entry.name], depth + 1, acc);
+      } else if (stat.isFile() && /\.mp3$/i.test(entry.name)) {
+        const parts = [...relParts, entry.name];
+        const relPath = parts.join('/');
+        const folderLabel = relParts.length > 0 ? relParts.join(' / ') : 'geral';
+        const url = `/music/${parts.map((seg) => encodeURIComponent(seg)).join('/')}`;
+        acc.push({
+          id: `mp3-${hashId(relPath.toLowerCase())}`,
+          name: formatMusicDisplayName(entry.name),
+          fileName: entry.name,
+          folder: folderLabel,
+          url,
+          sizeBytes: stat.size,
+          modifiedAt: stat.mtime.toISOString(),
+        });
+      }
+    }
+  }
+
+  app.get('/api/music', (_req, res) => {
+    const tracks: RepoMusicTrack[] = [];
+    if (fs.existsSync(MUSIC_DIR)) {
+      scanMusicDir(MUSIC_DIR, [], 0, tracks);
+    }
+    res.json({
+      folder: 'public/music',
+      total: tracks.length,
+      tracks,
+    });
+  });
+
+  // Serve only .mp3 files from public/music with strict confinement and HTTP Range support
+  app.use('/music', (req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      res.status(405).type('text/plain').send('Method Not Allowed');
+      return;
+    }
+    const decoded = decodePathSafely(req.path || '/');
+    if (!decoded || decoded.includes('\0') || !/\.mp3$/i.test(decoded)) {
+      res.status(404).type('text/plain').send('Not Found');
+      return;
+    }
+    const rel = decoded.replace(/^\/+/, '').replace(/\\/g, '/');
+    if (rel.split('/').some((seg) => !seg || seg === '.' || seg === '..' || seg.startsWith('.'))) {
+      res.status(404).type('text/plain').send('Not Found');
+      return;
+    }
+    const candidate = path.resolve(MUSIC_DIR, rel);
+    if (!isInsideRoot(candidate, MUSIC_DIR)) {
+      res.status(404).type('text/plain').send('Not Found');
+      return;
+    }
+    let realTarget: string;
+    try {
+      realTarget = fs.realpathSync(candidate);
+    } catch {
+      res.status(404).type('text/plain').send('Not Found');
+      return;
+    }
+    if (!isInsideRoot(realTarget, REAL_MUSIC_DIR)) {
+      res.status(404).type('text/plain').send('Not Found');
+      return;
+    }
+    next();
+  }, express.static(MUSIC_DIR, { dotfiles: 'deny', index: false, fallthrough: true }));
+
   // Explicit JSON 404 for unknown /api/* routes (never fall through to SPA HTML)
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Endpoint não encontrado.' });
