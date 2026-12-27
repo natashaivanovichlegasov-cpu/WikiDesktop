@@ -1,6 +1,7 @@
 import { useRef, useState, type ChangeEvent } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  BookA,
   BookOpen,
   Compass,
   Archive,
@@ -131,13 +132,16 @@ const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
   taskmanager: 'Gerenciador de Tarefas',
   console: 'Console da Wiki (CLI)',
   sourcegame: 'Source Engine (Half-Life 2 Arena)',
-  clipchamp: 'Clipchamp Studio (Editor de Vídeo)',
+  alphaPlayerV1: 'Alpha Player V1 (Editor de Vídeo)',
+  dictionary: 'Dicionário da Língua Portuguesa',
 };
 
 function renderLargeIcon(kind: DesktopShortcutDef['icon']) {
   switch (kind) {
     case 'book':
       return <BookOpen className="h-6 w-6 text-sky-500" />;
+    case 'bookA':
+      return <BookA className="h-6 w-6 text-amber-500" />;
     case 'compass':
       return <Compass className="h-6 w-6 text-indigo-500" />;
     case 'archive':

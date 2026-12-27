@@ -6,7 +6,7 @@ import {
   DEFAULT_VEGAS_FX,
   uid,
   type AspectRatioId,
-  type ClipchampProject,
+  type AlphaPlayerProject,
   type ClipItem,
   type ProceduralSceneId,
   type StickerKind,
@@ -4623,9 +4623,9 @@ export const VIDEO_TEMPLATES: VideoTemplateDef[] = [
   },
 ];
 
-const STORAGE_KEY = 'wazzima-clipchamp-project-v1';
+const STORAGE_KEY = 'wazzima-alpha-player-v1';
 
-export function createDefaultProject(): ClipchampProject {
+export function createDefaultProject(): AlphaPlayerProject {
   return {
     id: 'proj-default',
     name: 'Projeto sem título',
@@ -4649,12 +4649,12 @@ export function createDefaultProject(): ClipchampProject {
   };
 }
 
-export function loadSavedProject(): ClipchampProject {
+export function loadSavedProject(): AlphaPlayerProject {
   if (typeof window === 'undefined') return createDefaultProject();
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return createDefaultProject();
-    const parsed = JSON.parse(raw) as ClipchampProject;
+    const parsed = JSON.parse(raw) as AlphaPlayerProject;
     if (!parsed || !Array.isArray(parsed.clips)) return createDefaultProject();
     return {
       ...parsed,
@@ -4700,7 +4700,7 @@ export function loadSavedProject(): ClipchampProject {
   }
 }
 
-export function saveProject(project: ClipchampProject): void {
+export function saveProject(project: AlphaPlayerProject): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(

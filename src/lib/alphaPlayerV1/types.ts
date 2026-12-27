@@ -304,7 +304,7 @@ export interface ClipItem {
   waveform?: number[];
 }
 
-export interface ClipchampProject {
+export interface AlphaPlayerProject {
   id: string;
   name: string;
   aspectRatio: AspectRatioId;

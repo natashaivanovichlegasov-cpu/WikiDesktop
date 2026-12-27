@@ -1,4 +1,5 @@
 import {
+  BookA,
   BookOpen,
   Compass,
   FilePlus,
@@ -276,11 +277,11 @@ export function DesktopMenus({
             </button>
             <button
               type="button"
-              onClick={() => launch('clipchamp')}
+              onClick={() => launch('alphaPlayerV1')}
               className={itemClass}
             >
               <Clapperboard className="h-4 w-4 text-violet-500" />
-              <span>Clipchamp (Vídeos)</span>
+              <span>Alpha Player V1</span>
             </button>
             <button
               type="button"
@@ -305,6 +306,14 @@ export function DesktopMenus({
             >
               <Library className="h-4 w-4 text-indigo-500" />
               <span>Explorador Científico (Repositórios)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('dictionary')}
+              className={itemClass}
+            >
+              <BookA className="h-4 w-4 text-amber-500" />
+              <span>Dicionário (Português)</span>
             </button>
             <button
               type="button"
@@ -656,11 +665,11 @@ export function DesktopMenus({
             </button>
             <button
               type="button"
-              onClick={() => launch('clipchamp')}
+              onClick={() => launch('alphaPlayerV1')}
               className={itemClass}
             >
               <Clapperboard className="h-4 w-4 text-violet-500" />
-              <span>Clipchamp (Vídeos)</span>
+              <span>Alpha Player V1</span>
             </button>
             <button
               type="button"
@@ -685,6 +694,14 @@ export function DesktopMenus({
             >
               <Library className="h-4 w-4 text-indigo-500" />
               <span>Explorador Científico (Repositórios)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('dictionary')}
+              className={itemClass}
+            >
+              <BookA className="h-4 w-4 text-amber-500" />
+              <span>Dicionário (Português)</span>
             </button>
             <button
               type="button"

@@ -6,6 +6,7 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  BookA,
   BookOpen,
   Compass,
   Archive,
@@ -171,9 +172,14 @@ const SourceGameWindow = lazy(() =>
     default: m.SourceGameWindow,
   }))
 );
-const ClipchampEditorWindow = lazy(() =>
-  import('./components/ClipchampEditorWindow').then((m) => ({
-    default: m.ClipchampEditorWindow,
+const AlphaPlayerV1Window = lazy(() =>
+  import('./components/AlphaPlayerV1Window').then((m) => ({
+    default: m.AlphaPlayerV1Window,
+  }))
+);
+const DictionaryWindow = lazy(() =>
+  import('./components/DictionaryWindow').then((m) => ({
+    default: m.DictionaryWindow,
   }))
 );
 
@@ -242,6 +248,8 @@ function shortcutIcon(kind: DesktopShortcutDef['icon']) {
       return <Activity className="h-6 w-6 text-sky-300" />;
     case 'terminal':
       return <Terminal className="h-6 w-6 text-emerald-300" />;
+    case 'bookA':
+      return <BookA className="h-6 w-6 text-amber-300" />;
   }
 }
 
@@ -299,8 +307,10 @@ function windowIcon(kind: WindowKind) {
       return <Terminal className="h-3.5 w-3.5" />;
     case 'sourcegame':
       return <Gamepad2 className="h-3.5 w-3.5 text-amber-400" />;
-    case 'clipchamp':
+    case 'alphaPlayerV1':
       return <Clapperboard className="h-3.5 w-3.5 text-violet-400" />;
+    case 'dictionary':
+      return <BookA className="h-3.5 w-3.5 text-amber-400" />;
   }
 }
 
@@ -732,7 +742,8 @@ function DesktopOSApp() {
         'taskmanager',
         'console',
         'sourcegame',
-        'clipchamp',
+        'alphaPlayerV1',
+        'dictionary',
       ]);
 
       if (kind === 'dbbrowser') {
@@ -882,7 +893,8 @@ function DesktopOSApp() {
           taskmanager: { title: 'Gerenciador de Tarefas', w: Math.min(960, vw - 80), h: Math.min(620, vh - 56) },
           console: { title: 'Console da Wiki', w: Math.min(980, vw - 72), h: Math.min(640, vh - 52) },
           sourcegame: { title: 'Source Engine — Half-Life 2 Arena', w: Math.min(1260, vw - 36), h: Math.min(780, vh - 32) },
-          clipchamp: { title: 'Clipchamp Studio — Editor de Vídeo', w: Math.min(1280, vw - 36), h: Math.min(800, vh - 32) },
+          alphaPlayerV1: { title: 'Alpha Player V1 — Editor de Vídeo', w: Math.min(1280, vw - 36), h: Math.min(800, vh - 32) },
+          dictionary: { title: 'Dicionário da Língua Portuguesa', w: Math.min(1040, vw - 64), h: Math.min(680, vh - 48) },
         };
 
         const d = defaults[effectiveKind];
@@ -1634,11 +1646,17 @@ function DesktopOSApp() {
               </Suspense>
             )}
 
-            {win.kind === 'clipchamp' && (
-              <Suspense fallback={<WindowChunkFallback label="Carregando Clipchamp Studio…" />}>
-                <ClipchampEditorWindow
+            {win.kind === 'alphaPlayerV1' && (
+              <Suspense fallback={<WindowChunkFallback label="Carregando Alpha Player V1…" />}>
+                <AlphaPlayerV1Window
                   onDirtyChange={getDirtyCallback(win.id)}
                 />
+              </Suspense>
+            )}
+
+            {win.kind === 'dictionary' && (
+              <Suspense fallback={<WindowChunkFallback label="Carregando Dicionário da Língua Portuguesa…" />}>
+                <DictionaryWindow />
               </Suspense>
             )}
 

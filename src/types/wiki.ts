@@ -297,7 +297,8 @@ export type WindowKind =
   | 'taskmanager'
   | 'console'
   | 'sourcegame'
-  | 'clipchamp';
+  | 'alphaPlayerV1'
+  | 'dictionary';
 
 export interface DesktopWindowState {
   id: string;
@@ -325,6 +326,7 @@ export interface DesktopShortcutDef {
   label: string;
   icon:
     | 'book'
+    | 'bookA'
     | 'compass'
     | 'history'
     | 'filePlus'

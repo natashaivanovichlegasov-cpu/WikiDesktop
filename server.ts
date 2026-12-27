@@ -941,6 +941,127 @@ async function startServer() {
     next();
   }, express.static(MUSIC_DIR, { dotfiles: 'deny', index: false, fallthrough: true }));
 
+  // Portuguese dictionary live lookup proxy (Dicionário Aberto public API)
+  interface DictApiSense {
+    meaning: string;
+    register?: string;
+  }
+
+  interface DictApiEntry {
+    word: string;
+    partOfSpeech: string;
+    etymology: string;
+    definitions: DictApiSense[];
+    source: 'dicionario-aberto';
+  }
+
+  const dictCache = new Map<string, { createdAt: number; payload: { word: string; found: boolean; entries: DictApiEntry[] } }>();
+  const DICT_CACHE_TTL_MS = 15 * 60 * 1000;
+
+  function parseDicionarioAbertoXml(xml: string, fallbackWord: string): DictApiEntry[] {
+    const entries: DictApiEntry[] = [];
+    const entryMatches = xml.match(/<entry\b[^>]*>[\s\S]*?<\/entry>/gi) ?? (xml.includes('<sense') ? [xml] : []);
+
+    for (const block of entryMatches.slice(0, 6)) {
+      const formMatch = block.match(/<orth[^>]*>([\s\S]*?)<\/orth>/i);
+      const word = toSafeText(formMatch?.[1] ?? fallbackWord, 80) || fallbackWord;
+      const gramMatch = block.match(/<gramGrp[^>]*>([\s\S]*?)<\/gramGrp>/i);
+      const partOfSpeech = toSafeText(gramMatch?.[1] ?? '', 80) || 'verbete';
+      const etymMatch = block.match(/<etym[^>]*>([\s\S]*?)<\/etym>/i);
+      const etymology = toSafeText(etymMatch?.[1] ?? '', 400);
+
+      const senseMatches = block.match(/<sense\b[^>]*>[\s\S]*?<\/sense>/gi) ?? [];
+      const definitions: DictApiSense[] = [];
+
+      for (const senseBlock of senseMatches.slice(0, 12)) {
+        const usgMatch = senseBlock.match(/<usg[^>]*>([\s\S]*?)<\/usg>/i);
+        const register = usgMatch ? toSafeText(usgMatch[1], 60) : '';
+        const defMatch = senseBlock.match(/<def[^>]*>([\s\S]*?)<\/def>/i);
+        if (!defMatch) continue;
+        const rawLines = defMatch[1]
+          .split(/\n+/)
+          .map((l) => toSafeText(l, 500))
+          .filter(Boolean);
+        const meaning = rawLines.join(' ').replace(/\s*;\s*$/, '').trim();
+        if (meaning) {
+          definitions.push(register ? { meaning, register } : { meaning });
+        }
+      }
+
+      if (definitions.length > 0) {
+        entries.push({
+          word,
+          partOfSpeech,
+          etymology,
+          definitions,
+          source: 'dicionario-aberto',
+        });
+      }
+    }
+
+    return entries;
+  }
+
+  app.get('/api/dictionary', async (req, res) => {
+    const rawWord = typeof req.query.word === 'string' ? req.query.word.trim().toLowerCase() : '';
+    const cleanedWord = rawWord
+      .replace(/[^\p{L}-]/gu, '')
+      .slice(0, 60);
+
+    if (!cleanedWord || cleanedWord.length < 1) {
+      res.status(400).json({ error: 'Informe uma palavra válida em português.' });
+      return;
+    }
+
+    const cached = dictCache.get(cleanedWord);
+    if (cached && Date.now() - cached.createdAt < DICT_CACHE_TTL_MS) {
+      res.json({ ...cached.payload, cached: true });
+      return;
+    }
+
+    try {
+      const apiUrl = `https://api.dicionario-aberto.net/word/${encodeURIComponent(cleanedWord)}`;
+      const upstream = await fetch(apiUrl, {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'WikiDesktop-Dictionary/1.0',
+        },
+        signal: AbortSignal.timeout(6000),
+      });
+
+      if (!upstream.ok) {
+        res.status(502).json({ error: 'Não foi possível consultar o dicionário online no momento.' });
+        return;
+      }
+
+      const data = (await upstream.json()) as Array<{ word?: string; xml?: string }>;
+      const entries: DictApiEntry[] = [];
+      if (Array.isArray(data)) {
+        for (const item of data.slice(0, 4)) {
+          if (typeof item?.xml === 'string') {
+            entries.push(...parseDicionarioAbertoXml(item.xml, item.word || cleanedWord));
+          }
+        }
+      }
+
+      const payload = {
+        word: cleanedWord,
+        found: entries.length > 0,
+        entries: entries.slice(0, 6),
+      };
+
+      dictCache.set(cleanedWord, { createdAt: Date.now(), payload });
+      if (dictCache.size > 200) {
+        const oldestKey = dictCache.keys().next().value;
+        if (oldestKey) dictCache.delete(oldestKey);
+      }
+
+      res.json({ ...payload, cached: false });
+    } catch {
+      res.status(502).json({ error: 'Serviço de dicionário online indisponível no momento.' });
+    }
+  });
+
   // Explicit JSON 404 for unknown /api/* routes (never fall through to SPA HTML)
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Endpoint não encontrado.' });

@@ -38,6 +38,7 @@ import {
   RotateCcw,
   LogOut,
   Tag,
+  BookA,
   BookOpen,
   FilePlus,
   Info,
@@ -151,8 +152,11 @@ const MathEditorWindow = lazy(() =>
 const SourceGameWindow = lazy(() =>
   import('./SourceGameWindow').then((m) => ({ default: m.SourceGameWindow }))
 );
-const ClipchampEditorWindow = lazy(() =>
-  import('./ClipchampEditorWindow').then((m) => ({ default: m.ClipchampEditorWindow }))
+const AlphaPlayerV1Window = lazy(() =>
+  import('./AlphaPlayerV1Window').then((m) => ({ default: m.AlphaPlayerV1Window }))
+);
+const DictionaryWindow = lazy(() =>
+  import('./DictionaryWindow').then((m) => ({ default: m.DictionaryWindow }))
 );
 
 const ROOT_PATH = 'raiz';
@@ -185,7 +189,8 @@ type EmbeddedAppId =
   | 'taskmanager'
   | 'console'
   | 'sourcegame'
-  | 'clipchamp';
+  | 'alphaPlayerV1'
+  | 'dictionary';
 
 type AppCategoryFilter = 'todos' | 'editores' | 'utilitarios' | 'pesquisa';
 
@@ -268,14 +273,14 @@ const UNIFIED_APPS: UnifiedAppDef[] = [
     icon: <Gamepad2 className="h-4 w-4 text-amber-500" />,
   },
   {
-    id: 'clipchamp',
-    name: 'Clipchamp Studio (Editor de Vídeo)',
-    shortName: 'Clipchamp',
+    id: 'alphaPlayerV1',
+    name: 'Alpha Player V1 (Editor de Vídeo)',
+    shortName: 'Alpha Player V1',
     group: 'editores',
     groupLabel: 'Editores',
-    sizeLabel: 'WebM · Timeline',
+    sizeLabel: 'MP4 · WebM · Timeline',
     description:
-      'Editor de vídeo multitrilha estilo Microsoft Clipchamp com modelos prontos, gravação de tela/câmera/voz, filtros, transições, áudio e exportação WebM.',
+      'Editor de vídeo multitrilha com modelos prontos, gravação de tela/câmera/voz, filtros, transições, áudio MP3 do repositório e exportação MP4/WebM.',
     icon: <Clapperboard className="h-4 w-4 text-violet-500" />,
   },
   {
@@ -376,6 +381,17 @@ const UNIFIED_APPS: UnifiedAppDef[] = [
     description:
       'Pesquise artigos em 55 repositórios acadêmicos com citações prontas em ABNT, APA e BibTeX.',
     icon: <Library className="h-4 w-4 text-indigo-500" />,
+  },
+  {
+    id: 'dictionary',
+    name: 'Dicionário da Língua Portuguesa',
+    shortName: 'Dicionário',
+    group: 'pesquisa',
+    groupLabel: 'Pesquisa & Wiki',
+    sizeLabel: 'Acervo · Dicionário Aberto',
+    description:
+      'Definições, divisão silábica, pronúncia (IPA e áudio), sinônimos, antônimos, etimologia e consulta online ao Dicionário Aberto.',
+    icon: <BookA className="h-4 w-4 text-amber-500" />,
   },
 ];
 
@@ -1805,11 +1821,13 @@ export function UnifiedFileExplorerWindow({
       'half-life': 'sourcegame',
       valve: 'sourcegame',
       jogo: 'sourcegame',
-      clipchamp: 'clipchamp',
-      video: 'clipchamp',
-      'vídeo': 'clipchamp',
-      videos: 'clipchamp',
-      editorvideo: 'clipchamp',
+      alphaplayerv1: 'alphaPlayerV1',
+      alphaplayer: 'alphaPlayerV1',
+      alpha: 'alphaPlayerV1',
+      video: 'alphaPlayerV1',
+      'vídeo': 'alphaPlayerV1',
+      videos: 'alphaPlayerV1',
+      editorvideo: 'alphaPlayerV1',
       gimp: 'gimp',
       imagem: 'gimp',
       paint: 'paint',
@@ -1827,6 +1845,12 @@ export function UnifiedFileExplorerWindow({
       repos: 'repos',
       repositorios: 'repos',
       'repositórios': 'repos',
+      dictionary: 'dictionary',
+      dicionario: 'dictionary',
+      'dicionário': 'dictionary',
+      dic: 'dictionary',
+      palavras: 'dictionary',
+      verbete: 'dictionary',
       taskmanager: 'taskmanager',
       tarefas: 'taskmanager',
       console: 'console',
@@ -3777,15 +3801,26 @@ export function UnifiedFileExplorerWindow({
                 <SourceGameWindow onDirtyChange={handleEmbeddedDirty} />
               </Suspense>
             )}
-            {activeEmbeddedAppId === 'clipchamp' && (
+            {activeEmbeddedAppId === 'alphaPlayerV1' && (
               <Suspense
                 fallback={
                   <div className="flex h-full items-center justify-center text-xs text-violet-400">
-                    Carregando Clipchamp Studio…
+                    Carregando Alpha Player V1…
                   </div>
                 }
               >
-                <ClipchampEditorWindow onDirtyChange={handleEmbeddedDirty} />
+                <AlphaPlayerV1Window onDirtyChange={handleEmbeddedDirty} />
+              </Suspense>
+            )}
+            {activeEmbeddedAppId === 'dictionary' && (
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center text-xs text-amber-500">
+                    Carregando Dicionário da Língua Portuguesa…
+                  </div>
+                }
+              >
+                <DictionaryWindow />
               </Suspense>
             )}
             {activeEmbeddedAppId === 'gimp' && (

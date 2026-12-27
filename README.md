@@ -29,10 +29,10 @@ Plataforma colaborativa de wiki em formato de sistema operacional desktop (**Med
 - Sistema completo de revisões, comentários, favoritos, verificação de páginas, patrulhamento de mudanças recentes, lixeira e restauração.
 - **Resiliência de conexão com Firestore**: long polling forçado com cache persistente multi-abas (fallback automático para memória), retentativas automáticas em erros transitórios de rede e botão de reconexão na inicialização.
 
-### 2. Suíte de Aplicativos Integrados (16 apps em `/aplicativos`)
+### 2. Suíte de Aplicativos Integrados (17 apps em `/aplicativos`)
 Todos os aplicativos abrem dentro do **Navegador de Arquivos Unificado** (`/aplicativos/<app>`) e também podem ser executados em janela independente:
 
-- **Clipchamp Studio (Editor de Vídeo + recursos Sony Vegas Pro)** (`/aplicativos/clipchamp`): editor multipista completo com linha do tempo interativa, prévias animadas em tempo real e exportação real em **MP4 (H.264/AAC via WebCodecs + `mp4-muxer`, com fallback MediaRecorder)** e **WebM**.
+- **Alpha Player V1 (Editor de Vídeo + recursos Sony Vegas Pro)** (`/aplicativos/alphaPlayerV1`): editor multipista completo com linha do tempo interativa, prévias animadas em tempo real e exportação real em **MP4 (H.264/AAC via WebCodecs + `mp4-muxer`, com fallback MediaRecorder)** e **WebM**.
   - **66 modelos prontos (`VIDEO_TEMPLATES`)** em 6 categorias (`todos`, `social`, `youtube`, `negocios`, `cinema`, `musica`) com barra de busca.
   - **36 cenas procedurais animadas (`PROCEDURAL_SCENES`)** renderizadas via `<canvas>`.
   - **108 filtros e LUTs de cor (`FILTER_PRESETS`)** em 6 categorias (`todos`, `cinema`, `vintage`, `cor`, `pb`, `criativo`) com busca e botão **Aplicar em todos** em 1 clique.
@@ -56,6 +56,7 @@ Todos os aplicativos abrem dentro do **Navegador de Arquivos Unificado** (`/apli
 - **Editor de Imagens (JSON)** (`/aplicativos/paint`, `wazzima-paint-json/v1`): criação, edição, redimensionamento e exportação/importação em JSON (`< 1 MB`) e GIF/PNG/JPG, integrado aos anexos dos artigos.
 - **Editor MIDI & Sintetizador** (`/aplicativos/midi`): Piano Roll multifixas, rack de sintetizador avançado (`SynthRackPanel`, presets em `synthPresets`), teclado virtual (`PianoKeyboardDock`), sequenciador, importação/exportação `.mid` e renderização/exportação de áudio **MP3/WAV** (`@breezystack/lamejs`).
 - **Calculadora** (`/aplicativos/calculator`): inspirada na Calculadora do Windows, com modos Padrão, Científica, Programador (64-bit), Cálculo de Data e conversores de unidades (`calculatorEngine`).
+- **Dicionário da Língua Portuguesa** (`/aplicativos/dictionary`): acervo editorial curado em português com definições, divisão silábica, tonicidade, transcrição IPA, pronúncia em áudio (`pt-BR`), sinônimos/antônimos clicáveis, etimologia, Palavra do Dia, favoritos/histórico locais, cópia em **Wikitext** e consulta online ao **Dicionário Aberto** (`/api/dictionary`).
 - **Gerenciador de Tarefas** (`Ctrl+Shift+Esc`), **Laboratório Wikitext**, **Notícias Recentes** e **Explorador Científico**.
 
 ### 3. Explorador Científico (55 Repositórios Abertos Ativos)
@@ -163,7 +164,7 @@ A aplicação utiliza Firebase configurado em `firebase-applet-config.json` (sem
 | `/wikiImages/{imageId}` | Imagens anexadas em formato JSON (`wazzima-paint-json/v1`, `< 1 MB`) |
 
 ### 4. Biblioteca de Músicas MP3 do Repositório (`public/music/`)
-O **Clipchamp Studio** carrega automaticamente músicas em `.mp3` presentes em `public/music/` assim que o projeto é aberto:
+O **Alpha Player V1** carrega automaticamente músicas em `.mp3` presentes em `public/music/` assim que o projeto é aberto:
 - **Estrutura de pastas padrão**: `public/music/lofi/`, `public/music/eletronica/`, `public/music/cinema/` e `public/music/ambiente/` (com 6 faixas estéreo iniciais inclusas).
 - **Como adicionar músicas**: copie arquivos `.mp3` para qualquer subpasta (até **3 níveis** de profundidade, limite de **200 arquivos**). O servidor detecta os arquivos automaticamente via `GET /api/music` e os serve em `/music/*.mp3` com suporte a *HTTP Range* (seek instantâneo).
 - **Regras de segurança**: apenas arquivos com extensão `.mp3` são expostos; arquivos ocultos (iniciados por `.`), documentos (como `README.md`), extensões diferentes e tentativas de *path traversal* retornam `404`.
@@ -218,7 +219,8 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 - **Chaves `localStorage` utilizadas**:
   - `wzzm_privacy_consent_v1` — preferências granulares de consentimento (`essential`, `preferences`, `externalIntegrations`, `policyVersion`, `updatedAt`).
   - `wzzm_cookies_accepted` — compatibilidade legada do banner de cookies.
-  - `wazzima-clipchamp-project-v1` — estado persistido do projeto ativo no **Clipchamp Studio** (incluindo faixas `/music/*.mp3` referenciadas por `sourceUrl`, marcadores, região de loop e configurações de faixa).
+  - `wazzima-alpha-player-v1` — estado persistido do projeto ativo no **Alpha Player V1** (incluindo faixas `/music/*.mp3` referenciadas por `sourceUrl`, marcadores, região de loop e configurações de faixa).
+  - `wazzima-dictionary-favorites-v1` e `wazzima-dictionary-history-v1` — palavras salvas e histórico de consultas do **Dicionário da Língua Portuguesa**.
 
 ---
 
@@ -254,10 +256,10 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 │   ├── contexts/
 │   │   └── WikiImagesContext.tsx      # Cache e recompilação sob demanda de imagens JSON
 │   ├── components/
-│   │   ├── UnifiedFileExplorerWindow.tsx # Navegador de arquivos unificado (Wiki, 16 Apps, Config, Usuário, Firebase)
+│   │   ├── UnifiedFileExplorerWindow.tsx # Navegador de arquivos unificado (Wiki, 17 Apps, Config, Usuário, Firebase)
 │   │   ├── OsExplorerChrome.tsx       # Barra de endereço editável, árvore lateral e inspetor do explorador
 │   │   ├── OsFileExplorerWindow.tsx   # Visualização auxiliar de arquivos do sistema
-│   │   ├── ClipchampEditorWindow.tsx  # Editor de vídeo multipista (Clipchamp + Sony Vegas Pro + MP3 repo)
+│   │   ├── AlphaPlayerV1Window.tsx    # Editor de vídeo multipista (Alpha Player V1 + Sony Vegas Pro + MP3 repo)
 │   │   ├── VegasInspectorPanels.tsx   # Painéis avançados (FX Rack, Pan/Crop Keyframes, EQ/Audio, Track controls)
 │   │   ├── ConsoleWindow.tsx          # Terminal interativo + catálogo pesquisável de 73 comandos
 │   │   ├── DocsEditorWindow.tsx       # Editor de Texto completo (Word & Docs)
@@ -273,6 +275,7 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 │   │   ├── SynthRackPanel.tsx         # Rack de sintetizador avançado e modulação
 │   │   ├── PianoKeyboardDock.tsx      # Teclado virtual interativo do estúdio MIDI
 │   │   ├── CalculatorWindow.tsx       # Calculadora (Padrão, Científica, Programador, Data, Conversores)
+│   │   ├── DictionaryWindow.tsx       # Dicionário da Língua Portuguesa (acervo local + Dicionário Aberto)
 │   │   ├── RepoExplorerWindow.tsx     # Explorador Científico + painel de Busca Avançada
 │   │   ├── NewsImporterWindow.tsx     # Central de Notícias Recentes
 │   │   ├── WikiBrowserWindow.tsx      # Leitor e editor de páginas da wiki
@@ -296,7 +299,7 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 │   │   ├── PrivacyComplianceWindow.tsx # Central de privacidade, LGPD e cookies
 │   │   └── governance/                # Painéis de extensões, bots, modelos e verificação
 │   ├── lib/
-│   │   ├── clipchamp/                 # Motor do editor de vídeo (66 modelos, 36 cenas, 108 filtros, MP4/WebM)
+│   │   ├── alphaPlayerV1/             # Motor do editor de vídeo (66 modelos, 36 cenas, 108 filtros, MP4/WebM)
 │   │   │   ├── types.ts               # Tipagens, FILTER_PRESETS (108 filtros) e cenas procedurais (36)
 │   │   │   ├── templates.ts           # PROCEDURAL_SCENES (36) e VIDEO_TEMPLATES (66)
 │   │   │   ├── renderer.ts            # Renderizador canvas de cenas animadas, efeitos FX e transições
@@ -380,6 +383,7 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 | `/api/repos/search` | `GET` | Busca acadêmica paralela (`q`, `group`, `repo`, `field`, `lang`, `docType`, `sort`, `yearFrom`, `yearTo`, `oaOnly`, `pdfOnly`, `limit`, `fresh`) |
 | `/api/music` | `GET` | Lista recursivamente os arquivos `.mp3` em `public/music/` (até profundidade 3 e 200 faixas), retornando `{ folder, total, tracks }` |
 | `/music/*.mp3` | `GET` | Serve exclusivamente arquivos `.mp3` de `public/music/` com suporte a *HTTP Range* (bloqueia dotfiles, outras extensões e *path traversal*) |
+| `/api/dictionary` | `GET` | Proxy seguro para consulta de verbetes em português na API pública do **Dicionário Aberto** (`word`), com cache em memória (15 min) e sanitização |
 
 ---
 

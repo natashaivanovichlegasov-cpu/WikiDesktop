@@ -42,15 +42,15 @@ import {
   VolumeX,
   Wand2,
 } from 'lucide-react';
-import { AUDIO_SYNTH_LIBRARY, ClipchampAudioEngine } from '../lib/clipchamp/audio';
+import { AUDIO_SYNTH_LIBRARY, AlphaPlayerAudioEngine } from '../lib/alphaPlayerV1/audio';
 import {
   exportProjectToVideo,
   isTrackAudible,
   type ExportFormat,
   type ExportResolution,
   type ExportResult,
-} from '../lib/clipchamp/exporter';
-import { renderFrameToCanvas } from '../lib/clipchamp/renderer';
+} from '../lib/alphaPlayerV1/exporter';
+import { renderFrameToCanvas } from '../lib/alphaPlayerV1/renderer';
 import {
   createDefaultProject,
   loadSavedProject,
@@ -62,7 +62,7 @@ import {
   TEXT_PRESETS,
   VIDEO_TEMPLATES,
   type TemplateCategoryId,
-} from '../lib/clipchamp/templates';
+} from '../lib/alphaPlayerV1/templates';
 import {
   ASPECT_RATIOS,
   BLEND_MODE_LABELS,
@@ -79,7 +79,7 @@ import {
   type AspectRatioId,
   type AudioSynthId,
   type BlendModeId,
-  type ClipchampProject,
+  type AlphaPlayerProject,
   type ClipItem,
   type FadeCurveId,
   type FilterCategoryId,
@@ -90,7 +90,7 @@ import {
   type TrackId,
   type TrackSettings,
   type TransitionId,
-} from '../lib/clipchamp/types';
+} from '../lib/alphaPlayerV1/types';
 import {
   VegasAudioPanel,
   VegasFxPanel,
@@ -99,7 +99,7 @@ import {
   VegasVuMeter,
 } from './VegasInspectorPanels';
 
-export interface ClipchampEditorWindowProps {
+export interface AlphaPlayerV1WindowProps {
   onDirtyChange?: (dirty: boolean) => void;
 }
 
@@ -169,10 +169,10 @@ interface DragState {
   origTrimStart: number;
 }
 
-export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
+export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
   onDirtyChange,
 }) => {
-  const [project, setProject] = useState<ClipchampProject>(() => loadSavedProject());
+  const [project, setProject] = useState<AlphaPlayerProject>(() => loadSavedProject());
   const [history, setHistory] = useState<ClipItem[][]>([]);
   const [future, setFuture] = useState<ClipItem[][]>([]);
   const [activeTab, setActiveTab] = useState<LeftTab>('media');
@@ -229,7 +229,7 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const audioEngineRef = useRef<ClipchampAudioEngine | null>(null);
+  const audioEngineRef = useRef<AlphaPlayerAudioEngine | null>(null);
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const videoCacheRef = useRef<Map<string, HTMLVideoElement>>(new Map());
   const audioCacheRef = useRef<Map<string, HTMLAudioElement>>(new Map());
@@ -286,7 +286,7 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
 
   // Initialize audio engine & cleanup on unmount
   useEffect(() => {
-    audioEngineRef.current = new ClipchampAudioEngine();
+    audioEngineRef.current = new AlphaPlayerAudioEngine();
     return () => {
       audioEngineRef.current?.dispose();
       audioEngineRef.current = null;
@@ -386,7 +386,7 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
       const prevProject = projectRef.current;
       const prevClips = prevProject.clips;
       const nextClips = updater(prevClips);
-      const nextProject: ClipchampProject = {
+      const nextProject: AlphaPlayerProject = {
         ...prevProject,
         clips: nextClips,
         updatedAt: Date.now(),
@@ -418,7 +418,7 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
     const nextHistory = curHistory.slice(0, -1);
     const prevProject = projectRef.current;
     const nextFuture = [prevProject.clips, ...futureRef.current.slice(0, 39)];
-    const nextProject: ClipchampProject = {
+    const nextProject: AlphaPlayerProject = {
       ...prevProject,
       clips: previous,
       updatedAt: Date.now(),
@@ -439,7 +439,7 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
     const nextFuture = curFuture.slice(1);
     const prevProject = projectRef.current;
     const nextHistory = [...historyRef.current.slice(-39), prevProject.clips];
-    const nextProject: ClipchampProject = {
+    const nextProject: AlphaPlayerProject = {
       ...prevProject,
       clips: next,
       updatedAt: Date.now(),
@@ -900,7 +900,7 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
     };
   }, [drawCanvas, globalMuted, isPlaying, loopEnabled, syncMediaElements, totalDuration]);
 
-  // Global keyboard shortcuts (Clipchamp + Sony Vegas Pro J/K/L, I/O, M, Shift+S, Ctrl+L, ←/→)
+  // Global keyboard shortcuts (Alpha Player V1 + Sony Vegas Pro J/K/L, I/O, M, Shift+S, Ctrl+L, ←/→)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -1331,7 +1331,7 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
       const nextClips = tpl.build();
       const prevProject = projectRef.current;
       const nextHistory = [...historyRef.current.slice(-39), prevProject.clips];
-      const nextProject: ClipchampProject = {
+      const nextProject: AlphaPlayerProject = {
         ...prevProject,
         name: tpl.name,
         aspectRatio: tpl.aspectRatio,

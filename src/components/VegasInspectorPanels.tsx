@@ -18,7 +18,7 @@ import {
   type ExportFormat,
   type ExportResolution,
   type ExportResult,
-} from '../lib/clipchamp/exporter';
+} from '../lib/alphaPlayerV1/exporter';
 import {
   DEFAULT_AUDIO_FX,
   DEFAULT_VEGAS_FX,
@@ -30,7 +30,7 @@ import {
   type ClipItem,
   type ClipKeyframe,
   type VegasFxSettings,
-} from '../lib/clipchamp/types';
+} from '../lib/alphaPlayerV1/types';
 
 /* ── Live Stereo VU Meter (Sony Vegas Transport Style) ────────────────────── */
 export const VegasVuMeter: React.FC<{ levelL: number; levelR: number }> = ({

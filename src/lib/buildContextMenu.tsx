@@ -3,6 +3,7 @@ import {
   Activity,
   ArrowUp,
   Bold,
+  BookA,
   Bookmark,
   BookOpen,
   Calculator,
@@ -912,14 +913,19 @@ export function buildContextMenuEntries(deps: ContextMenuBuilderDeps): ContextMe
     onSelect: () => deps.onOpenWindow('sourcegame'),
   });
   act({
-    label: 'Clipchamp (Vídeos)',
+    label: 'Alpha Player V1 (Vídeos)',
     icon: <Clapperboard className="h-3.5 w-3.5 text-violet-500" />,
-    onSelect: () => deps.onOpenWindow('clipchamp'),
+    onSelect: () => deps.onOpenWindow('alphaPlayerV1'),
   });
   act({
     label: 'Calculadora',
     icon: <Calculator className="h-3.5 w-3.5 text-sky-500" />,
     onSelect: () => deps.onOpenWindow('calculator'),
+  });
+  act({
+    label: 'Dicionário (Português)',
+    icon: <BookA className="h-3.5 w-3.5 text-amber-500" />,
+    onSelect: () => deps.onOpenWindow('dictionary'),
   });
   sep();
   act({

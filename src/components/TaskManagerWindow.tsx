@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Pause,
   Play,
+  BookA,
   BookOpen,
   Compass,
   History,
@@ -124,7 +125,8 @@ const WINDOW_KIND_LABELS: Record<WindowKind, string> = {
   taskmanager: 'Gerenciador de Tarefas',
   console: 'Console da Wiki',
   sourcegame: 'Source Engine (HL2)',
-  clipchamp: 'Clipchamp Studio (Vídeos)',
+  alphaPlayerV1: 'Alpha Player V1 (Vídeos)',
+  dictionary: 'Dicionário (Português)',
 };
 
 const WINDOW_BASE_WEIGHT_MB: Record<WindowKind, number> = {
@@ -154,7 +156,8 @@ const WINDOW_BASE_WEIGHT_MB: Record<WindowKind, number> = {
   taskmanager: 3.0,
   console: 3.2,
   sourcegame: 24.5,
-  clipchamp: 19.5,
+  alphaPlayerV1: 19.5,
+  dictionary: 3.6,
 };
 
 function renderWindowKindIcon(kind: WindowKind) {
@@ -187,8 +190,10 @@ function renderWindowKindIcon(kind: WindowKind) {
       return <Sigma className="h-3.5 w-3.5 text-rose-500" />;
     case 'sourcegame':
       return <Gamepad2 className="h-3.5 w-3.5 text-amber-500" />;
-    case 'clipchamp':
+    case 'alphaPlayerV1':
       return <Clapperboard className="h-3.5 w-3.5 text-violet-500" />;
+    case 'dictionary':
+      return <BookA className="h-3.5 w-3.5 text-amber-500" />;
     case 'calculator':
       return <Calculator className="h-3.5 w-3.5 text-sky-500" />;
     case 'news':

@@ -249,7 +249,7 @@ export function scheduleSynthBurst(
   });
 }
 
-export class ClipchampAudioEngine {
+export class AlphaPlayerAudioEngine {
   private ctx: AudioContext | null = null;
   private activeNodes: AudioNode[] = [];
   private activeLoopTimer: number | null = null;
