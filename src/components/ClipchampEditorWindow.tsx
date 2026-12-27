@@ -206,6 +206,10 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
   playheadRef.current = playhead;
   const projectRef = useRef(project);
   projectRef.current = project;
+  const historyRef = useRef(history);
+  historyRef.current = history;
+  const futureRef = useRef(future);
+  futureRef.current = future;
   const shuttleRateRef = useRef(shuttleRate);
   shuttleRateRef.current = shuttleRate;
 
@@ -262,13 +266,22 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
 
   const commitClips = useCallback(
     (updater: (prev: ClipItem[]) => ClipItem[]) => {
-      setProject((prev) => {
-        const nextClips = updater(prev.clips);
-        setHistory((h) => [...h.slice(-39), prev.clips]);
-        setFuture([]);
-        onDirtyChange?.(true);
-        return { ...prev, clips: nextClips, updatedAt: Date.now() };
-      });
+      const prevProject = projectRef.current;
+      const prevClips = prevProject.clips;
+      const nextClips = updater(prevClips);
+      const nextProject: ClipchampProject = {
+        ...prevProject,
+        clips: nextClips,
+        updatedAt: Date.now(),
+      };
+      const nextHistory = [...historyRef.current.slice(-39), prevClips];
+      projectRef.current = nextProject;
+      historyRef.current = nextHistory;
+      futureRef.current = [];
+      setProject(nextProject);
+      setHistory(nextHistory);
+      setFuture([]);
+      onDirtyChange?.(true);
     },
     [onDirtyChange]
   );
@@ -282,28 +295,46 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
   }, [onDirtyChange]);
 
   const handleUndo = useCallback(() => {
-    setHistory((h) => {
-      if (h.length === 0) return h;
-      const previous = h[h.length - 1];
-      setProject((curr) => {
-        setFuture((f) => [curr.clips, ...f.slice(0, 39)]);
-        return { ...curr, clips: previous };
-      });
-      return h.slice(0, -1);
-    });
-  }, []);
+    const curHistory = historyRef.current;
+    if (curHistory.length === 0) return;
+    const previous = curHistory[curHistory.length - 1];
+    const nextHistory = curHistory.slice(0, -1);
+    const prevProject = projectRef.current;
+    const nextFuture = [prevProject.clips, ...futureRef.current.slice(0, 39)];
+    const nextProject: ClipchampProject = {
+      ...prevProject,
+      clips: previous,
+      updatedAt: Date.now(),
+    };
+    historyRef.current = nextHistory;
+    futureRef.current = nextFuture;
+    projectRef.current = nextProject;
+    setHistory(nextHistory);
+    setFuture(nextFuture);
+    setProject(nextProject);
+    onDirtyChange?.(true);
+  }, [onDirtyChange]);
 
   const handleRedo = useCallback(() => {
-    setFuture((f) => {
-      if (f.length === 0) return f;
-      const next = f[0];
-      setProject((curr) => {
-        setHistory((h) => [...h.slice(-39), curr.clips]);
-        return { ...curr, clips: next };
-      });
-      return f.slice(1);
-    });
-  }, []);
+    const curFuture = futureRef.current;
+    if (curFuture.length === 0) return;
+    const next = curFuture[0];
+    const nextFuture = curFuture.slice(1);
+    const prevProject = projectRef.current;
+    const nextHistory = [...historyRef.current.slice(-39), prevProject.clips];
+    const nextProject: ClipchampProject = {
+      ...prevProject,
+      clips: next,
+      updatedAt: Date.now(),
+    };
+    futureRef.current = nextFuture;
+    historyRef.current = nextHistory;
+    projectRef.current = nextProject;
+    setFuture(nextFuture);
+    setHistory(nextHistory);
+    setProject(nextProject);
+    onDirtyChange?.(true);
+  }, [onDirtyChange]);
 
   const handleSave = useCallback(() => {
     saveProject(projectRef.current);
@@ -1113,15 +1144,21 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
     (tpl: (typeof VIDEO_TEMPLATES)[number]) => {
       setIsPlaying(false);
       const nextClips = tpl.build();
-      setProject((prev) => {
-        setHistory((h) => [...h.slice(-39), prev.clips]);
-        return {
-          ...prev,
-          name: tpl.name,
-          aspectRatio: tpl.aspectRatio,
-          clips: nextClips,
-        };
-      });
+      const prevProject = projectRef.current;
+      const nextHistory = [...historyRef.current.slice(-39), prevProject.clips];
+      const nextProject: ClipchampProject = {
+        ...prevProject,
+        name: tpl.name,
+        aspectRatio: tpl.aspectRatio,
+        clips: nextClips,
+        updatedAt: Date.now(),
+      };
+      historyRef.current = nextHistory;
+      futureRef.current = [];
+      projectRef.current = nextProject;
+      setHistory(nextHistory);
+      setFuture([]);
+      setProject(nextProject);
       setPlayhead(0);
       setSelectedClipId(nextClips[0]?.id ?? null);
       onDirtyChange?.(true);
