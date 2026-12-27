@@ -1,16 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
-  Check,
   ChevronLeft,
-  ChevronRight,
   Clapperboard,
   Copy,
+  Diamond,
   Download,
   Film,
+  Flag,
   FolderPlus,
   Layers,
   LayoutTemplate,
+  Link2,
+  Lock,
   Magnet,
   Mic,
   Monitor,
@@ -33,13 +35,20 @@ import {
   Trash2,
   Type,
   Undo2,
+  Unlock,
   Upload,
   Volume2,
   VolumeX,
   Wand2,
-  X,
 } from 'lucide-react';
 import { AUDIO_SYNTH_LIBRARY, ClipchampAudioEngine } from '../lib/clipchamp/audio';
+import {
+  exportProjectToVideo,
+  isTrackAudible,
+  type ExportFormat,
+  type ExportResolution,
+  type ExportResult,
+} from '../lib/clipchamp/exporter';
 import { renderFrameToCanvas } from '../lib/clipchamp/renderer';
 import {
   createDefaultProject,
@@ -48,27 +57,46 @@ import {
   PROCEDURAL_SCENES,
   saveProject,
   STICKER_PRESETS,
+  TEMPLATE_CATEGORY_LABELS,
   TEXT_PRESETS,
   VIDEO_TEMPLATES,
+  type TemplateCategoryId,
 } from '../lib/clipchamp/templates';
 import {
   ASPECT_RATIOS,
+  BLEND_MODE_LABELS,
   DEFAULT_ADJUSTMENTS,
+  DEFAULT_TRACK_SETTINGS,
+  FADE_CURVE_LABELS,
+  FILTER_CATEGORY_LABELS,
   FILTER_PRESETS,
   formatTimecode,
+  formatTimecodeSMPTE,
   TEXT_ANIM_LABELS,
   TRANSITION_LABELS,
   uid,
   type AspectRatioId,
   type AudioSynthId,
+  type BlendModeId,
   type ClipchampProject,
   type ClipItem,
+  type FadeCurveId,
+  type FilterCategoryId,
   type FilterPresetId,
   type MediaAsset,
   type TextAnimId,
+  type TimelineMarker,
   type TrackId,
+  type TrackSettings,
   type TransitionId,
 } from '../lib/clipchamp/types';
+import {
+  VegasAudioPanel,
+  VegasFxPanel,
+  VegasKeyframesPanel,
+  VegasRenderModal,
+  VegasVuMeter,
+} from './VegasInspectorPanels';
 
 export interface ClipchampEditorWindowProps {
   onDirtyChange?: (dirty: boolean) => void;
@@ -120,35 +148,41 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
   const [activeTab, setActiveTab] = useState<LeftTab>('media');
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [inspectorTab, setInspectorTab] = useState<'edit' | 'color' | 'fade'>('edit');
+  const [inspectorTab, setInspectorTab] = useState<'edit' | 'color' | 'fx' | 'fade' | 'audio'>('edit');
 
   const [selectedClipId, setSelectedClipId] = useState<string | null>(
     () => project.clips[0]?.id ?? null
   );
   const [playhead, setPlayhead] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [shuttleRate, setShuttleRate] = useState<number>(1);
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [globalMuted, setGlobalMuted] = useState(false);
-  const [mutedTracks, setMutedTracks] = useState<Record<TrackId, boolean>>({
-    text: false,
-    overlay: false,
-    video: false,
-    audio: false,
-  });
+  const [rippleEnabled, setRippleEnabled] = useState(false);
+  const [vuLevels, setVuLevels] = useState<{ l: number; r: number }>({ l: 0, r: 0 });
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [pxPerSec, setPxPerSec] = useState(64);
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [previewingAudioId, setPreviewingAudioId] = useState<AudioSynthId | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
+  const [templateCategory, setTemplateCategory] = useState<TemplateCategoryId>('todos');
+  const [filterCategory, setFilterCategory] = useState<FilterCategoryId>('todos');
+  const [filterQuery, setFilterQuery] = useState('');
+  const [lastPickedFilter, setLastPickedFilter] = useState<FilterPresetId>('none');
 
-  // Export dialog state
+  // Sony Vegas Pro "Render As..." Export dialog state (MP4 H.264/AAC & WebM)
   const [exportOpen, setExportOpen] = useState(false);
-  const [exportRes, setExportRes] = useState<'480p' | '720p' | '1080p'>('720p');
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('mp4');
+  const [exportRes, setExportRes] = useState<ExportResolution>('720p');
   const [exportFps, setExportFps] = useState<24 | 30 | 60>(30);
+  const [exportBitrate, setExportBitrate] = useState<number>(6);
+  const [exportLoopOnly, setExportLoopOnly] = useState(false);
+  const [exportIncludeAudio, setExportIncludeAudio] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
+  const [exportStage, setExportStage] = useState('Preparando…');
   const [exportError, setExportError] = useState<string | null>(null);
-  const [exportedUrl, setExportedUrl] = useState<string | null>(null);
+  const [exportResult, setExportResult] = useState<ExportResult | null>(null);
 
   // Recording state
   const [recordingMode, setRecordingMode] = useState<'screen' | 'camera' | 'audio' | null>(null);
@@ -172,6 +206,18 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
   playheadRef.current = playhead;
   const projectRef = useRef(project);
   projectRef.current = project;
+  const shuttleRateRef = useRef(shuttleRate);
+  shuttleRateRef.current = shuttleRate;
+
+  const trackSettings: Record<TrackId, TrackSettings> = useMemo(
+    () => project.trackSettings ?? DEFAULT_TRACK_SETTINGS,
+    [project.trackSettings]
+  );
+  const markers: TimelineMarker[] = useMemo(() => project.markers ?? [], [project.markers]);
+  const hasLoopRegion =
+    typeof project.loopStart === 'number' &&
+    typeof project.loopEnd === 'number' &&
+    project.loopEnd > project.loopStart + 0.2;
 
   const totalDuration = useMemo(() => {
     const maxEnd = project.clips.reduce((acc, c) => Math.max(acc, c.start + c.duration), 0);
@@ -265,43 +311,177 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
     notifyStatus('Projeto salvo localmente');
   }, [notifyStatus, onDirtyChange]);
 
-  const handleSplitAtPlayhead = useCallback(() => {
-    const t = playheadRef.current;
-    const target =
-      (selectedClipId &&
-        projectRef.current.clips.find(
-          (c) => c.id === selectedClipId && t > c.start + 0.15 && t < c.start + c.duration - 0.15
-        )) ||
-      projectRef.current.clips.find(
-        (c) => c.track === 'video' && t > c.start + 0.15 && t < c.start + c.duration - 0.15
-      );
-    if (!target) {
-      notifyStatus('Posicione a agulha dentro de um clipe para dividir');
+  const updateTrackSetting = useCallback(
+    (track: TrackId, patch: Partial<TrackSettings>) => {
+      setProject((prev) => {
+        const cur = prev.trackSettings ?? DEFAULT_TRACK_SETTINGS;
+        return {
+          ...prev,
+          trackSettings: {
+            ...cur,
+            [track]: { ...cur[track], ...patch },
+          },
+          updatedAt: Date.now(),
+        };
+      });
+      onDirtyChange?.(true);
+    },
+    [onDirtyChange]
+  );
+
+  const handleAddMarker = useCallback(() => {
+    const t = Number(playheadRef.current.toFixed(2));
+    const existing = (projectRef.current.markers ?? []).find((m) => Math.abs(m.time - t) < 0.15);
+    if (existing) {
+      setProject((prev) => ({
+        ...prev,
+        markers: (prev.markers ?? []).filter((m) => m.id !== existing.id),
+      }));
+      notifyStatus('Marcador removido');
       return;
     }
-    const leftDur = Number((t - target.start).toFixed(2));
-    const rightDur = Number((target.duration - leftDur).toFixed(2));
-    const secondId = uid('clip');
-    commitClips((prev) =>
-      prev.flatMap((c) => {
-        if (c.id !== target.id) return [c];
-        return [
-          { ...c, duration: leftDur, fadeOut: 0 },
-          {
-            ...c,
-            id: secondId,
-            start: t,
-            duration: rightDur,
-            trimStart: Number((c.trimStart + leftDur * c.speed).toFixed(2)),
-            fadeIn: 0,
-            transitionIn: 'none',
-          },
-        ];
-      })
-    );
-    setSelectedClipId(secondId);
-    notifyStatus('Clipe dividido');
-  }, [commitClips, notifyStatus, selectedClipId]);
+    const idx = (projectRef.current.markers?.length ?? 0) + 1;
+    const mk: TimelineMarker = {
+      id: uid('mk'),
+      time: t,
+      label: `M${idx}`,
+      color: '#f59e0b',
+    };
+    setProject((prev) => ({
+      ...prev,
+      markers: [...(prev.markers ?? []), mk].sort((a, b) => a.time - b.time),
+    }));
+    onDirtyChange?.(true);
+    notifyStatus(`Marcador ${mk.label} em ${formatTimecodeSMPTE(t, projectRef.current.fps)}`);
+  }, [notifyStatus, onDirtyChange]);
+
+  const handleRemoveMarker = useCallback(
+    (id: string) => {
+      setProject((prev) => ({
+        ...prev,
+        markers: (prev.markers ?? []).filter((m) => m.id !== id),
+      }));
+      onDirtyChange?.(true);
+    },
+    [onDirtyChange]
+  );
+
+  const handleSetLoopIn = useCallback(() => {
+    const t = Number(playheadRef.current.toFixed(2));
+    setProject((prev) => ({
+      ...prev,
+      loopStart: t,
+      loopEnd:
+        typeof prev.loopEnd === 'number' && prev.loopEnd > t + 0.25
+          ? prev.loopEnd
+          : Number((t + 4).toFixed(2)),
+    }));
+    setLoopEnabled(true);
+    onDirtyChange?.(true);
+    notifyStatus(`Loop In: ${formatTimecodeSMPTE(t, projectRef.current.fps)}`);
+  }, [notifyStatus, onDirtyChange]);
+
+  const handleSetLoopOut = useCallback(() => {
+    const t = Number(playheadRef.current.toFixed(2));
+    setProject((prev) => ({
+      ...prev,
+      loopStart:
+        typeof prev.loopStart === 'number' && prev.loopStart < t - 0.25 ? prev.loopStart : 0,
+      loopEnd: Math.max(0.5, t),
+    }));
+    setLoopEnabled(true);
+    onDirtyChange?.(true);
+    notifyStatus(`Loop Out: ${formatTimecodeSMPTE(t, projectRef.current.fps)}`);
+  }, [notifyStatus, onDirtyChange]);
+
+  const handleClearLoopRegion = useCallback(() => {
+    setProject((prev) => ({ ...prev, loopStart: null, loopEnd: null }));
+    setExportLoopOnly(false);
+    notifyStatus('Loop Region limpa');
+  }, [notifyStatus]);
+
+  const handleSplitAtPlayhead = useCallback(
+    (allTracks = false) => {
+      const t = playheadRef.current;
+      const ts = projectRef.current.trackSettings ?? DEFAULT_TRACK_SETTINGS;
+
+      if (allTracks) {
+        const targets = projectRef.current.clips.filter(
+          (c) => !ts[c.track].locked && t > c.start + 0.15 && t < c.start + c.duration - 0.15
+        );
+        if (targets.length === 0) {
+          notifyStatus('Nenhum clipe sob a agulha para dividir');
+          return;
+        }
+        const targetIds = new Set(targets.map((c) => c.id));
+        commitClips((prev) =>
+          prev.flatMap((c) => {
+            if (!targetIds.has(c.id)) return [c];
+            const leftDur = Number((t - c.start).toFixed(2));
+            const rightDur = Number((c.duration - leftDur).toFixed(2));
+            return [
+              { ...c, duration: leftDur, fadeOut: 0 },
+              {
+                ...c,
+                id: uid('clip'),
+                start: t,
+                duration: rightDur,
+                trimStart: Number((c.trimStart + leftDur * c.speed).toFixed(2)),
+                fadeIn: 0,
+                transitionIn: 'none',
+              },
+            ];
+          })
+        );
+        notifyStatus(`${targets.length} clipes divididos`);
+        return;
+      }
+
+      const target =
+        (selectedClipId &&
+          projectRef.current.clips.find(
+            (c) =>
+              c.id === selectedClipId &&
+              !ts[c.track].locked &&
+              t > c.start + 0.15 &&
+              t < c.start + c.duration - 0.15
+          )) ||
+        projectRef.current.clips.find(
+          (c) =>
+            c.track === 'video' &&
+            !ts.video.locked &&
+            t > c.start + 0.15 &&
+            t < c.start + c.duration - 0.15
+        );
+      if (!target) {
+        notifyStatus('Posicione a agulha dentro de um clipe desbloqueado para dividir');
+        return;
+      }
+      const leftDur = Number((t - target.start).toFixed(2));
+      const rightDur = Number((target.duration - leftDur).toFixed(2));
+      const secondId = uid('clip');
+      commitClips((prev) =>
+        prev.flatMap((c) => {
+          if (c.id !== target.id) return [c];
+          return [
+            { ...c, duration: leftDur, fadeOut: 0 },
+            {
+              ...c,
+              id: secondId,
+              start: t,
+              duration: rightDur,
+              trimStart: Number((c.trimStart + leftDur * c.speed).toFixed(2)),
+              fadeIn: 0,
+              transitionIn: 'none',
+            },
+          ];
+        })
+      );
+      setSelectedClipId(secondId);
+      notifyStatus('Clipe dividido');
+    },
+    [commitClips, notifyStatus, selectedClipId]
+  );
 
   const handleDuplicateSelected = useCallback(() => {
     if (!selectedClip) return;
@@ -311,6 +491,7 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
       id: copyId,
       start: Number((selectedClip.start + selectedClip.duration).toFixed(2)),
       adjustments: { ...selectedClip.adjustments },
+      keyframes: selectedClip.keyframes?.map((k) => ({ ...k, id: uid('kf') })),
     };
     commitClips((prev) => [...prev, clone]);
     setSelectedClipId(copyId);
@@ -319,10 +500,27 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
 
   const handleDeleteSelected = useCallback(() => {
     if (!selectedClipId) return;
-    commitClips((prev) => prev.filter((c) => c.id !== selectedClipId));
+    const target = projectRef.current.clips.find((c) => c.id === selectedClipId);
+    const ts = projectRef.current.trackSettings ?? DEFAULT_TRACK_SETTINGS;
+    if (target && ts[target.track].locked) {
+      notifyStatus('Esta trilha está bloqueada');
+      return;
+    }
+    commitClips((prev) => {
+      const removed = prev.find((c) => c.id === selectedClipId);
+      const filtered = prev.filter((c) => c.id !== selectedClipId);
+      if (rippleEnabled && removed) {
+        return filtered.map((c) =>
+          c.track === removed.track && c.start >= removed.start + removed.duration - 0.05
+            ? { ...c, start: Math.max(0, Number((c.start - removed.duration).toFixed(2))) }
+            : c
+        );
+      }
+      return filtered;
+    });
     setSelectedClipId(null);
-    notifyStatus('Clipe removido');
-  }, [commitClips, notifyStatus, selectedClipId]);
+    notifyStatus(rippleEnabled ? 'Clipe removido (Ripple)' : 'Clipe removido');
+  }, [commitClips, notifyStatus, rippleEnabled, selectedClipId]);
 
   const drawCanvas = useCallback(
     (time: number) => {
@@ -331,31 +529,44 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       const assetMap = new Map(assets.map((a) => [a.id, a]));
-      const visibleClips = projectRef.current.clips.filter((c) => !mutedTracks[c.track]);
-      renderFrameToCanvas(ctx, canvas.width, canvas.height, visibleClips, projectRef.current.bgColor, time, {
-        assets: assetMap,
-        images: imageCacheRef.current,
-        videos: videoCacheRef.current,
-      });
+      const ts = projectRef.current.trackSettings ?? DEFAULT_TRACK_SETTINGS;
+      const visibleClips = projectRef.current.clips.filter((c) => isTrackAudible(c.track, ts));
+      renderFrameToCanvas(
+        ctx,
+        canvas.width,
+        canvas.height,
+        visibleClips,
+        projectRef.current.bgColor,
+        time,
+        {
+          assets: assetMap,
+          images: imageCacheRef.current,
+          videos: videoCacheRef.current,
+          trackSettings: ts,
+        }
+      );
     },
-    [assets, mutedTracks]
+    [assets]
   );
 
   // Sync HTMLVideoElement & HTMLAudioElement playback positions when scrubbing or playing
   const syncMediaElements = useCallback(
     (time: number, playing: boolean) => {
+      const ts = projectRef.current.trackSettings ?? DEFAULT_TRACK_SETTINGS;
       for (const clip of projectRef.current.clips) {
         if (!clip.assetId) continue;
         const active = time >= clip.start && time < clip.start + clip.duration;
         const targetTime = Math.max(0, clip.trimStart + (time - clip.start) * clip.speed);
+        const trackAud = isTrackAudible(clip.track, ts);
+        const trackVol = ts[clip.track].volume;
 
         if (clip.kind === 'video') {
           const vid = videoCacheRef.current.get(clip.assetId);
           if (!vid) continue;
-          vid.muted = globalMuted || mutedTracks.video || clip.muted;
-          vid.volume = Math.min(1, Math.max(0, clip.volume));
+          vid.muted = globalMuted || !trackAud || clip.muted;
+          vid.volume = Math.min(1, Math.max(0, clip.volume * trackVol));
           vid.playbackRate = Math.min(4, Math.max(0.25, clip.speed));
-          if (active && playing) {
+          if (active && playing && shuttleRateRef.current > 0) {
             if (Math.abs(vid.currentTime - targetTime) > 0.35) {
               vid.currentTime = targetTime;
             }
@@ -369,10 +580,10 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
         } else if (clip.kind === 'audio') {
           const aud = audioCacheRef.current.get(clip.assetId);
           if (!aud) continue;
-          aud.muted = globalMuted || mutedTracks.audio || clip.muted;
-          aud.volume = Math.min(1, Math.max(0, clip.volume));
+          aud.muted = globalMuted || !trackAud || clip.muted;
+          aud.volume = Math.min(1, Math.max(0, clip.volume * trackVol));
           aud.playbackRate = Math.min(4, Math.max(0.25, clip.speed));
-          if (active && playing) {
+          if (active && playing && shuttleRateRef.current > 0) {
             if (Math.abs(aud.currentTime - targetTime) > 0.35) {
               aud.currentTime = targetTime;
             }
@@ -383,7 +594,7 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
         }
       }
     },
-    [globalMuted, mutedTracks]
+    [globalMuted]
   );
 
   // Redraw canvas whenever non-playback state changes
@@ -391,10 +602,11 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
     if (!isPlaying) {
       drawCanvas(playhead);
       syncMediaElements(playhead, false);
+      setVuLevels({ l: 0, r: 0 });
     }
   }, [drawCanvas, isPlaying, playhead, project, syncMediaElements]);
 
-  // Real-time playback loop
+  // Real-time playback loop with Sony Vegas J/K/L shuttle, Loop Region & Stereo VU Meter
   useEffect(() => {
     if (!isPlaying) {
       audioEngineRef.current?.stopAll();
@@ -402,7 +614,9 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
       return;
     }
 
-    // Start ambient loop if any synth music clip is active at start
+    const ts = projectRef.current.trackSettings ?? DEFAULT_TRACK_SETTINGS;
+    const audioTrackOn = isTrackAudible('audio', ts) && !globalMuted;
+
     const startMusic = projectRef.current.clips.find(
       (c) =>
         c.track === 'audio' &&
@@ -412,13 +626,16 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
           c.synthId === 'ambient' ||
           c.synthId === 'epic') &&
         !c.muted &&
-        !globalMuted &&
-        !mutedTracks.audio &&
+        audioTrackOn &&
         playheadRef.current >= c.start &&
         playheadRef.current < c.start + c.duration
     );
-    if (startMusic && startMusic.synthId) {
-      audioEngineRef.current?.startLoop(startMusic.synthId, startMusic.volume);
+    if (startMusic && startMusic.synthId && shuttleRateRef.current > 0) {
+      audioEngineRef.current?.startLoop(
+        startMusic.synthId,
+        startMusic.volume * ts.audio.volume,
+        startMusic.audioFx
+      );
     }
 
     let rafId = 0;
@@ -427,11 +644,22 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
     const tick = (now: number) => {
       const dt = Math.min(0.1, (now - lastTs) / 1000);
       lastTs = now;
-      let next = playheadRef.current + dt;
+      const rate = shuttleRateRef.current;
+      let next = playheadRef.current + dt * rate;
 
-      if (next >= totalDuration) {
+      const curProj = projectRef.current;
+      const lStart =
+        loopEnabled && typeof curProj.loopStart === 'number' && typeof curProj.loopEnd === 'number' && curProj.loopEnd > curProj.loopStart + 0.2
+          ? curProj.loopStart
+          : 0;
+      const lEnd =
+        loopEnabled && typeof curProj.loopStart === 'number' && typeof curProj.loopEnd === 'number' && curProj.loopEnd > curProj.loopStart + 0.2
+          ? curProj.loopEnd
+          : totalDuration;
+
+      if (rate > 0 && next >= lEnd) {
         if (loopEnabled) {
-          next = 0;
+          next = lStart;
           triggeredSfxRef.current.clear();
         } else {
           next = totalDuration;
@@ -439,24 +667,65 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
           drawCanvas(next);
           syncMediaElements(next, false);
           setIsPlaying(false);
+          setShuttleRate(1);
+          return;
+        }
+      } else if (rate < 0 && next <= lStart) {
+        next = loopEnabled ? lEnd : 0;
+        if (!loopEnabled) {
+          setPlayhead(0);
+          drawCanvas(0);
+          syncMediaElements(0, false);
+          setIsPlaying(false);
+          setShuttleRate(1);
           return;
         }
       }
 
+      // Compute lively stereo VU meter levels from active audible clips
+      const curTs = curProj.trackSettings ?? DEFAULT_TRACK_SETTINGS;
+      let meterL = 0;
+      let meterR = 0;
+      if (!globalMuted) {
+        const pulse = 0.72 + Math.sin(now * 0.021) * 0.16 + Math.cos(now * 0.037) * 0.12;
+        for (const c of curProj.clips) {
+          if (
+            (c.kind === 'audio' || c.kind === 'video') &&
+            !c.muted &&
+            isTrackAudible(c.track, curTs) &&
+            next >= c.start &&
+            next < c.start + c.duration
+          ) {
+            const base = Math.min(1, c.volume * curTs[c.track].volume * (c.kind === 'video' ? 0.35 : 0.85) * pulse);
+            const pan = c.audioFx?.pan ?? 0;
+            meterL = Math.max(meterL, base * (pan > 0 ? 1 - pan * 0.75 : 1));
+            meterR = Math.max(meterR, base * (pan < 0 ? 1 + pan * 0.75 : 1));
+          }
+        }
+      }
+      setVuLevels({ l: meterL, r: meterR });
+
       // Fire one-shot synth SFX when playhead crosses clip start
-      if (!globalMuted && !mutedTracks.audio) {
-        for (const c of projectRef.current.clips) {
+      if (rate > 0 && !globalMuted && isTrackAudible('audio', curTs)) {
+        for (const c of curProj.clips) {
           if (
             c.track === 'audio' &&
             c.synthId &&
             !c.muted &&
-            (c.synthId === 'whoosh' || c.synthId === 'pop' || c.synthId === 'ding' || c.synthId === 'boom') &&
+            (c.synthId === 'whoosh' ||
+              c.synthId === 'pop' ||
+              c.synthId === 'ding' ||
+              c.synthId === 'boom') &&
             next >= c.start &&
-            next < c.start + 0.15 &&
+            next < c.start + 0.18 &&
             !triggeredSfxRef.current.has(c.id)
           ) {
             triggeredSfxRef.current.add(c.id);
-            audioEngineRef.current?.triggerOnce(c.synthId, c.volume);
+            audioEngineRef.current?.triggerOnce(
+              c.synthId,
+              c.volume * curTs.audio.volume,
+              c.audioFx
+            );
           }
         }
       }
@@ -473,35 +742,73 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
       cancelAnimationFrame(rafId);
       audioEngineRef.current?.stopAll();
     };
-  }, [drawCanvas, globalMuted, isPlaying, loopEnabled, mutedTracks.audio, syncMediaElements, totalDuration]);
+  }, [drawCanvas, globalMuted, isPlaying, loopEnabled, syncMediaElements, totalDuration]);
 
-  // Global keyboard shortcuts when focused inside editor
+  // Global keyboard shortcuts (Clipchamp + Sony Vegas Pro J/K/L, I/O, M, Shift+S, Ctrl+L, ←/→)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      if (e.code === 'Space') {
+      const lower = e.key.toLowerCase();
+
+      if (e.code === 'Space' || (lower === 'k' && !e.ctrlKey && !e.metaKey)) {
         e.preventDefault();
+        setShuttleRate(1);
         setIsPlaying((p) => !p);
-      } else if (e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey) {
+      } else if (lower === 'j' && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
-        handleSplitAtPlayhead();
+        setShuttleRate((r) => {
+          const next = r > 0 ? -1 : r === -1 ? -2 : r === -2 ? -4 : -4;
+          setIsPlaying(true);
+          return next;
+        });
+      } else if (lower === 'l' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        setShuttleRate((r) => {
+          const next = r < 0 ? 1 : r === 1 ? 2 : r === 2 ? 4 : 4;
+          setIsPlaying(true);
+          return next;
+        });
+      } else if (lower === 'l' && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        setRippleEnabled((v) => !v);
+        notifyStatus('Modo Auto-Ripple alternado');
+      } else if (lower === 'm' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        handleAddMarker();
+      } else if (lower === 'i' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        handleSetLoopIn();
+      } else if (lower === 'o' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        handleSetLoopOut();
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setIsPlaying(false);
+        setPlayhead((p) => Math.max(0, Number((p - 1 / (projectRef.current.fps || 30)).toFixed(3))));
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setIsPlaying(false);
+        setPlayhead((p) => Math.min(totalDuration, Number((p + 1 / (projectRef.current.fps || 30)).toFixed(3))));
+      } else if (lower === 's' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        handleSplitAtPlayhead(e.shiftKey);
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selectedClipId) {
           e.preventDefault();
           handleDeleteSelected();
         }
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      } else if ((e.ctrlKey || e.metaKey) && lower === 'z') {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
         else handleUndo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+      } else if ((e.ctrlKey || e.metaKey) && lower === 'y') {
         e.preventDefault();
         handleRedo();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+      } else if ((e.ctrlKey || e.metaKey) && lower === 'd') {
         e.preventDefault();
         handleDuplicateSelected();
-      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      } else if ((e.ctrlKey || e.metaKey) && lower === 's') {
         e.preventDefault();
         handleSave();
       }
@@ -509,16 +816,21 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [
+    handleAddMarker,
     handleDeleteSelected,
     handleDuplicateSelected,
     handleRedo,
     handleSave,
+    handleSetLoopIn,
+    handleSetLoopOut,
     handleSplitAtPlayhead,
     handleUndo,
+    notifyStatus,
     selectedClipId,
+    totalDuration,
   ]);
 
-  // Drag / trim timeline clips
+  // Drag / trim timeline clips (respects locked tracks + Auto-Ripple)
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
       const st = dragStateRef.current;
@@ -526,6 +838,8 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
         const dtSec = (e.clientX - st.startX) / pxPerSec;
         const clip = projectRef.current.clips.find((c) => c.id === st.clipId);
         if (!clip) return;
+        const ts = projectRef.current.trackSettings ?? DEFAULT_TRACK_SETTINGS;
+        if (ts[clip.track].locked) return;
 
         if (st.mode === 'move') {
           let nextStart = Math.max(0, st.origStart + dtSec);
@@ -533,6 +847,7 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
             const snapTargets = [
               0,
               playheadRef.current,
+              ...(projectRef.current.markers ?? []).map((m) => m.time),
               ...projectRef.current.clips
                 .filter((c) => c.id !== st.clipId)
                 .flatMap((c) => [c.start, c.start + c.duration]),
@@ -548,7 +863,21 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
               }
             }
           }
-          updateClipLive(st.clipId, { start: Number(nextStart.toFixed(2)) });
+          const delta = Number((nextStart - clip.start).toFixed(2));
+          if (rippleEnabled && delta !== 0) {
+            setProject((prev) => ({
+              ...prev,
+              clips: prev.clips.map((c) => {
+                if (c.id === st.clipId) return { ...c, start: Number(nextStart.toFixed(2)) };
+                if (c.track === clip.track && c.start >= clip.start + clip.duration - 0.05) {
+                  return { ...c, start: Math.max(0, Number((c.start + delta).toFixed(2))) };
+                }
+                return c;
+              }),
+            }));
+          } else {
+            updateClipLive(st.clipId, { start: Number(nextStart.toFixed(2)) });
+          }
         } else if (st.mode === 'trimLeft') {
           const maxShift = st.origDuration - 0.35;
           const shift = Math.max(-st.origStart, Math.min(maxShift, dtSec));
@@ -566,7 +895,7 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
 
       if (scrubbingRef.current && timelineScrollRef.current) {
         const rect = timelineScrollRef.current.getBoundingClientRect();
-        const x = e.clientX - rect.left + timelineScrollRef.current.scrollLeft - 116;
+        const x = e.clientX - rect.left + timelineScrollRef.current.scrollLeft - 152;
         const sec = Math.max(0, Math.min(totalDuration + 4, x / pxPerSec));
         setPlayhead(sec);
       }
@@ -583,7 +912,7 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
-  }, [pxPerSec, snapEnabled, totalDuration, updateClipLive]);
+  }, [pxPerSec, rippleEnabled, snapEnabled, totalDuration, updateClipLive]);
 
   // Register uploaded files into media library
   const ingestFiles = useCallback(
@@ -823,6 +1152,7 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
 
   const applyFilterToSelected = useCallback(
     (fId: FilterPresetId) => {
+      setLastPickedFilter(fId);
       const target =
         (selectedClip && selectedClip.track !== 'audio' ? selectedClip : null) ??
         projectRef.current.clips.find(
@@ -839,6 +1169,29 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
       notifyStatus(`Filtro: ${FILTER_PRESETS[fId].label}`);
     },
     [commitClips, notifyStatus, selectedClip]
+  );
+
+  const applyFilterToAllVideoClips = useCallback(
+    (fId: FilterPresetId) => {
+      const visualClips = projectRef.current.clips.filter(
+        (c) => c.kind === 'video' || c.kind === 'image' || c.kind === 'scene'
+      );
+      if (visualClips.length === 0) {
+        notifyStatus('Nenhum clipe de vídeo ou cena na linha do tempo');
+        return;
+      }
+      commitClips((prev) =>
+        prev.map((c) =>
+          c.kind === 'video' || c.kind === 'image' || c.kind === 'scene'
+            ? { ...c, filter: fId }
+            : c
+        )
+      );
+      notifyStatus(
+        `Filtro "${FILTER_PRESETS[fId].label}" aplicado em ${visualClips.length} ${visualClips.length === 1 ? 'clipe' : 'clipes'}`
+      );
+    },
+    [commitClips, notifyStatus]
   );
 
   // Real Screen / Camera / Voice Recording via MediaRecorder
@@ -928,82 +1281,89 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
     return () => window.clearInterval(t);
   }, [recordingMode]);
 
-  // Real client-side WebM Video Export via Canvas captureStream + MediaRecorder
+  // Real client-side MP4 (WebCodecs H.264/AAC) & WebM Exporter (Sony Vegas Render As)
   const runExport = useCallback(async () => {
     setExportError(null);
-    setExportedUrl(null);
+    setExportResult(null);
     exportCancelRef.current = false;
     setIsPlaying(false);
     setExporting(true);
     setExportProgress(0);
+    setExportStage('Iniciando renderizador…');
 
     try {
       const ratio = ASPECT_RATIOS[projectRef.current.aspectRatio];
-      const scaleMap = { '480p': 0.66, '720p': 1, '1080p': 1.5 };
+      const scaleMap: Record<ExportResolution, number> = {
+        '480p': 0.66,
+        '720p': 1,
+        '1080p': 1.5,
+        '1440p': 2,
+      };
       const k = scaleMap[exportRes];
       const w = Math.round((ratio.w * k) / 2) * 2;
       const h = Math.round((ratio.h * k) / 2) * 2;
 
-      const off = document.createElement('canvas');
-      off.width = w;
-      off.height = h;
-      const ctx = off.getContext('2d');
-      if (!ctx) throw new Error('Contexto 2D indisponível');
+      const cur = projectRef.current;
+      const useLoop =
+        exportLoopOnly &&
+        typeof cur.loopStart === 'number' &&
+        typeof cur.loopEnd === 'number' &&
+        cur.loopEnd > cur.loopStart + 0.2;
+      const startSec = useLoop && cur.loopStart != null ? cur.loopStart : 0;
+      const endSec = useLoop && cur.loopEnd != null ? cur.loopEnd : totalDuration;
 
-      const stream = off.captureStream(exportFps);
-      const preferredTypes = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
-      const mimeType = preferredTypes.find((m) => MediaRecorder.isTypeSupported(m)) || 'video/webm';
-      const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 3_500_000 });
-      const chunks: Blob[] = [];
-
-      const finished = new Promise<Blob>((resolve, reject) => {
-        recorder.ondataavailable = (ev) => {
-          if (ev.data.size > 0) chunks.push(ev.data);
-        };
-        recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType }));
-        recorder.onerror = () => reject(new Error('Falha ao codificar vídeo WebM'));
+      const res = await exportProjectToVideo({
+        format: exportFormat,
+        width: w,
+        height: h,
+        fps: exportFps,
+        bitrateMbps: exportBitrate,
+        startSec,
+        endSec,
+        includeAudio: exportIncludeAudio,
+        bgColor: cur.bgColor,
+        clips: cur.clips,
+        assets,
+        images: imageCacheRef.current,
+        videos: videoCacheRef.current,
+        trackSettings: cur.trackSettings ?? DEFAULT_TRACK_SETTINGS,
+        onProgress: ({ percent, stage }) => {
+          setExportProgress(percent);
+          setExportStage(stage);
+        },
+        shouldCancel: () => exportCancelRef.current,
       });
 
-      const assetMap = new Map(assets.map((a) => [a.id, a]));
-      const visibleClips = projectRef.current.clips.filter((c) => !mutedTracks[c.track]);
-      const frameMs = 1000 / exportFps;
-      const dur = totalDuration;
-      const totalFrames = Math.max(1, Math.ceil(dur * exportFps));
-
-      recorder.start();
-      for (let i = 0; i <= totalFrames; i++) {
-        if (exportCancelRef.current) {
-          recorder.stop();
-          setExporting(false);
-          return;
-        }
-        const t = Math.min(dur, i / exportFps);
-        renderFrameToCanvas(ctx, w, h, visibleClips, projectRef.current.bgColor, t, {
-          assets: assetMap,
-          images: imageCacheRef.current,
-          videos: videoCacheRef.current,
-        });
-        setExportProgress(Math.round((i / totalFrames) * 100));
-        await new Promise((r) => window.setTimeout(r, Math.max(8, frameMs * 0.65)));
-      }
-      recorder.stop();
-      const blob = await finished;
-      const url = URL.createObjectURL(blob);
-      setExportedUrl(url);
+      setExportResult(res);
       setExporting(false);
-      notifyStatus('Vídeo exportado em WebM');
+      notifyStatus(`Vídeo exportado em .${res.ext.toUpperCase()}`);
     } catch (err) {
+      if (err instanceof Error && err.message === 'EXPORT_CANCELLED') {
+        setExporting(false);
+        setExportStage('Cancelado');
+        return;
+      }
       setExportError(err instanceof Error ? err.message : 'Erro ao exportar vídeo.');
       setExporting(false);
     }
-  }, [assets, exportFps, exportRes, mutedTracks, notifyStatus, totalDuration]);
+  }, [
+    assets,
+    exportBitrate,
+    exportFormat,
+    exportFps,
+    exportIncludeAudio,
+    exportLoopOnly,
+    exportRes,
+    notifyStatus,
+    totalDuration,
+  ]);
 
   const handleRulerPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     scrubbingRef.current = true;
     const scroller = timelineScrollRef.current;
     if (!scroller) return;
     const rect = scroller.getBoundingClientRect();
-    const x = e.clientX - rect.left + scroller.scrollLeft - 116;
+    const x = e.clientX - rect.left + scroller.scrollLeft - 152;
     setPlayhead(Math.max(0, Math.min(totalDuration + 4, x / pxPerSec)));
   };
 
@@ -1113,14 +1473,14 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
           <button
             type="button"
             onClick={() => {
-              setExportedUrl(null);
+              setExportResult(null);
               setExportError(null);
               setExportOpen(true);
             }}
             className="flex items-center gap-1.5 rounded-md bg-[#7c5cff] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#6a48f5] whitespace-nowrap shrink-0"
           >
             <Download className="h-3.5 w-3.5" />
-            <span>Exportar</span>
+            <span>Exportar MP4</span>
           </button>
         </div>
       </header>
@@ -1336,9 +1696,30 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
               {activeTab === 'templates' && (
                 <div className="flex flex-col gap-2.5">
                   <p className="text-[11px] text-[#9ea3b5]">
-                    Substitui a linha do tempo por um modelo pronto editável.
+                    Substitui a linha do tempo por um modelo pronto editável ({VIDEO_TEMPLATES.length} modelos).
                   </p>
-                  {VIDEO_TEMPLATES.map((tpl) => (
+                  <div className="flex flex-wrap gap-1">
+                    {(Object.keys(TEMPLATE_CATEGORY_LABELS) as TemplateCategoryId[]).map((cat) => {
+                      const active = templateCategory === cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setTemplateCategory(cat)}
+                          className={`rounded border px-2 py-1 text-[10px] font-medium transition-colors ${
+                            active
+                              ? 'border-[#7c5cff] bg-[#2f294a] text-white'
+                              : 'border-[#2e303e] bg-[#232531] text-[#b4b8c8] hover:border-[#7c5cff]'
+                          }`}
+                        >
+                          {TEMPLATE_CATEGORY_LABELS[cat]}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {VIDEO_TEMPLATES.filter(
+                    (tpl) => templateCategory === 'todos' || tpl.category === templateCategory
+                  ).map((tpl) => (
                     <button
                       key={tpl.id}
                       type="button"
@@ -1346,10 +1727,13 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
                       className="group flex flex-col overflow-hidden rounded-md border border-[#2e303e] bg-[#232531] text-left transition-colors hover:border-[#7c5cff]"
                     >
                       <div
-                        className="flex h-20 w-full items-center justify-center text-sm font-bold text-white"
+                        className="relative flex h-20 w-full items-center justify-center text-sm font-bold text-white"
                         style={{ background: tpl.preview }}
                       >
-                        {tpl.aspectRatio}
+                        <span className="drop-shadow">{tpl.aspectRatio}</span>
+                        <span className="absolute right-1.5 top-1.5 rounded bg-black/55 px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wide text-white/90">
+                          {TEMPLATE_CATEGORY_LABELS[tpl.category]}
+                        </span>
                       </div>
                       <div className="p-2.5">
                         <p className="text-xs font-semibold text-[#f1f2f6]">{tpl.name}</p>
@@ -1408,36 +1792,94 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
                 </div>
               )}
 
-              {activeTab === 'filters' && (
-                <div className="flex flex-col gap-2">
-                  <p className="text-[11px] text-[#9ea3b5]">
-                    Aplica instantaneamente ao clipe visual selecionado.
-                  </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(Object.keys(FILTER_PRESETS) as FilterPresetId[]).map((fId) => {
-                      const preset = FILTER_PRESETS[fId];
-                      const active = selectedClip?.filter === fId;
-                      return (
-                        <button
-                          key={fId}
-                          type="button"
-                          onClick={() => applyFilterToSelected(fId)}
-                          className={`overflow-hidden rounded-md border text-left transition-colors ${
-                            active
-                              ? 'border-[#7c5cff] bg-[#2f294a]'
-                              : 'border-[#2f313f] bg-[#242632] hover:border-[#7c5cff]'
-                          }`}
-                        >
-                          <div className="h-12 w-full" style={{ background: preset.preview }} />
-                          <p className="truncate px-2 py-1.5 text-[11px] font-medium text-[#eceef4]">
-                            {preset.label}
-                          </p>
-                        </button>
-                      );
-                    })}
+              {activeTab === 'filters' && (() => {
+                const normalizedQuery = filterQuery.trim().toLowerCase();
+                const filteredIds = (Object.keys(FILTER_PRESETS) as FilterPresetId[]).filter((fId) => {
+                  const preset = FILTER_PRESETS[fId];
+                  const matchCat = filterCategory === 'todos' || preset.category === filterCategory;
+                  const matchQuery =
+                    !normalizedQuery || preset.label.toLowerCase().includes(normalizedQuery);
+                  return matchCat && matchQuery;
+                });
+                const activeFilterId: FilterPresetId =
+                  selectedClip && selectedClip.track !== 'audio'
+                    ? selectedClip.filter
+                    : lastPickedFilter;
+                return (
+                  <div className="flex flex-col gap-2">
+                    <p className="text-[11px] text-[#9ea3b5]">
+                      {Object.keys(FILTER_PRESETS).length} filtros e LUTs. Clique para aplicar ao clipe selecionado.
+                    </p>
+                    <input
+                      type="text"
+                      value={filterQuery}
+                      onChange={(e) => setFilterQuery(e.target.value)}
+                      placeholder="Buscar filtro..."
+                      className="w-full rounded border border-[#2f313f] bg-[#181922] px-2.5 py-1.5 text-[11px] text-[#f1f2f6] placeholder:text-[#6e7386] focus:border-[#7c5cff] focus:outline-none"
+                    />
+                    <div className="flex flex-wrap gap-1">
+                      {(Object.keys(FILTER_CATEGORY_LABELS) as FilterCategoryId[]).map((cat) => {
+                        const active = filterCategory === cat;
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setFilterCategory(cat)}
+                            className={`rounded border px-2 py-1 text-[10px] font-medium transition-colors ${
+                              active
+                                ? 'border-[#7c5cff] bg-[#2f294a] text-white'
+                                : 'border-[#2e303e] bg-[#232531] text-[#b4b8c8] hover:border-[#7c5cff]'
+                            }`}
+                          >
+                            {FILTER_CATEGORY_LABELS[cat]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => applyFilterToAllVideoClips(activeFilterId)}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[#4c3aa8] bg-[#2a2346] px-2.5 py-1.5 text-[11px] font-medium text-[#e9e5ff] transition-colors hover:border-[#7c5cff] hover:bg-[#382d61]"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Aplicar “{FILTER_PRESETS[activeFilterId].label}” em todos
+                    </button>
+                    {filteredIds.length === 0 ? (
+                      <p className="py-6 text-center text-[11px] text-[#8d93a8]">
+                        Nenhum filtro encontrado.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-2 gap-2">
+                        {filteredIds.map((fId) => {
+                          const preset = FILTER_PRESETS[fId];
+                          const active = selectedClip?.filter === fId;
+                          return (
+                            <button
+                              key={fId}
+                              type="button"
+                              onClick={() => applyFilterToSelected(fId)}
+                              className={`overflow-hidden rounded-md border text-left transition-colors ${
+                                active
+                                  ? 'border-[#7c5cff] bg-[#2f294a]'
+                                  : 'border-[#2f313f] bg-[#242632] hover:border-[#7c5cff]'
+                              }`}
+                            >
+                              <div className="relative h-12 w-full" style={{ background: preset.preview }}>
+                                <span className="absolute bottom-1 right-1 rounded bg-black/55 px-1 py-0.5 text-[8px] font-medium uppercase text-white/85">
+                                  {FILTER_CATEGORY_LABELS[preset.category]}
+                                </span>
+                              </div>
+                              <p className="truncate px-2 py-1.5 text-[11px] font-medium text-[#eceef4]">
+                                {preset.label}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               {activeTab === 'music' && (
                 <div className="flex flex-col gap-2">
@@ -1534,30 +1976,51 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
             />
           </div>
 
-          {/* Playback Transport Strip */}
-          <div className="flex h-11 shrink-0 items-center justify-between border-t border-[#262834] bg-[#16171f] px-4">
-            <div className="flex items-center gap-2 font-mono text-xs tabular-nums text-[#cfd2df]">
-              <span>{formatTimecode(playhead)}</span>
-              <span className="text-[#6c7082]">/</span>
-              <span className="text-[#8e92a6]">{formatTimecode(totalDuration)}</span>
+          {/* Playback Transport Strip (SMPTE + J/K/L Shuttle + Live Stereo VU Meter) */}
+          <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-t border-[#262834] bg-[#16171f] px-3">
+            <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums text-[#cfd2df]">
+              <span title="Timecode SMPTE (HH:MM:SS;FF)" className="text-white">
+                {formatTimecodeSMPTE(playhead, project.fps || 30)}
+              </span>
+              <span className="hidden text-[#6c7082] md:inline">/</span>
+              <span className="hidden text-[#8e92a6] md:inline">
+                {formatTimecodeSMPTE(totalDuration, project.fps || 30)}
+              </span>
+              {isPlaying && shuttleRate !== 1 && (
+                <span className="rounded bg-[#d97706]/25 px-1.5 py-0.5 text-[10px] font-bold text-[#fbbf24]">
+                  {shuttleRate > 0 ? `+${shuttleRate}x` : `${shuttleRate}x`}
+                </span>
+              )}
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setShuttleRate((r) => (r > 0 ? -1 : r === -1 ? -2 : -4));
+                  setIsPlaying(true);
+                }}
+                title="Reverter / Shuttle J"
+                className="rounded px-1.5 py-1 font-mono text-[10px] font-bold text-[#a3a7b8] hover:bg-[#252734] hover:text-white"
+              >
+                J
+              </button>
               <button
                 type="button"
                 onClick={() => setPlayhead((p) => Math.max(0, p - 5))}
                 title="Voltar 5s"
                 className="rounded p-1.5 text-[#c8cbd8] hover:bg-[#252734] hover:text-white"
               >
-                <SkipBack className="h-4 w-4" />
+                <SkipBack className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => {
+                  setShuttleRate(1);
                   if (!isPlaying && playhead >= totalDuration - 0.05) setPlayhead(0);
                   setIsPlaying((p) => !p);
                 }}
-                title="Reproduzir / Pausar (Espaço)"
+                title="Reproduzir / Pausar (Espaço ou K)"
                 className="flex h-8 w-8 items-center justify-center rounded-full bg-[#f1f2f6] text-[#11131a] transition-colors hover:bg-white"
               >
                 {isPlaying ? (
@@ -1572,17 +2035,29 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
                 title="Avançar 5s"
                 className="rounded p-1.5 text-[#c8cbd8] hover:bg-[#252734] hover:text-white"
               >
-                <SkipForward className="h-4 w-4" />
+                <SkipForward className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShuttleRate((r) => (r < 0 ? 1 : r === 1 ? 2 : 4));
+                  setIsPlaying(true);
+                }}
+                title="Acelerar / Shuttle L"
+                className="rounded px-1.5 py-1 font-mono text-[10px] font-bold text-[#a3a7b8] hover:bg-[#252734] hover:text-white"
+              >
+                L
               </button>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1.5">
+              <VegasVuMeter levelL={vuLevels.l} levelR={vuLevels.r} />
               <button
                 type="button"
                 onClick={() => setLoopEnabled((v) => !v)}
-                title="Repetir reprodução"
+                title={hasLoopRegion ? 'Repetir Loop Region (I/O)' : 'Repetir reprodução'}
                 className={`rounded p-1.5 transition-colors ${
-                  loopEnabled ? 'bg-[#2f294a] text-[#c4b5fd]' : 'text-[#9ea3b5] hover:bg-[#252734] hover:text-white'
+                  loopEnabled ? 'bg-[#2f294a] text-[#fbbf24]' : 'text-[#9ea3b5] hover:bg-[#252734] hover:text-white'
                 }`}
               >
                 <Repeat className="h-3.5 w-3.5" />
@@ -1613,9 +2088,9 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
           </div>
         </main>
 
-        {/* Right Contextual Properties Inspector */}
+        {/* Right Contextual Properties Inspector (Sony Vegas Pro FX / Keyframes / Audio EQ) */}
         {inspectorOpen && (
-          <aside className="flex w-[256px] shrink-0 flex-col border-l border-[#2a2c38] bg-[#1d1e27]">
+          <aside className="flex w-[268px] shrink-0 flex-col border-l border-[#2a2c38] bg-[#1d1e27]">
             <div className="flex h-10 shrink-0 items-center justify-between border-b border-[#2a2c38] px-3">
               <span className="truncate text-xs font-semibold text-[#e6e8f0]">
                 {selectedClip ? selectedClip.name : 'Propriedades'}
@@ -1625,21 +2100,27 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
 
             {selectedClip ? (
               <>
-                <div className="flex shrink-0 border-b border-[#2a2c38] px-2 pt-1.5">
+                <div className="flex shrink-0 border-b border-[#2a2c38] px-1 pt-1.5">
                   {(
                     [
                       { id: 'edit', label: 'Editar' },
                       { id: 'color', label: 'Cor' },
+                      { id: 'fx', label: 'FX' },
                       { id: 'fade', label: 'Fade' },
+                      { id: 'audio', label: 'Áudio' },
                     ] as const
                   ).map((tab) => (
                     <button
                       key={tab.id}
                       type="button"
                       onClick={() => setInspectorTab(tab.id)}
-                      className={`flex-1 border-b-2 pb-1.5 text-[11px] font-medium transition-colors ${
+                      className={`flex-1 border-b-2 pb-1.5 text-[10px] font-semibold transition-colors ${
                         inspectorTab === tab.id
-                          ? 'border-[#7c5cff] text-white'
+                          ? tab.id === 'fx'
+                            ? 'border-[#f59e0b] text-[#fbbf24]'
+                            : tab.id === 'audio'
+                              ? 'border-[#38bdf8] text-[#7dd3fc]'
+                              : 'border-[#7c5cff] text-white'
                           : 'border-transparent text-[#8e92a6] hover:text-[#d5d7e0]'
                       }`}
                     >
@@ -1857,6 +2338,18 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
                           {selectedClip.muted ? 'Silenciado' : 'Silenciar'}
                         </button>
                       </div>
+
+                      {selectedClip.kind !== 'audio' && (
+                        <VegasKeyframesPanel
+                          clip={selectedClip}
+                          playhead={playhead}
+                          onSeek={(time) => {
+                            setIsPlaying(false);
+                            setPlayhead(time);
+                          }}
+                          onUpdate={(patch) => updateClipLive(selectedClip.id, patch)}
+                        />
+                      )}
                     </>
                   )}
 
@@ -1929,6 +2422,13 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
                     </>
                   )}
 
+                  {inspectorTab === 'fx' && (
+                    <VegasFxPanel
+                      clip={selectedClip}
+                      onUpdate={(patch) => updateClipLive(selectedClip.id, patch)}
+                    />
+                  )}
+
                   {inspectorTab === 'fade' && (
                     <>
                       <label className="flex flex-col gap-1">
@@ -1943,6 +2443,22 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
                           {(Object.keys(TRANSITION_LABELS) as TransitionId[]).map((id) => (
                             <option key={id} value={id}>
                               {TRANSITION_LABELS[id]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="flex flex-col gap-1">
+                        <span className="text-[11px] text-[#9ea3b5]">Curva de Fade (Vegas)</span>
+                        <select
+                          value={selectedClip.fadeCurve ?? 'linear'}
+                          onChange={(e) =>
+                            updateClipLive(selectedClip.id, { fadeCurve: e.target.value as FadeCurveId })
+                          }
+                          className="h-8 rounded border border-[#323544] bg-[#14151c] px-2 text-xs text-white"
+                        >
+                          {(Object.keys(FADE_CURVE_LABELS) as FadeCurveId[]).map((id) => (
+                            <option key={id} value={id}>
+                              {FADE_CURVE_LABELS[id]}
                             </option>
                           ))}
                         </select>
@@ -1979,6 +2495,13 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
                       </label>
                     </>
                   )}
+
+                  {inspectorTab === 'audio' && (
+                    <VegasAudioPanel
+                      clip={selectedClip}
+                      onUpdate={(patch) => updateClipLive(selectedClip.id, patch)}
+                    />
+                  )}
                 </div>
               </>
             ) : (
@@ -1990,62 +2513,117 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
         )}
       </div>
 
-      {/* Bottom Multi-Track Timeline */}
-      <section className="flex h-[248px] shrink-0 flex-col border-t border-[#2a2c38] bg-[#171820]">
+      {/* Bottom Multi-Track Timeline (Sony Vegas Pro Style) */}
+      <section className="flex h-[264px] shrink-0 flex-col border-t border-[#2a2c38] bg-[#171820]">
         {/* Timeline Toolbar */}
-        <div className="flex h-9 shrink-0 items-center justify-between border-b border-[#252734] px-3">
-          <div className="flex items-center gap-1">
+        <div className="flex h-9 shrink-0 items-center justify-between gap-2 overflow-x-auto border-b border-[#252734] px-2.5">
+          <div className="flex items-center gap-0.5 whitespace-nowrap">
             <button
               type="button"
-              onClick={handleSplitAtPlayhead}
-              title="Dividir na agulha (S)"
-              className="flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-[#d5d7e0] hover:bg-[#252734] hover:text-white"
+              onClick={() => handleSplitAtPlayhead(false)}
+              title="Dividir clipe selecionado na agulha (S)"
+              className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-[#d5d7e0] hover:bg-[#252734] hover:text-white"
             >
               <Scissors className="h-3.5 w-3.5" />
               <span>Dividir</span>
             </button>
             <button
               type="button"
+              onClick={() => handleSplitAtPlayhead(true)}
+              title="Dividir todas as trilhas na agulha (Shift+S)"
+              className="hidden items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-[#d5d7e0] hover:bg-[#252734] hover:text-white sm:flex"
+            >
+              <Scissors className="h-3 w-3 text-[#f59e0b]" />
+              <span>Tudo</span>
+            </button>
+            <button
+              type="button"
               onClick={handleDuplicateSelected}
               disabled={!selectedClip}
               title="Duplicar clipe (Ctrl+D)"
-              className="flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-[#d5d7e0] hover:bg-[#252734] hover:text-white disabled:opacity-35"
+              className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-[#d5d7e0] hover:bg-[#252734] hover:text-white disabled:opacity-35"
             >
               <Copy className="h-3.5 w-3.5" />
-              <span>Duplicar</span>
             </button>
             <button
               type="button"
               onClick={handleDeleteSelected}
               disabled={!selectedClip}
               title="Excluir clipe (Del)"
-              className="flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium text-[#fca5a5] hover:bg-[#3b1d22] disabled:opacity-35"
+              className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-[#fca5a5] hover:bg-[#3b1d22] disabled:opacity-35"
             >
               <Trash2 className="h-3.5 w-3.5" />
-              <span>Excluir</span>
             </button>
+            <span className="mx-1 h-4 w-[1px] bg-[#2a2c38]" />
+            <button
+              type="button"
+              onClick={handleAddMarker}
+              title="Adicionar / remover marcador na agulha (M)"
+              className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-[#fbbf24] hover:bg-[#2d2518]"
+            >
+              <Flag className="h-3 w-3" />
+              <span className="hidden md:inline">Marcador</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSetLoopIn}
+              title="Definir Loop Region In (I)"
+              className="rounded px-1.5 py-1 font-mono text-[10px] font-bold text-[#fbbf24] hover:bg-[#2d2518]"
+            >
+              [I
+            </button>
+            <button
+              type="button"
+              onClick={handleSetLoopOut}
+              title="Definir Loop Region Out (O)"
+              className="rounded px-1.5 py-1 font-mono text-[10px] font-bold text-[#fbbf24] hover:bg-[#2d2518]"
+            >
+              O]
+            </button>
+            {hasLoopRegion && (
+              <button
+                type="button"
+                onClick={handleClearLoopRegion}
+                title="Limpar Loop Region"
+                className="rounded px-1.5 py-1 text-[10px] text-[#9ea3b5] hover:bg-[#252734] hover:text-white"
+              >
+                ×I/O
+              </button>
+            )}
+            <span className="mx-1 h-4 w-[1px] bg-[#2a2c38]" />
             <button
               type="button"
               onClick={() => setSnapEnabled((v) => !v)}
               title="Alinhamento magnético"
-              className={`ml-1 flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+              className={`flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium transition-colors ${
                 snapEnabled ? 'bg-[#2f294a] text-[#c4b5fd]' : 'text-[#9ea3b5] hover:bg-[#252734]'
               }`}
             >
               <Magnet className="h-3.5 w-3.5" />
-              <span>Ímã</span>
+              <span className="hidden lg:inline">Ímã</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setRippleEnabled((v) => !v)}
+              title="Auto-Ripple: mover/excluir desloca clipes seguintes (Ctrl+L)"
+              className={`flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium transition-colors ${
+                rippleEnabled ? 'bg-[#3b2912] text-[#fbbf24]' : 'text-[#9ea3b5] hover:bg-[#252734]'
+              }`}
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              <span className="hidden lg:inline">Ripple</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-2 text-[11px] text-[#9ea3b5]">
-            <span>Zoom</span>
+          <div className="flex shrink-0 items-center gap-2 text-[11px] text-[#9ea3b5]">
+            <span className="hidden sm:inline">Zoom</span>
             <input
               type="range"
               min={24}
               max={160}
               value={pxPerSec}
               onChange={(e) => setPxPerSec(Number(e.target.value))}
-              className="w-24 accent-[#7c5cff]"
+              className="w-20 accent-[#7c5cff]"
             />
             <button
               type="button"
@@ -2062,59 +2640,172 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
           ref={timelineScrollRef}
           className="relative flex-1 overflow-x-auto overflow-y-auto"
         >
-          <div className="relative min-w-full" style={{ width: `${timelineWidth + 116}px` }}>
-            {/* Time Ruler Row */}
-            <div className="sticky top-0 z-20 flex h-6 border-b border-[#262834] bg-[#1a1b24]">
-              <div className="sticky left-0 z-30 flex w-[116px] shrink-0 items-center border-r border-[#262834] bg-[#1a1b24] px-2.5 text-[10px] font-medium text-[#8e92a6]">
-                Trilhas
+          <div className="relative min-w-full" style={{ width: `${timelineWidth + 152}px` }}>
+            {/* Time Ruler Row + Loop Region + Diamond Markers */}
+            <div className="sticky top-0 z-20 flex h-7 border-b border-[#262834] bg-[#1a1b24]">
+              <div className="sticky left-0 z-30 flex w-[152px] shrink-0 items-center justify-between border-r border-[#262834] bg-[#1a1b24] px-2 text-[10px] font-semibold text-[#8e92a6]">
+                <span>Trilhas</span>
+                <span className="font-mono text-[9px] text-[#fbbf24]">
+                  {markers.length > 0 ? `${markers.length} ◆` : ''}
+                </span>
               </div>
               <div
                 onPointerDown={handleRulerPointerDown}
                 className="relative flex-1 cursor-ew-resize"
               >
+                {/* Sony Vegas Loop Region Bar */}
+                {hasLoopRegion && project.loopStart != null && project.loopEnd != null && (
+                  <div
+                    style={{
+                      left: `${project.loopStart * pxPerSec}px`,
+                      width: `${Math.max(6, (project.loopEnd - project.loopStart) * pxPerSec)}px`,
+                    }}
+                    className="pointer-events-none absolute top-0 h-1.5 bg-[#f59e0b]/90"
+                  />
+                )}
+
                 {tickMarks.map((s) => (
                   <div
                     key={s}
                     style={{ left: `${s * pxPerSec}px` }}
-                    className="absolute top-0 flex h-full flex-col justify-between border-l border-[#303344] pl-1 text-[10px] tabular-nums text-[#8e92a6]"
+                    className="absolute top-0 flex h-full flex-col justify-end border-l border-[#303344] pb-0.5 pl-1 text-[9px] tabular-nums text-[#8e92a6]"
                   >
                     <span>{formatTimecode(s).slice(0, 5)}</span>
                   </div>
                 ))}
+
+                {/* Vegas Diamond Markers */}
+                {markers.map((mk) => (
+                  <button
+                    key={mk.id}
+                    type="button"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={() => setPlayhead(mk.time)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      handleRemoveMarker(mk.id);
+                    }}
+                    style={{ left: `${mk.time * pxPerSec}px` }}
+                    title={`${mk.label} (${formatTimecodeSMPTE(mk.time, project.fps || 30)}) · Clique: ir · Botão dir.: remover`}
+                    className="absolute top-0.5 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded bg-[#f59e0b] px-1 py-[1px] text-[8px] font-bold text-black shadow hover:bg-[#fbbf24]"
+                  >
+                    <span>◆</span>
+                    <span>{mk.label}</span>
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* Track Rows */}
+            {/* Track Rows with Vegas Headers (M/S/Lock + Blend Mode / Volume) */}
             {TRACK_META.map((track) => {
-              const trackClips = project.clips.filter((c) => c.track === track.id);
-              const isMuted = mutedTracks[track.id];
+              const trackClips = project.clips
+                .filter((c) => c.track === track.id)
+                .sort((a, b) => a.start - b.start);
+              const ts = trackSettings[track.id];
+              const audible = isTrackAudible(track.id, trackSettings);
+
+              // Detect overlapping pairs for Sony Vegas Auto-Crossfade X overlay
+              const overlaps: Array<{ id: string; start: number; width: number }> = [];
+              for (let i = 0; i < trackClips.length; i++) {
+                for (let j = i + 1; j < trackClips.length; j++) {
+                  const a = trackClips[i];
+                  const b = trackClips[j];
+                  const s = Math.max(a.start, b.start);
+                  const e = Math.min(a.start + a.duration, b.start + b.duration);
+                  if (e > s + 0.05) {
+                    overlaps.push({ id: `${a.id}-${b.id}`, start: s, width: e - s });
+                  }
+                }
+              }
+
               return (
                 <div
                   key={track.id}
-                  style={{ height: `${track.height}px` }}
+                  style={{ height: `${Math.max(track.height, 46)}px` }}
                   className="flex border-b border-[#232530]"
                 >
-                  <div className="sticky left-0 z-20 flex w-[116px] shrink-0 items-center justify-between border-r border-[#262834] bg-[#1b1c26] px-2.5">
-                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#cfd2df]">
-                      {track.icon}
-                      <span>{track.label}</span>
+                  {/* Vegas Track Control Header */}
+                  <div className="sticky left-0 z-20 flex w-[152px] shrink-0 flex-col justify-center gap-1 border-r border-[#262834] bg-[#1b1c26] px-2">
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="flex min-w-0 items-center gap-1 text-[10px] font-semibold text-[#cfd2df]">
+                        {track.icon}
+                        <span className="truncate">{track.label}</span>
+                      </div>
+                      <div className="flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() => updateTrackSetting(track.id, { muted: !ts.muted })}
+                          title="Mute (M)"
+                          className={`flex h-4 w-4 items-center justify-center rounded text-[9px] font-bold ${
+                            ts.muted ? 'bg-[#dc2626] text-white' : 'bg-[#262834] text-[#9ea3b5] hover:text-white'
+                          }`}
+                        >
+                          M
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateTrackSetting(track.id, { solo: !ts.solo })}
+                          title="Solo (S)"
+                          className={`flex h-4 w-4 items-center justify-center rounded text-[9px] font-bold ${
+                            ts.solo ? 'bg-[#d97706] text-white' : 'bg-[#262834] text-[#9ea3b5] hover:text-white'
+                          }`}
+                        >
+                          S
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateTrackSetting(track.id, { locked: !ts.locked })}
+                          title={ts.locked ? 'Desbloquear trilha' : 'Bloquear trilha'}
+                          className={`flex h-4 w-4 items-center justify-center rounded ${
+                            ts.locked ? 'bg-[#475569] text-[#fbbf24]' : 'bg-[#262834] text-[#9ea3b5] hover:text-white'
+                          }`}
+                        >
+                          {ts.locked ? <Lock className="h-2.5 w-2.5" /> : <Unlock className="h-2.5 w-2.5" />}
+                        </button>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setMutedTracks((m) => ({ ...m, [track.id]: !m[track.id] }))
-                      }
-                      title={isMuted ? 'Mostrar/ativar trilha' : 'Ocultar/silenciar trilha'}
-                      className={`rounded p-1 ${
-                        isMuted ? 'text-[#f87171]' : 'text-[#8e92a6] hover:text-white'
-                      }`}
-                    >
-                      {isMuted ? <VolumeX className="h-3 w-3" /> : <Volume2 className="h-3 w-3" />}
-                    </button>
+
+                    {track.id === 'audio' ? (
+                      <div className="flex items-center gap-1.5">
+                        <Volume2 className="h-2.5 w-2.5 shrink-0 text-[#8e92a6]" />
+                        <input
+                          type="range"
+                          min={0}
+                          max={1.5}
+                          step={0.05}
+                          value={ts.volume}
+                          onChange={(e) =>
+                            updateTrackSetting('audio', { volume: Number(e.target.value) })
+                          }
+                          className="h-1 flex-1 accent-[#38bdf8]"
+                        />
+                        <span className="w-7 text-right font-mono text-[8px] tabular-nums text-[#8e92a6]">
+                          {Math.round(ts.volume * 100)}%
+                        </span>
+                      </div>
+                    ) : (
+                      <select
+                        value={ts.blendMode}
+                        onChange={(e) =>
+                          updateTrackSetting(track.id, {
+                            blendMode: e.target.value as BlendModeId,
+                          })
+                        }
+                        title="Modo de composição da trilha (Sony Vegas)"
+                        className="h-4 w-full rounded bg-[#14151c] px-1 text-[9px] text-[#b4b9cc] focus:outline-none"
+                      >
+                        {(Object.keys(BLEND_MODE_LABELS) as BlendModeId[]).map((bm) => (
+                          <option key={bm} value={bm}>
+                            {BLEND_MODE_LABELS[bm]}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
 
+                  {/* Track Lane */}
                   <div
-                    className={`relative flex-1 bg-[#14151b] ${isMuted ? 'opacity-45' : ''}`}
+                    className={`relative flex-1 bg-[#14151b] ${!audible ? 'opacity-40' : ''}`}
                     onPointerDown={(e) => {
                       if (e.target === e.currentTarget) {
                         setSelectedClipId(null);
@@ -2124,6 +2815,17 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
                     {trackClips.map((clip) => {
                       const selected = clip.id === selectedClipId;
                       const widthPx = Math.max(20, clip.duration * pxPerSec);
+                      const hasVegasFx = Boolean(
+                        clip.vegasFx &&
+                          (clip.vegasFx.chromaKey.enabled ||
+                            clip.vegasFx.rgbSplit > 0 ||
+                            clip.vegasFx.scanlines > 0 ||
+                            clip.vegasFx.pixelate > 0 ||
+                            clip.vegasFx.glow > 0 ||
+                            clip.vegasFx.temperature !== 0)
+                      );
+                      const kfs = clip.keyframes ?? [];
+
                       return (
                         <div
                           key={clip.id}
@@ -2135,6 +2837,7 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
                           onPointerDown={(e) => {
                             e.stopPropagation();
                             setSelectedClipId(clip.id);
+                            if (ts.locked) return;
                             dragStateRef.current = {
                               clipId: clip.id,
                               mode: 'move',
@@ -2144,9 +2847,9 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
                               origTrimStart: clip.trimStart,
                             };
                           }}
-                          className={`group absolute top-1 bottom-1 flex cursor-grab flex-col justify-center overflow-hidden rounded-md px-2 active:cursor-grabbing ${
-                            selected ? 'ring-2 ring-white z-10' : 'opacity-90 hover:opacity-100'
-                          }`}
+                          className={`group absolute top-1 bottom-1 flex flex-col justify-center overflow-hidden rounded-md px-2 ${
+                            ts.locked ? 'cursor-not-allowed' : 'cursor-grab active:cursor-grabbing'
+                          } ${selected ? 'ring-2 ring-white z-10' : 'opacity-90 hover:opacity-100'}`}
                         >
                           {/* Waveform preview for audio clips */}
                           {clip.kind === 'audio' && clip.waveform && (
@@ -2161,49 +2864,125 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
                             </div>
                           )}
 
-                          <span className="relative z-10 truncate text-[11px] font-semibold text-white drop-shadow">
-                            {clip.name}
-                          </span>
+                          {/* Vegas Fade In/Out Corner Curves */}
+                          {clip.fadeIn > 0 && (
+                            <svg
+                              className="pointer-events-none absolute top-0 bottom-0 left-0 h-full opacity-40"
+                              style={{ width: `${Math.min(widthPx * 0.45, clip.fadeIn * pxPerSec)}px` }}
+                              viewBox="0 0 100 100"
+                              preserveAspectRatio="none"
+                            >
+                              <path d="M0,0 L100,0 Q30,25 0,100 Z" fill="#000" />
+                            </svg>
+                          )}
+                          {clip.fadeOut > 0 && (
+                            <svg
+                              className="pointer-events-none absolute top-0 right-0 bottom-0 h-full opacity-40"
+                              style={{ width: `${Math.min(widthPx * 0.45, clip.fadeOut * pxPerSec)}px` }}
+                              viewBox="0 0 100 100"
+                              preserveAspectRatio="none"
+                            >
+                              <path d="M0,0 L100,0 L100,100 Q70,25 0,0 Z" fill="#000" />
+                            </svg>
+                          )}
+
+                          {/* Opacity / Volume Envelope Line */}
+                          <div
+                            style={{
+                              top: `${Math.round((1 - Math.min(1, clip.kind === 'audio' ? clip.volume : clip.opacity)) * 78 + 10)}%`,
+                            }}
+                            className="pointer-events-none absolute right-0 left-0 h-[1px] bg-white/45"
+                          />
+
+                          <div className="relative z-10 flex items-center justify-between gap-1">
+                            <span className="truncate text-[10px] font-semibold text-white drop-shadow">
+                              {clip.name}
+                            </span>
+                            <div className="flex shrink-0 items-center gap-0.5">
+                              {clip.speed !== 1 && (
+                                <span className="rounded bg-black/45 px-1 text-[8px] font-bold text-[#fbbf24]">
+                                  {clip.speed.toFixed(1)}x
+                                </span>
+                              )}
+                              {hasVegasFx && (
+                                <span className="rounded bg-emerald-500/80 px-1 text-[8px] font-bold text-black">
+                                  FX
+                                </span>
+                              )}
+                            </div>
+                          </div>
                           <span className="relative z-10 text-[9px] tabular-nums text-white/80">
                             {clip.duration.toFixed(1)}s
                           </span>
 
+                          {/* Keyframe Diamonds ◆ inside clip */}
+                          {kfs.map((kf) => (
+                            <span
+                              key={kf.id}
+                              style={{ left: `${(kf.time / Math.max(0.01, clip.duration)) * 100}%` }}
+                              className="pointer-events-none absolute bottom-0.5 z-20 -translate-x-1/2 text-[#fbbf24]"
+                            >
+                              <Diamond className="h-2.5 w-2.5 fill-current" />
+                            </span>
+                          ))}
+
                           {/* Left & right trim handles */}
-                          <div
-                            onPointerDown={(e) => {
-                              e.stopPropagation();
-                              setSelectedClipId(clip.id);
-                              dragStateRef.current = {
-                                clipId: clip.id,
-                                mode: 'trimLeft',
-                                startX: e.clientX,
-                                origStart: clip.start,
-                                origDuration: clip.duration,
-                                origTrimStart: clip.trimStart,
-                              };
-                            }}
-                            title="Aparar início"
-                            className="absolute top-0 bottom-0 left-0 w-2 cursor-col-resize bg-white/0 transition-colors hover:bg-white/60"
-                          />
-                          <div
-                            onPointerDown={(e) => {
-                              e.stopPropagation();
-                              setSelectedClipId(clip.id);
-                              dragStateRef.current = {
-                                clipId: clip.id,
-                                mode: 'trimRight',
-                                startX: e.clientX,
-                                origStart: clip.start,
-                                origDuration: clip.duration,
-                                origTrimStart: clip.trimStart,
-                              };
-                            }}
-                            title="Aparar fim"
-                            className="absolute top-0 right-0 bottom-0 w-2 cursor-col-resize bg-white/0 transition-colors hover:bg-white/60"
-                          />
+                          {!ts.locked && (
+                            <>
+                              <div
+                                onPointerDown={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedClipId(clip.id);
+                                  dragStateRef.current = {
+                                    clipId: clip.id,
+                                    mode: 'trimLeft',
+                                    startX: e.clientX,
+                                    origStart: clip.start,
+                                    origDuration: clip.duration,
+                                    origTrimStart: clip.trimStart,
+                                  };
+                                }}
+                                title="Aparar início"
+                                className="absolute top-0 bottom-0 left-0 w-2 cursor-col-resize bg-white/0 transition-colors hover:bg-white/60"
+                              />
+                              <div
+                                onPointerDown={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedClipId(clip.id);
+                                  dragStateRef.current = {
+                                    clipId: clip.id,
+                                    mode: 'trimRight',
+                                    startX: e.clientX,
+                                    origStart: clip.start,
+                                    origDuration: clip.duration,
+                                    origTrimStart: clip.trimStart,
+                                  };
+                                }}
+                                title="Aparar fim"
+                                className="absolute top-0 right-0 bottom-0 w-2 cursor-col-resize bg-white/0 transition-colors hover:bg-white/60"
+                              />
+                            </>
+                          )}
                         </div>
                       );
                     })}
+
+                    {/* Sony Vegas Auto-Crossfade X Overlay on Overlapping Events */}
+                    {overlaps.map((ov) => (
+                      <svg
+                        key={ov.id}
+                        style={{
+                          left: `${ov.start * pxPerSec}px`,
+                          width: `${ov.width * pxPerSec}px`,
+                        }}
+                        className="pointer-events-none absolute top-1 bottom-1 z-20 h-[calc(100%-8px)] rounded border border-[#fbbf24]/70 bg-black/25"
+                        viewBox="0 0 100 100"
+                        preserveAspectRatio="none"
+                      >
+                        <line x1="0" y1="0" x2="100" y2="100" stroke="#fbbf24" strokeWidth="3" />
+                        <line x1="0" y1="100" x2="100" y2="0" stroke="#fbbf24" strokeWidth="3" />
+                      </svg>
+                    ))}
                   </div>
                 </div>
               );
@@ -2211,7 +2990,7 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
 
             {/* Playhead Indicator Line */}
             <div
-              style={{ left: `${116 + playhead * pxPerSec}px` }}
+              style={{ left: `${152 + playhead * pxPerSec}px` }}
               className="pointer-events-none absolute top-0 bottom-0 z-30 w-[2px] bg-[#f8fafc]"
             >
               <div className="h-3 w-3 -translate-x-[5px] rounded-b bg-[#f8fafc]" />
@@ -2220,138 +2999,42 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
         </div>
       </section>
 
-      {/* Export Modal */}
+      {/* Sony Vegas Pro "Renderizar como…" MP4 / WebM Modal */}
       {exportOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-md rounded-xl border border-[#323544] bg-[#1c1d26] p-5 text-white shadow-2xl">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-base font-semibold">Exportar vídeo</h2>
-              <button
-                type="button"
-                onClick={() => {
-                  if (exporting) exportCancelRef.current = true;
-                  setExportOpen(false);
-                }}
-                aria-label="Fechar"
-                className="rounded p-1 text-[#9ea3b5] hover:bg-[#2a2c38] hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mb-4 flex flex-col gap-3 text-xs">
-              <div className="flex justify-between rounded-md bg-[#14151c] px-3 py-2 text-[#c8cbd8]">
-                <span>Duração total</span>
-                <span className="font-mono tabular-nums text-white">
-                  {formatTimecode(totalDuration)} · {project.aspectRatio}
-                </span>
-              </div>
-
-              <div>
-                <p className="mb-1.5 text-[11px] font-medium text-[#9ea3b5]">Qualidade</p>
-                <div className="grid grid-cols-3 gap-2">
-                  {(['480p', '720p', '1080p'] as const).map((r) => (
-                    <button
-                      key={r}
-                      type="button"
-                      disabled={exporting}
-                      onClick={() => setExportRes(r)}
-                      className={`rounded-md border py-2 text-xs font-semibold transition-colors ${
-                        exportRes === r
-                          ? 'border-[#7c5cff] bg-[#2f294a] text-white'
-                          : 'border-[#2f313f] bg-[#242632] text-[#c8cbd8]'
-                      }`}
-                    >
-                      {r}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <p className="mb-1.5 text-[11px] font-medium text-[#9ea3b5]">Quadros por segundo</p>
-                <div className="grid grid-cols-3 gap-2">
-                  {([24, 30, 60] as const).map((f) => (
-                    <button
-                      key={f}
-                      type="button"
-                      disabled={exporting}
-                      onClick={() => setExportFps(f)}
-                      className={`rounded-md border py-2 text-xs font-semibold tabular-nums transition-colors ${
-                        exportFps === f
-                          ? 'border-[#7c5cff] bg-[#2f294a] text-white'
-                          : 'border-[#2f313f] bg-[#242632] text-[#c8cbd8]'
-                      }`}
-                    >
-                      {f} FPS
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {exporting && (
-                <div className="flex flex-col gap-1.5 rounded-md bg-[#14151c] p-3">
-                  <div className="flex justify-between text-[11px] text-[#c8cbd8]">
-                    <span>Renderizando vídeo WebM…</span>
-                    <span className="tabular-nums text-white">{exportProgress}%</span>
-                  </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-[#2a2c38]">
-                    <div
-                      className="h-full bg-[#7c5cff] transition-all"
-                      style={{ width: `${exportProgress}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {exportError && (
-                <p className="rounded-md border border-[#7f1d1d] bg-[#2a1517] p-2.5 text-[11px] text-[#fca5a5]">
-                  {exportError}
-                </p>
-              )}
-
-              {exportedUrl && (
-                <div className="flex flex-col gap-2 rounded-md border border-[#166534] bg-[#14291e] p-3">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#86efac]">
-                    <Check className="h-4 w-4" />
-                    <span>Vídeo pronto para download!</span>
-                  </div>
-                  <a
-                    href={exportedUrl}
-                    download={`${project.name.replace(/\s+/g, '_') || 'video'}.webm`}
-                    className="flex items-center justify-center gap-2 rounded-md bg-[#16a34a] py-2 text-xs font-semibold text-white hover:bg-[#15803d]"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>Baixar arquivo .webm</span>
-                  </a>
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  if (exporting) exportCancelRef.current = true;
-                  setExportOpen(false);
-                }}
-                className="rounded-md border border-[#323544] bg-[#242632] px-3 py-1.5 text-xs font-medium text-[#d5d7e0] hover:bg-[#2d303f]"
-              >
-                {exporting ? 'Cancelar' : 'Fechar'}
-              </button>
-              {!exporting && !exportedUrl && (
-                <button
-                  type="button"
-                  onClick={() => void runExport()}
-                  className="flex items-center gap-1.5 rounded-md bg-[#7c5cff] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#6a48f5]"
-                >
-                  <ChevronRight className="h-3.5 w-3.5" />
-                  <span>Iniciar exportação</span>
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
+        <VegasRenderModal
+          projectName={project.name}
+          aspectRatio={project.aspectRatio}
+          totalDuration={totalDuration}
+          hasLoopRegion={hasLoopRegion}
+          loopStart={project.loopStart ?? null}
+          loopEnd={project.loopEnd ?? null}
+          exportFormat={exportFormat}
+          setExportFormat={setExportFormat}
+          exportRes={exportRes}
+          setExportRes={setExportRes}
+          exportFps={exportFps}
+          setExportFps={setExportFps}
+          exportBitrate={exportBitrate}
+          setExportBitrate={setExportBitrate}
+          exportLoopOnly={exportLoopOnly}
+          setExportLoopOnly={setExportLoopOnly}
+          exportIncludeAudio={exportIncludeAudio}
+          setExportIncludeAudio={setExportIncludeAudio}
+          exporting={exporting}
+          progress={exportProgress}
+          stageLabel={exportStage}
+          exportError={exportError}
+          result={exportResult}
+          onStart={() => void runExport()}
+          onCancel={() => {
+            exportCancelRef.current = true;
+          }}
+          onClose={() => {
+            if (exporting) exportCancelRef.current = true;
+            setExportOpen(false);
+          }}
+          onResetResult={() => setExportResult(null)}
+        />
       )}
     </div>
   );
