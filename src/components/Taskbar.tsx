@@ -8,6 +8,7 @@ import {
   Moon,
   Search,
   Activity,
+  Github,
 } from 'lucide-react';
 import { ASSETS } from '../lib/assets';
 import type { DesktopWindowState, ThemeMode } from '../types/wiki';
@@ -202,6 +203,19 @@ export function Taskbar({
       </div>
 
       <div className="taskbar-right flex shrink-0 items-center gap-1.5">
+        <a
+          id="repoLinkBtn"
+          href="https://github.com/natashaivanovichlegasov-cpu/WikiDesktop"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Repositório no GitHub (WikiDesktop)"
+          aria-label="Abrir repositório do projeto no GitHub"
+          className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-200/80 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-sky-400 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white"
+        >
+          <Github className="h-4 w-4 shrink-0" />
+          <span className="hidden lg:inline">GitHub</span>
+        </a>
+
         <button
           type="button"
           title={theme === 'dark' ? 'Alternar para tema claro' : 'Alternar para tema escuro'}

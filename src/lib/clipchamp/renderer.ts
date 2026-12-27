@@ -1090,6 +1090,330 @@ function drawProceduralScene(
     return;
   }
 
+  if (sceneId === 'desertDunes') {
+    const sky = ctx.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, '#7c2d12');
+    sky.addColorStop(0.42, '#ea580c');
+    sky.addColorStop(0.68, '#fbbf24');
+    sky.addColorStop(1, '#451a03');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, h);
+
+    // Blazing desert sun
+    const sx = w * 0.68;
+    const sy = h * 0.34;
+    const sr = Math.min(w, h) * 0.14;
+    const sg = ctx.createRadialGradient(sx, sy, sr * 0.15, sx, sy, sr * 2.2);
+    sg.addColorStop(0, '#fef9c3');
+    sg.addColorStop(0.35, 'rgba(251,191,36,0.7)');
+    sg.addColorStop(1, 'rgba(234,88,12,0)');
+    ctx.fillStyle = sg;
+    ctx.fillRect(0, 0, w, h * 0.72);
+
+    const dunes = [
+      { y: 0.62, amp: 0.055, freq: 0.0042, speed: 0.18, color: '#d97706' },
+      { y: 0.72, amp: 0.065, freq: 0.0056, speed: 0.28, color: '#b45309' },
+      { y: 0.84, amp: 0.048, freq: 0.0072, speed: 0.42, color: '#78350f' },
+    ];
+    for (const d of dunes) {
+      ctx.fillStyle = d.color;
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      for (let x = 0; x <= w; x += Math.max(16, w / 36)) {
+        const y = h * d.y + Math.sin(x * d.freq + t * d.speed) * h * d.amp;
+        ctx.lineTo(x, y);
+      }
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Drifting golden sand dust
+    for (let i = 0; i < 36; i++) {
+      const px = ((i * 119.3 + t * (48 + (i % 5) * 14)) % (w + 40)) - 20;
+      const py = h * (0.55 + ((i * 37) % 42) / 100) + Math.sin(t * 1.4 + i) * 10;
+      ctx.fillStyle = 'rgba(254,243,199,0.28)';
+      ctx.beginPath();
+      ctx.arc(px, py, 1.5 + (i % 2), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+
+  if (sceneId === 'lightningStorm') {
+    const flashPhase = (t * 0.85) % 3.2;
+    const isFlash = flashPhase < 0.14 || (flashPhase > 0.22 && flashPhase < 0.3);
+    const sky = ctx.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, isFlash ? '#334155' : '#020617');
+    sky.addColorStop(0.55, isFlash ? '#1e3a5f' : '#0f172a');
+    sky.addColorStop(1, '#090d16');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, h);
+
+    // Dark storm cloud bank
+    for (let i = 0; i < 8; i++) {
+      const cx = ((i * w) / 7 + Math.sin(t * 0.3 + i) * 24) % (w + 80) - 40;
+      const cy = h * (0.14 + (i % 2) * 0.08);
+      const r = Math.min(w, h) * (0.18 + (i % 3) * 0.05);
+      const cg = ctx.createRadialGradient(cx, cy, 4, cx, cy, r);
+      cg.addColorStop(0, isFlash ? 'rgba(148,163,184,0.34)' : 'rgba(30,41,59,0.55)');
+      cg.addColorStop(1, 'rgba(2,6,23,0)');
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Slanted rain
+    ctx.strokeStyle = 'rgba(186,230,253,0.28)';
+    for (let i = 0; i < 80; i++) {
+      const rx = ((i * 79.3 + t * 110) % (w + 80)) - 40;
+      const ry = ((i * 113.7 + t * (340 + (i % 5) * 65)) % (h + 80)) - 40;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - 8, ry + 26);
+      ctx.stroke();
+    }
+
+    // Jagged lightning bolt during flash
+    if (isFlash) {
+      const bx0 = w * (0.28 + ((Math.floor(t * 0.85) * 19) % 44) / 100);
+      ctx.save();
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 18;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(bx0, 0);
+      let bx = bx0;
+      for (let s = 1; s <= 7; s++) {
+        bx += Math.sin(s * 7.1 + t * 20) * (w * 0.045);
+        ctx.lineTo(bx, (h * 0.82 * s) / 7);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+    return;
+  }
+
+  if (sceneId === 'sakuraDrift') {
+    const sky = ctx.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, '#2b132b');
+    sky.addColorStop(0.5, '#6b2149');
+    sky.addColorStop(1, '#f9a8d4');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, h);
+
+    // Soft glowing moon
+    const mx = w * 0.78;
+    const my = h * 0.24;
+    const mg = ctx.createRadialGradient(mx, my, 4, mx, my, Math.min(w, h) * 0.24);
+    mg.addColorStop(0, 'rgba(255,241,242,0.9)');
+    mg.addColorStop(0.4, 'rgba(244,114,182,0.22)');
+    mg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = mg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Drifting sakura petals
+    const petals = ['#fce7f3', '#fbcfe8', '#f9a8d4', '#f472b6'];
+    for (let i = 0; i < 48; i++) {
+      const speed = 34 + (i % 5) * 12;
+      const sway = Math.sin(t * (1.2 + (i % 3) * 0.3) + i * 0.9) * 40;
+      const px = ((i * 97.3 + t * 28 + sway) % (w + 50) + (w + 50)) % (w + 50) - 25;
+      const py = ((i * 73.7 + t * speed) % (h + 50)) - 25;
+      const rx = 5 + (i % 4) * 2.5;
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(t * (1.1 + (i % 3) * 0.4) + i);
+      ctx.fillStyle = petals[i % petals.length];
+      ctx.globalAlpha = 0.85;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, rx * 0.56, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    return;
+  }
+
+  if (sceneId === 'prismWaves') {
+    ctx.fillStyle = '#070612';
+    ctx.fillRect(0, 0, w, h);
+
+    const ribbons = [
+      { y: 0.36, freq: 0.0055, speed: 1.1, amp: 0.09, col: '#ec4899' },
+      { y: 0.44, freq: 0.0048, speed: -0.9, amp: 0.11, col: '#a855f7' },
+      { y: 0.52, freq: 0.0062, speed: 0.85, amp: 0.08, col: '#38bdf8' },
+      { y: 0.6, freq: 0.005, speed: -1.15, amp: 0.1, col: '#22d3ee' },
+      { y: 0.68, freq: 0.0042, speed: 0.72, amp: 0.075, col: '#facc15' },
+    ];
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const r of ribbons) {
+      ctx.strokeStyle = `${r.col}aa`;
+      ctx.lineWidth = Math.max(4, h * 0.018);
+      ctx.beginPath();
+      for (let x = 0; x <= w; x += Math.max(12, w / 48)) {
+        const y =
+          h * r.y +
+          Math.sin(x * r.freq + t * r.speed) * h * r.amp +
+          Math.cos(x * r.freq * 1.6 - t * r.speed * 0.7) * h * 0.03;
+        if (x === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      ctx.strokeStyle = `${r.col}33`;
+      ctx.lineWidth = Math.max(18, h * 0.06);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (sceneId === 'deepOcean') {
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#042f3f');
+    bg.addColorStop(0.5, '#031b2b');
+    bg.addColorStop(1, '#010912');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Light shafts from surface
+    for (let i = 0; i < 4; i++) {
+      const rx = w * (0.18 + i * 0.22) + Math.sin(t * 0.45 + i * 1.4) * 32;
+      const shaft = ctx.createLinearGradient(rx, 0, rx + 40, h * 0.85);
+      shaft.addColorStop(0, 'rgba(34,211,238,0.18)');
+      shaft.addColorStop(1, 'rgba(34,211,238,0)');
+      ctx.fillStyle = shaft;
+      ctx.beginPath();
+      ctx.moveTo(rx - 36, 0);
+      ctx.lineTo(rx + 36, 0);
+      ctx.lineTo(rx + 120, h * 0.9);
+      ctx.lineTo(rx - 70, h * 0.9);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Bioluminescent drifting particles & bubbles
+    for (let i = 0; i < 46; i++) {
+      const px = ((i * 113.7 + Math.sin(t * 0.9 + i) * 28) % w + w) % w;
+      const py = h - (((i * 89.3 + t * (28 + (i % 6) * 10)) % (h + 40)) - 20);
+      const r = 1.6 + (i % 5) * 1.4;
+      const alpha = 0.25 + 0.55 * Math.abs(Math.sin(t * 1.6 + i * 0.8));
+      ctx.fillStyle = i % 3 === 0 ? `rgba(103,232,249,${alpha.toFixed(2)})` : `rgba(165,243,252,${(alpha * 0.7).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+
+  if (sceneId === 'galaxySpiral') {
+    ctx.fillStyle = '#03040c';
+    ctx.fillRect(0, 0, w, h);
+
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const maxR = Math.hypot(cx, cy) * 0.85;
+
+    // Warm galactic core glow
+    const core = ctx.createRadialGradient(cx, cy, 4, cx, cy, Math.min(w, h) * 0.36);
+    core.addColorStop(0, 'rgba(254,240,138,0.62)');
+    core.addColorStop(0.32, 'rgba(168,85,247,0.34)');
+    core.addColorStop(0.65, 'rgba(14,165,233,0.12)');
+    core.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = core;
+    ctx.fillRect(0, 0, w, h);
+
+    // Rotating spiral arm stars
+    const arms = 3;
+    for (let i = 0; i < 160; i++) {
+      const frac = (i % 53) / 53;
+      const arm = i % arms;
+      const angle =
+        frac * Math.PI * 4.2 + (arm * Math.PI * 2) / arms - t * 0.22 + (i % 7) * 0.09;
+      const dist = frac * maxR * 0.82;
+      const x = cx + Math.cos(angle) * dist;
+      const y = cy + Math.sin(angle) * dist * 0.62;
+      const r = 1.0 + (1 - frac) * 2.2;
+      const col =
+        i % 3 === 0 ? 'rgba(224,242,254,0.88)' : i % 3 === 1 ? 'rgba(192,132,252,0.75)' : 'rgba(56,189,248,0.78)';
+      ctx.fillStyle = col;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+
+  if (sceneId === 'neonRain') {
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#070314');
+    bg.addColorStop(0.65, '#19082b');
+    bg.addColorStop(1, '#081e30');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 84; i++) {
+      const rx = ((i * 61.3 + t * 44) % (w + 60)) - 30;
+      const ry = ((i * 107.9 + t * (280 + (i % 5) * 62)) % (h + 80)) - 40;
+      const len = 24 + (i % 4) * 14;
+      const col = i % 2 === 0 ? 'rgba(236,72,153,0.58)' : 'rgba(34,211,238,0.58)';
+      ctx.strokeStyle = col;
+      ctx.lineWidth = i % 3 === 0 ? 2.2 : 1.3;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - len * 0.16, ry + len);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Wet neon floor glow
+    const floor = ctx.createLinearGradient(0, h * 0.76, 0, h);
+    floor.addColorStop(0, 'rgba(0,0,0,0)');
+    floor.addColorStop(1, 'rgba(236,72,153,0.22)');
+    ctx.fillStyle = floor;
+    ctx.fillRect(0, h * 0.76, w, h * 0.24);
+    return;
+  }
+
+  if (sceneId === 'goldenSparkles') {
+    const bg = ctx.createRadialGradient(w * 0.5, h * 0.45, 10, w * 0.5, h * 0.5, Math.max(w, h) * 0.78);
+    bg.addColorStop(0, '#2c1e0c');
+    bg.addColorStop(0.6, '#140e07');
+    bg.addColorStop(1, '#080604');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    for (let i = 0; i < 42; i++) {
+      const sx = ((i * 149.3) % w + w) % w;
+      const sy = ((i * 91.7 + Math.sin(t * 0.7 + i) * 20) % h + h) % h;
+      const pulse = Math.pow(Math.max(0, Math.sin(t * (1.8 + (i % 5) * 0.4) + i * 1.3)), 2);
+      const sz = (6 + (i % 4) * 5) * (0.35 + pulse * 0.9);
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.globalAlpha = 0.2 + pulse * 0.8;
+      ctx.fillStyle = i % 3 === 0 ? '#fef9c3' : '#fbbf24';
+      // Four-point diamond sparkle
+      ctx.beginPath();
+      ctx.moveTo(0, -sz);
+      ctx.lineTo(sz * 0.22, -sz * 0.22);
+      ctx.lineTo(sz, 0);
+      ctx.lineTo(sz * 0.22, sz * 0.22);
+      ctx.lineTo(0, sz);
+      ctx.lineTo(-sz * 0.22, sz * 0.22);
+      ctx.lineTo(-sz, 0);
+      ctx.lineTo(-sz * 0.22, -sz * 0.22);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    return;
+  }
+
   ctx.fillStyle = '#12131a';
   ctx.fillRect(0, 0, w, h);
   const remain = Math.max(1, Math.ceil(5 - (t % 5)));

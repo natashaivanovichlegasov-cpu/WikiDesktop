@@ -92,7 +92,31 @@ export type FilterPresetId =
   | 'peachGlow'
   | 'darkMatteBW'
   | 'acidLime'
-  | 'ultraviolet';
+  | 'ultraviolet'
+  | 'desertGold'
+  | 'stormBlue'
+  | 'velvetNoir'
+  | 'kodakEktar'
+  | 'chrome60s'
+  | 'parchment'
+  | 'sakuraPink'
+  | 'sunsetBronze'
+  | 'emeraldGlow'
+  | 'newspaperBW'
+  | 'cyberViolet'
+  | 'solarFlare'
+  | 'abyssalBlue'
+  | 'royalGold'
+  | 'tokyoRain'
+  | 'polaroidCool'
+  | 'sepiaAntique'
+  | 'fadeCinema'
+  | 'biolumCyan'
+  | 'crimsonRose'
+  | 'summerGold'
+  | 'obsidianBW'
+  | 'neonMagenta'
+  | 'galaxyTeal';
 
 export type TransitionId =
   | 'none'
@@ -133,7 +157,15 @@ export type ProceduralSceneId =
   | 'northernSea'
   | 'laserGrid'
   | 'autumnLeaves'
-  | 'radarHud';
+  | 'radarHud'
+  | 'desertDunes'
+  | 'lightningStorm'
+  | 'sakuraDrift'
+  | 'prismWaves'
+  | 'deepOcean'
+  | 'galaxySpiral'
+  | 'neonRain'
+  | 'goldenSparkles';
 
 export type AudioSynthId =
   | 'electronic'
@@ -922,6 +954,150 @@ export const FILTER_PRESETS: Record<
     category: 'criativo',
     css: 'contrast(1.26) saturate(1.92) hue-rotate(255deg) brightness(1.02)',
     preview: 'linear-gradient(135deg,#1e1b4b,#7e22ce,#e879f9)',
+  },
+  desertGold: {
+    label: 'Ouro do Deserto',
+    category: 'cinema',
+    css: 'contrast(1.24) saturate(1.34) sepia(0.38) brightness(1.02)',
+    preview: 'linear-gradient(135deg,#451a03,#d97706,#fcd34d)',
+  },
+  stormBlue: {
+    label: 'Tempestade Azul',
+    category: 'cinema',
+    css: 'contrast(1.38) saturate(0.68) brightness(0.88) hue-rotate(196deg)',
+    preview: 'linear-gradient(135deg,#020617,#1e3a5f,#60a5fa)',
+  },
+  velvetNoir: {
+    label: 'Veludo Sombrio',
+    category: 'cinema',
+    css: 'contrast(1.46) saturate(0.52) brightness(0.84) sepia(0.14)',
+    preview: 'linear-gradient(135deg,#09090b,#3f1d2e,#78716c)',
+  },
+  kodakEktar: {
+    label: 'Kodak Ektar',
+    category: 'vintage',
+    css: 'contrast(1.2) saturate(1.48) sepia(0.16) hue-rotate(-5deg)',
+    preview: 'linear-gradient(135deg,#7c2d12,#ef4444,#f59e0b)',
+  },
+  chrome60s: {
+    label: 'Cromo Anos 60',
+    category: 'vintage',
+    css: 'sepia(0.36) contrast(1.18) saturate(0.82) brightness(1.02)',
+    preview: 'linear-gradient(135deg,#292524,#64748b,#fde68a)',
+  },
+  parchment: {
+    label: 'Pergaminho',
+    category: 'vintage',
+    css: 'sepia(0.64) contrast(0.92) brightness(1.1) saturate(0.86)',
+    preview: 'linear-gradient(135deg,#78350f,#d6b88d,#fef3c7)',
+  },
+  sakuraPink: {
+    label: 'Rosa Sakura',
+    category: 'cor',
+    css: 'brightness(1.08) saturate(1.26) hue-rotate(-32deg) contrast(1.04)',
+    preview: 'linear-gradient(135deg,#9d174d,#f472b6,#fce7f3)',
+  },
+  sunsetBronze: {
+    label: 'Bronze Solar',
+    category: 'cor',
+    css: 'sepia(0.3) saturate(1.42) contrast(1.16) brightness(0.98)',
+    preview: 'linear-gradient(135deg,#431407,#b45309,#fdba74)',
+  },
+  emeraldGlow: {
+    label: 'Brilho Esmeralda',
+    category: 'cor',
+    css: 'saturate(1.46) contrast(1.14) hue-rotate(88deg) brightness(1.04)',
+    preview: 'linear-gradient(135deg,#022c22,#10b981,#6ee7b7)',
+  },
+  newspaperBW: {
+    label: 'Jornal P&B',
+    category: 'pb',
+    css: 'grayscale(1) contrast(1.52) brightness(1.06)',
+    preview: 'linear-gradient(135deg,#18181b,#a1a1aa,#fafafa)',
+  },
+  cyberViolet: {
+    label: 'Violeta Cyber',
+    category: 'criativo',
+    css: 'contrast(1.3) saturate(1.85) hue-rotate(268deg) brightness(1.04)',
+    preview: 'linear-gradient(135deg,#312e81,#7c3aed,#22d3ee)',
+  },
+  solarFlare: {
+    label: 'Explosão Solar',
+    category: 'criativo',
+    css: 'contrast(1.28) saturate(1.94) hue-rotate(-18deg) brightness(1.08)',
+    preview: 'linear-gradient(135deg,#9a3412,#f97316,#fde047)',
+  },
+  abyssalBlue: {
+    label: 'Azul Abissal',
+    category: 'cinema',
+    css: 'contrast(1.32) saturate(1.18) brightness(0.9) hue-rotate(174deg)',
+    preview: 'linear-gradient(135deg,#020617,#0e7490,#22d3ee)',
+  },
+  royalGold: {
+    label: 'Ouro Real',
+    category: 'cinema',
+    css: 'contrast(1.28) saturate(1.36) sepia(0.32) brightness(1.04)',
+    preview: 'linear-gradient(135deg,#1c1917,#b45309,#fef08a)',
+  },
+  tokyoRain: {
+    label: 'Chuva de Tóquio',
+    category: 'cinema',
+    css: 'contrast(1.36) saturate(1.52) hue-rotate(28deg) brightness(0.92)',
+    preview: 'linear-gradient(135deg,#0f172a,#ec4899,#06b6d4)',
+  },
+  polaroidCool: {
+    label: 'Polaroid Fria',
+    category: 'vintage',
+    css: 'contrast(0.9) brightness(1.1) saturate(0.84) hue-rotate(165deg)',
+    preview: 'linear-gradient(135deg,#334155,#94a3b8,#e0f2fe)',
+  },
+  sepiaAntique: {
+    label: 'Sépia Antigo',
+    category: 'vintage',
+    css: 'sepia(0.9) contrast(1.14) brightness(0.94)',
+    preview: 'linear-gradient(135deg,#292524,#78350f,#d6b88d)',
+  },
+  fadeCinema: {
+    label: 'Cinema Desbotado',
+    category: 'vintage',
+    css: 'contrast(0.88) brightness(1.06) saturate(0.8) sepia(0.18)',
+    preview: 'linear-gradient(135deg,#27272a,#71717a,#d4d4d8)',
+  },
+  biolumCyan: {
+    label: 'Ciano Biolum',
+    category: 'cor',
+    css: 'saturate(1.62) contrast(1.18) hue-rotate(162deg) brightness(1.06)',
+    preview: 'linear-gradient(135deg,#083344,#06b6d4,#a5f3fc)',
+  },
+  crimsonRose: {
+    label: 'Rosa Carmim',
+    category: 'cor',
+    css: 'saturate(1.48) contrast(1.16) hue-rotate(-36deg) brightness(1.02)',
+    preview: 'linear-gradient(135deg,#4c0519,#e11d48,#fda4af)',
+  },
+  summerGold: {
+    label: 'Ouro de Verão',
+    category: 'cor',
+    css: 'saturate(1.44) brightness(1.1) sepia(0.24) contrast(1.08)',
+    preview: 'linear-gradient(135deg,#92400e,#f59e0b,#fef9c3)',
+  },
+  obsidianBW: {
+    label: 'Obsidiana P&B',
+    category: 'pb',
+    css: 'grayscale(1) contrast(1.66) brightness(0.82)',
+    preview: 'linear-gradient(135deg,#000000,#27272a,#71717a)',
+  },
+  neonMagenta: {
+    label: 'Magenta Neon',
+    category: 'criativo',
+    css: 'contrast(1.3) saturate(1.95) hue-rotate(-46deg) brightness(1.06)',
+    preview: 'linear-gradient(135deg,#3b0764,#db2777,#f472b6)',
+  },
+  galaxyTeal: {
+    label: 'Galáxia Teal',
+    category: 'criativo',
+    css: 'contrast(1.32) saturate(1.72) hue-rotate(138deg) brightness(1.02)',
+    preview: 'linear-gradient(135deg,#0f172a,#0d9488,#a855f7)',
   },
 };
 

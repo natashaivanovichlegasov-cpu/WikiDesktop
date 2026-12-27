@@ -7,7 +7,7 @@ Plataforma colaborativa de wiki em formato de sistema operacional desktop (**Med
 ## Principais Recursos
 
 ### 1. Experiência Desktop, Navegador Unificado & Wiki Colaborativa
-- Interface de área de trabalho com múltiplas janelas redimensionáveis, barra de tarefas, **18 atalhos padrão** no desktop (todos preservados), busca global (`Ctrl+K`) e propriedades de atalhos.
+- Interface de área de trabalho com múltiplas janelas redimensionáveis, barra de tarefas (incluindo atalho direto para o repositório oficial no [GitHub](https://github.com/natashaivanovichlegasov-cpu/WikiDesktop)), **18 atalhos padrão** no desktop (todos preservados), busca global (`Ctrl+K`) e propriedades de atalhos.
 - **Navegador de Arquivos Unificado (`UnifiedFileExplorerWindow`)**: centraliza em uma única janela toda a navegação de artigos (`/indice`, `/artigos-recentes`), **Aplicativos** (`/aplicativos/*`), **Configurações** (`/configuracoes`), **Minha Conta / Usuário** (`/usuario`), **Comunidade / Contribuidores** (`/contribuidores`), **Administração & Burocracia** (`/administracao`), **Arquivos do Sistema** (`/sistema`) e **Banco Firebase** (`/firebase`). Qualquer aplicativo também pode ser destacado em janela independente quando desejado.
 - **Menus de contexto globais (botão direito em todo o site)**: menu inteligente com ajuste automático às bordas da tela para ícones da área de trabalho, barra de tarefas, janelas e barras de título, campos de texto e **Editor Wikitext** (recortar, copiar, colar, formatação rápida), texto selecionado, links internos `[[slug]]`, links externos, imagens, tabelas (copiar célula, linha TSV ou tabela CSV), blocos de código, títulos com âncora e artigos da wiki (abrir, editar, discussão, histórico, código-fonte, vigiar e imprimir). Segure `Shift + botão direito` para acessar o menu nativo do navegador.
 - **Gerenciador de Tarefas (`Ctrl+Shift+Esc`)**: janela estilo Windows com abas **Processos**, **Desempenho** e **Dados em memória**. Lista todas as janelas abertas e serviços em segundo plano com uso de memória (`performance.memory` real em navegadores Chromium, com estimativa DOM + dados nos demais), contagem de nós DOM por janela, tempo ativo, gráficos históricos ao vivo (Memória, DOM e FPS), mapa de calor de consumo e controles para focar, minimizar, maximizar, colocar em cascata ou finalizar tarefas.
@@ -33,9 +33,9 @@ Plataforma colaborativa de wiki em formato de sistema operacional desktop (**Med
 Todos os aplicativos abrem dentro do **Navegador de Arquivos Unificado** (`/aplicativos/<app>`) e também podem ser executados em janela independente:
 
 - **Clipchamp Studio (Editor de Vídeo + recursos Sony Vegas Pro)** (`/aplicativos/clipchamp`): editor multipista completo com linha do tempo interativa, prévias animadas em tempo real e exportação real em **MP4 (H.264/AAC via WebCodecs + `mp4-muxer`, com fallback MediaRecorder)** e **WebM**.
-  - **50 modelos prontos (`VIDEO_TEMPLATES`)** em 6 categorias (`todos`, `social`, `youtube`, `negocios`, `cinema`, `musica`) com barra de busca.
-  - **28 cenas procedurais animadas (`PROCEDURAL_SCENES`)** renderizadas via `<canvas>`.
-  - **84 filtros e LUTs de cor (`FILTER_PRESETS`)** em 6 categorias (`todos`, `cinema`, `vintage`, `cor`, `pb`, `criativo`) com busca e botão **Aplicar em todos** em 1 clique.
+  - **66 modelos prontos (`VIDEO_TEMPLATES`)** em 6 categorias (`todos`, `social`, `youtube`, `negocios`, `cinema`, `musica`) com barra de busca.
+  - **36 cenas procedurais animadas (`PROCEDURAL_SCENES`)** renderizadas via `<canvas>`.
+  - **108 filtros e LUTs de cor (`FILTER_PRESETS`)** em 6 categorias (`todos`, `cinema`, `vintage`, `cor`, `pb`, `criativo`) com busca e botão **Aplicar em todos** em 1 clique.
   - **Biblioteca de músicas MP3 do repositório**: leitura automática ao abrir o projeto de arquivos `.mp3` em `public/music/` (subpastas `lofi`, `eletronica`, `cinema`, `ambiente`), prévia ao vivo, filtro por pasta, inserção persistente por `sourceUrl` na linha do tempo e mixagem offline na exportação.
   - **Recursos avançados estilo Sony Vegas Pro**: marcadores (`M`), região de loop (`I`/`O`), *Auto-Ripple* (`Ctrl+L`), divisão total (`Shift+S`), controle de faixa (*Mute*, *Solo*, *Lock*, volume e modo de mesclagem), *crossfades* (`X`), curvas de *fade*, *keyframes* de *Pan/Crop*, rack de efeitos FX (*Chroma Keyer*, *Glow*, temperatura, *RGB Split*, *Scanlines*, pixelização), áudio (*Pan*, EQ de 3 bandas, *Pitch*), medidor VU estéreo ao vivo, timecode SMPTE e *shuttle* `J`/`K`/`L`.
 - **Console da Wiki (CLI)** (`Ctrl+\``): terminal interativo com **73 comandos** em 7 categorias, ajuda contextual (`help` / `help <comando>`), catálogo lateral pesquisável, autocompletar (`Tab`), histórico persistente (`↑`/`↓`), links clicáveis nas saídas, execução em lote (`batch`), avaliador matemático seguro (`calc`, sem `eval`/`new Function`), ajuste de tamanho de fonte e exportação de logs (`.txt` / `.json`). Ações destrutivas (`delete`, `db-del`, `reset-consent`, `logout`) exigem `--confirm`.
@@ -192,10 +192,33 @@ O **Clipchamp Studio** carrega automaticamente músicas em `.mp3` presentes em `
 
 ### 9. Conformidade, Domínios & Licenciamento (`src/lib/ecosystemInfo.ts`)
 - **Ecossistema**: **WazzimaGiygg** (`https://wazzimagiygg.com` e Core em `https://core.wazzimagiygg.com`).
-- **Política e retenção**: versão `2026.1-LGPD-MCI`, retenção de **6 meses** conforme o Art. 15 da Lei nº 12.965/2014 (Marco Civil da Internet).
+- **Repositório do Projeto (GitHub)**: `https://github.com/natashaivanovichlegasov-cpu/WikiDesktop` (linkado diretamente na barra inferior `Taskbar`).
+- **Política e retenção**: versão `2026.1-LGPD-MCI` (`ecosystemInfo.ts`) / `2026.1-LGPD-MCI-UE` (`privacyCompliance.ts`), retenção de **6 meses** conforme o Art. 15 da Lei nº 12.965/2014 (Marco Civil da Internet).
 - **Base legal**: LGPD (Lei nº 13.709/2018), Marco Civil da Internet, Decreto nº 8.771/2016 e diretrizes europeias RGPD (UE 2016/679), ePrivacy, DSA e NIS2.
 - **Licenças**: conteúdo sob **Creative Commons CC BY-SA 4.0**; referências de código incluem **Apache 2.0** (`NotMediaWiki-Beta-`) e notas **GPLv2/GPLv3**.
 - **Encarregado (DPO)**: `pedrohenriquecardonaperes@gmail.com`.
+
+### 10. Limites de Validação do Esquema (`src/lib/validation.ts`)
+Sincronizados diretamente com `firebase-blueprint.json`:
+
+| Campo / Recurso | Limite Máximo |
+| --- | --- |
+| `id` (`[a-zA-Z0-9_-]+`) | `128` caracteres |
+| `slug` (`[a-zA-Z0-9_\-:]+`) | `120` caracteres |
+| Título / Subtítulo / Resumo | `160` / `240` / `500` caracteres |
+| Conteúdo de artigo (`contentMax`) | `120.000` caracteres |
+| Tags por página / Tamanho da tag | `10` itens / `60` caracteres |
+| Categorias por página / Lista de vigias | `8` itens / `50` páginas |
+| Comentário de discussão (`discussionBodyMax`) | `4.000` caracteres |
+| Código-fonte de extensão / Modelo (`extSourceCodeMax` / `templateContentMax`) | `60.000` caracteres |
+| Imagem JSON (`wazzima-paint-json/v1`) | `< 1 MB` (teto seguro de `700 KB`) |
+
+### 11. Armazenamento Local & Papéis de Parede (`src/lib/assets.ts` / `privacyCompliance.ts`)
+- **4 papéis de parede integrados**: `horizon` (*Horizonte de Vidro*), `archive` (*Biblioteca Noturna*), `slate` (*Ardósia Minimalista*) e `midnight` (*Meia-Noite Safira*).
+- **Chaves `localStorage` utilizadas**:
+  - `wzzm_privacy_consent_v1` — preferências granulares de consentimento (`essential`, `preferences`, `externalIntegrations`, `policyVersion`, `updatedAt`).
+  - `wzzm_cookies_accepted` — compatibilidade legada do banner de cookies.
+  - `wazzima-clipchamp-project-v1` — estado persistido do projeto ativo no **Clipchamp Studio** (incluindo faixas `/music/*.mp3` referenciadas por `sourceUrl`, marcadores, região de loop e configurações de faixa).
 
 ---
 
@@ -273,9 +296,9 @@ O **Clipchamp Studio** carrega automaticamente músicas em `.mp3` presentes em `
 │   │   ├── PrivacyComplianceWindow.tsx # Central de privacidade, LGPD e cookies
 │   │   └── governance/                # Painéis de extensões, bots, modelos e verificação
 │   ├── lib/
-│   │   ├── clipchamp/                 # Motor do editor de vídeo (50 modelos, 28 cenas, 84 filtros, MP4/WebM)
-│   │   │   ├── types.ts               # Tipagens, FILTER_PRESETS (84 filtros) e cenas procedurais (28)
-│   │   │   ├── templates.ts           # PROCEDURAL_SCENES (28) e VIDEO_TEMPLATES (50)
+│   │   ├── clipchamp/                 # Motor do editor de vídeo (66 modelos, 36 cenas, 108 filtros, MP4/WebM)
+│   │   │   ├── types.ts               # Tipagens, FILTER_PRESETS (108 filtros) e cenas procedurais (36)
+│   │   │   ├── templates.ts           # PROCEDURAL_SCENES (36) e VIDEO_TEMPLATES (66)
 │   │   │   ├── renderer.ts            # Renderizador canvas de cenas animadas, efeitos FX e transições
 │   │   │   ├── audio.ts               # Motor Web Audio, EQ 3 bandas, Pan, Pitch e mixagem
 │   │   │   └── exporter.ts            # Exportação MP4 (WebCodecs + mp4-muxer) e WebM
