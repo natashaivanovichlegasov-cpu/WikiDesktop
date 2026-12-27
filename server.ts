@@ -982,7 +982,11 @@ async function startServer() {
           .split(/\n+/)
           .map((l) => toSafeText(l, 500))
           .filter(Boolean);
-        const meaning = rawLines.join(' ').replace(/\s*;\s*$/, '').trim();
+        const meaning = rawLines
+          .join(' ')
+          .replace(/_([^_]+)_/g, '$1')
+          .replace(/\s*;\s*$/, '')
+          .trim();
         if (meaning) {
           definitions.push(register ? { meaning, register } : { meaning });
         }

@@ -18,18 +18,29 @@ import {
   CATEGORY_LABELS,
   DICTIONARY_CATEGORIES,
   findLocalDictionaryEntry,
+  getLetterCount,
+  getSyllableCount,
   getWordOfTheDay,
   normalizeDictionaryWord,
   SORTED_DICTIONARY_ENTRIES,
   type DictionaryCategory,
   type DictionaryEntry,
 } from '../lib/dictionaryData';
+import {
+  ACCENTUATION_RULES,
+  CONFUSED_PAIRS,
+  FIGURES_OF_SPEECH,
+  HYPHEN_RULES,
+} from '../lib/dictionaryReference';
 
 const FAVORITES_STORAGE_KEY = 'wazzima-dictionary-favorites-v1';
 const HISTORY_STORAGE_KEY = 'wazzima-dictionary-history-v1';
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVXZ'.split('');
 
 type SidebarTab = 'acervo' | 'favoritos' | 'historico' | 'az';
+type ViewMode = 'verbetes' | 'guia';
+type GuideSection = 'acentuacao' | 'hifen' | 'duvidas' | 'figuras';
+type StressFilter = 'todos' | 'Oxítona' | 'Paroxítona' | 'Proparoxítona';
 
 interface OnlineLookupResult {
   word: string;
@@ -67,8 +78,10 @@ function writeStringList(key: string, values: string[]): void {
 
 function formatEntryAsPlainText(entry: DictionaryEntry): string {
   const lines: string[] = [];
-  lines.push(`${entry.word} (${entry.syllables} · ${entry.stress})`);
-  lines.push(`${entry.partOfSpeech} · ${entry.ipa}`);
+  const sylCount = getSyllableCount(entry);
+  const letCount = getLetterCount(entry.word);
+  lines.push(`${entry.word} (${entry.syllables} · ${sylCount} síl. · ${letCount} letras · ${entry.stress})`);
+  lines.push(`${entry.partOfSpeech}${entry.ipa ? ` · ${entry.ipa}` : ''}`);
   lines.push('');
   entry.definitions.forEach((def, idx) => {
     const reg = def.register ? `[${def.register}] ` : '';
@@ -82,8 +95,27 @@ function formatEntryAsPlainText(entry: DictionaryEntry): string {
   if (entry.antonyms.length > 0) {
     lines.push(`Antônimos: ${entry.antonyms.join(', ')}`);
   }
+  if (entry.wordFamily && entry.wordFamily.length > 0) {
+    lines.push(`Família lexical: ${entry.wordFamily.join(', ')}`);
+  }
+  if (entry.collocations && entry.collocations.length > 0) {
+    lines.push(`Expressões comuns: ${entry.collocations.join(' · ')}`);
+  }
+  if (entry.english || entry.spanish) {
+    const tr = [
+      entry.english ? `EN: ${entry.english}` : '',
+      entry.spanish ? `ES: ${entry.spanish}` : '',
+    ].filter(Boolean);
+    lines.push(`Traduções: ${tr.join(' · ')}`);
+  }
   if (entry.etymology) {
     lines.push(`Etimologia: ${entry.etymology}`);
+  }
+  if (entry.regency) {
+    lines.push(`Regência: ${entry.regency}`);
+  }
+  if (entry.orthographyTip) {
+    lines.push(`Acordo Ortográfico: ${entry.orthographyTip}`);
   }
   if (entry.forms && entry.forms.length > 0) {
     lines.push(`Formas: ${entry.forms.join(' · ')}`);
@@ -93,8 +125,12 @@ function formatEntryAsPlainText(entry: DictionaryEntry): string {
 
 function formatEntryAsWikitext(entry: DictionaryEntry): string {
   const lines: string[] = [];
+  const sylCount = getSyllableCount(entry);
+  const letCount = getLetterCount(entry.word);
   lines.push(`== ${entry.word} ==`);
-  lines.push(`'''Sílabas:''' ${entry.syllables} · '''Tonicidade:''' ${entry.stress} · '''Classe:''' ${entry.partOfSpeech}`);
+  lines.push(
+    `'''Sílabas:''' ${entry.syllables} (${sylCount}) · '''Letras:''' ${letCount} · '''Tonicidade:''' ${entry.stress} · '''Classe:''' ${entry.partOfSpeech}`
+  );
   if (entry.ipa) lines.push(`'''Pronúncia (IPA):''' <code>${entry.ipa}</code>`);
   lines.push('');
   lines.push('=== Definições ===');
@@ -110,10 +146,30 @@ function formatEntryAsWikitext(entry: DictionaryEntry): string {
   if (entry.antonyms.length > 0) {
     lines.push(`'''Antônimos:''' ${entry.antonyms.join(', ')}`);
   }
+  if (entry.wordFamily && entry.wordFamily.length > 0) {
+    lines.push(`'''Família lexical:''' ${entry.wordFamily.join(', ')}`);
+  }
+  if (entry.collocations && entry.collocations.length > 0) {
+    lines.push(`'''Expressões comuns:''' ${entry.collocations.join(' · ')}`);
+  }
+  if (entry.english || entry.spanish) {
+    const tr = [
+      entry.english ? `Inglês: ''${entry.english}''` : '',
+      entry.spanish ? `Espanhol: ''${entry.spanish}''` : '',
+    ].filter(Boolean);
+    lines.push(`'''Traduções de referência:''' ${tr.join(' · ')}`);
+  }
   if (entry.etymology) {
     lines.push('');
     lines.push(`=== Etimologia ===`);
     lines.push(entry.etymology);
+  }
+  if (entry.regency) {
+    lines.push('');
+    lines.push(`'''Regência:''' ${entry.regency}`);
+  }
+  if (entry.orthographyTip) {
+    lines.push(`'''Acordo Ortográfico:''' ${entry.orthographyTip}`);
   }
   return lines.join('\n');
 }
@@ -122,8 +178,11 @@ export function DictionaryWindow() {
   const wordOfTheDay = useMemo(() => getWordOfTheDay(), []);
 
   const [query, setQuery] = useState('');
+  const [viewMode, setViewMode] = useState<ViewMode>('verbetes');
+  const [guideSection, setGuideSection] = useState<GuideSection>('acentuacao');
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>('acervo');
   const [selectedCategory, setSelectedCategory] = useState<'todos' | DictionaryCategory>('todos');
+  const [selectedStress, setSelectedStress] = useState<StressFilter>('todos');
   const [selectedLetter, setSelectedLetter] = useState<string>('todos');
   const [activeWord, setActiveWord] = useState<string>(wordOfTheDay.word);
   const [onlineResult, setOnlineResult] = useState<OnlineLookupResult | null>(null);
@@ -226,6 +285,7 @@ export function DictionaryWindow() {
     (word: string, options?: { preferOnline?: boolean }) => {
       const clean = word.trim();
       if (!clean) return;
+      setViewMode('verbetes');
       const local = findLocalDictionaryEntry(clean);
       if (local && !options?.preferOnline) {
         abortRef.current?.abort();
@@ -305,17 +365,21 @@ export function DictionaryWindow() {
     if (sidebarTab === 'acervo' && selectedCategory !== 'todos') {
       list = list.filter((entry) => entry.category === selectedCategory);
     }
+    if (sidebarTab === 'acervo' && selectedStress !== 'todos') {
+      list = list.filter((entry) => entry.stress === selectedStress);
+    }
     if (q) {
       list = list.filter((entry) => {
         const w = normalizeDictionaryWord(entry.word);
         if (w.includes(q)) return true;
         if (entry.synonyms.some((s) => normalizeDictionaryWord(s).includes(q))) return true;
+        if (entry.wordFamily?.some((f) => normalizeDictionaryWord(f).includes(q))) return true;
         if (entry.definitions.some((d) => normalizeDictionaryWord(d.meaning).includes(q))) return true;
         return false;
       });
     }
     return list;
-  }, [query, selectedCategory, selectedLetter, sidebarTab]);
+  }, [query, selectedCategory, selectedLetter, selectedStress, sidebarTab]);
 
   const activeIsFavorite = useMemo(() => {
     const key = normalizeDictionaryWord(displayedEntry?.word || activeWord);
@@ -402,10 +466,34 @@ export function DictionaryWindow() {
         </form>
 
         <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center rounded-md border border-stone-300 bg-stone-100 p-0.5 dark:border-slate-700 dark:bg-slate-900">
+            <button
+              type="button"
+              onClick={() => setViewMode('verbetes')}
+              className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                viewMode === 'verbetes'
+                  ? 'bg-white text-stone-900 shadow-xs dark:bg-slate-800 dark:text-amber-300'
+                  : 'text-stone-600 hover:text-stone-900 dark:text-slate-400 dark:hover:text-slate-100'
+              }`}
+            >
+              Verbetes
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('guia')}
+              className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                viewMode === 'guia'
+                  ? 'bg-white text-stone-900 shadow-xs dark:bg-slate-800 dark:text-amber-300'
+                  : 'text-stone-600 hover:text-stone-900 dark:text-slate-400 dark:hover:text-slate-100'
+              }`}
+            >
+              Guia da Língua
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => selectWord(wordOfTheDay.word)}
-            className="rounded-md px-2.5 py-1.5 text-xs font-medium text-stone-700 transition-colors hover:bg-stone-200/70 whitespace-nowrap shrink-0 dark:text-slate-300 dark:hover:bg-slate-800"
+            className="hidden sm:inline-flex rounded-md px-2.5 py-1.5 text-xs font-medium text-stone-700 transition-colors hover:bg-stone-200/70 whitespace-nowrap shrink-0 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             Palavra do dia
           </button>
@@ -454,21 +542,40 @@ export function DictionaryWindow() {
 
           {/* Secondary filters depending on active sidebar tab */}
           {sidebarTab === 'acervo' && (
-            <div className="flex flex-wrap gap-x-2.5 gap-y-1 border-b border-stone-200 px-3 py-2 text-[11px] dark:border-slate-800">
-              {DICTIONARY_CATEGORIES.map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => setSelectedCategory(cat.id)}
-                  className={`transition-colors whitespace-nowrap shrink-0 ${
-                    selectedCategory === cat.id
-                      ? 'font-semibold text-amber-800 underline underline-offset-4 dark:text-amber-400'
-                      : 'text-stone-500 hover:text-stone-900 dark:text-slate-400 dark:hover:text-slate-100'
-                  }`}
-                >
-                  {cat.label}
-                </button>
-              ))}
+            <div className="border-b border-stone-200 px-3 py-2 space-y-2 dark:border-slate-800">
+              <div className="flex flex-wrap gap-x-2.5 gap-y-1 text-[11px]">
+                {DICTIONARY_CATEGORIES.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat.id)}
+                    className={`transition-colors whitespace-nowrap shrink-0 ${
+                      selectedCategory === cat.id
+                        ? 'font-semibold text-amber-800 underline underline-offset-4 dark:text-amber-400'
+                        : 'text-stone-500 hover:text-stone-900 dark:text-slate-400 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-stone-200/80 pt-1.5 text-[10px] dark:border-slate-800/80">
+                <span className="text-stone-400 dark:text-slate-500">Tonicidade:</span>
+                {(['todos', 'Oxítona', 'Paroxítona', 'Proparoxítona'] as const).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => setSelectedStress(st)}
+                    className={`transition-colors whitespace-nowrap shrink-0 ${
+                      selectedStress === st
+                        ? 'font-semibold text-amber-800 underline underline-offset-2 dark:text-amber-400'
+                        : 'text-stone-500 hover:text-stone-900 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {st === 'todos' ? 'Todas' : st}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -648,7 +755,129 @@ export function DictionaryWindow() {
 
         {/* Right editorial reading canvas */}
         <main className="min-w-0 flex-1 overflow-y-auto px-6 py-8 lg:px-12 lg:py-10">
-          {onlineLoading ? (
+          {viewMode === 'guia' ? (
+            <div className="mx-auto max-w-2xl">
+              <div className="border-b border-stone-300 pb-5 dark:border-slate-800">
+                <p className="text-xs tracking-widest uppercase text-stone-500 dark:text-slate-400">
+                  Referência rápida · Acordo Ortográfico
+                </p>
+                <h2 className="mt-2 font-serif-wiki text-3xl font-semibold tracking-tight text-stone-950 dark:text-slate-50">
+                  Guia da Língua Portuguesa
+                </h2>
+                <nav
+                  aria-label="Seções do Guia da Língua"
+                  className="mt-4 flex flex-wrap gap-1 rounded-md bg-stone-200/70 p-1 dark:bg-slate-900"
+                >
+                  {(
+                    [
+                      { id: 'acentuacao', label: 'Acentuação' },
+                      { id: 'hifen', label: 'Uso do hífen' },
+                      { id: 'duvidas', label: 'Dúvidas frequentes' },
+                      { id: 'figuras', label: 'Figuras de linguagem' },
+                    ] as const
+                  ).map((sec) => (
+                    <button
+                      key={sec.id}
+                      type="button"
+                      onClick={() => setGuideSection(sec.id)}
+                      className={`rounded px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        guideSection === sec.id
+                          ? 'bg-white text-stone-900 shadow-xs dark:bg-slate-800 dark:text-amber-300'
+                          : 'text-stone-600 hover:text-stone-900 dark:text-slate-400 dark:hover:text-slate-100'
+                      }`}
+                    >
+                      {sec.label}
+                    </button>
+                  ))}
+                </nav>
+              </div>
+
+              {guideSection === 'acentuacao' && (
+                <div className="divide-y divide-stone-200 dark:divide-slate-800">
+                  {ACCENTUATION_RULES.map((item) => (
+                    <section key={item.title} className="py-5">
+                      <h3 className="font-serif-wiki text-lg font-semibold text-stone-900 dark:text-slate-100">
+                        {item.title}
+                      </h3>
+                      <p className="mt-1.5 text-sm leading-relaxed text-stone-700 dark:text-slate-300">
+                        {item.rule}
+                      </p>
+                      <p className="mt-2.5 text-xs leading-relaxed text-stone-500 dark:text-slate-400">
+                        Exemplos: <span className="font-serif-wiki italic text-stone-800 dark:text-slate-200">{item.examples.join(' · ')}</span>
+                      </p>
+                    </section>
+                  ))}
+                </div>
+              )}
+
+              {guideSection === 'hifen' && (
+                <div className="divide-y divide-stone-200 dark:divide-slate-800">
+                  {HYPHEN_RULES.map((item) => (
+                    <section key={item.title} className="py-5">
+                      <h3 className="font-serif-wiki text-lg font-semibold text-stone-900 dark:text-slate-100">
+                        {item.title}
+                      </h3>
+                      <p className="mt-1.5 text-sm leading-relaxed text-stone-700 dark:text-slate-300">
+                        {item.rule}
+                      </p>
+                      <p className="mt-2.5 text-xs leading-relaxed text-stone-500 dark:text-slate-400">
+                        Exemplos: <span className="font-serif-wiki italic text-stone-800 dark:text-slate-200">{item.examples.join(' · ')}</span>
+                      </p>
+                    </section>
+                  ))}
+                </div>
+              )}
+
+              {guideSection === 'duvidas' && (
+                <div className="divide-y divide-stone-200 dark:divide-slate-800">
+                  {CONFUSED_PAIRS.map((item) => (
+                    <section key={item.pair} className="py-5">
+                      <h3 className="font-serif-wiki text-lg font-semibold text-stone-900 dark:text-slate-100">
+                        {item.pair}
+                      </h3>
+                      <p className="mt-1.5 text-sm leading-relaxed text-stone-700 dark:text-slate-300">
+                        {item.distinction}
+                      </p>
+                      <ul className="mt-2.5 space-y-1 font-serif-wiki text-sm italic text-stone-600 dark:text-slate-400">
+                        {item.examples.map((ex) => (
+                          <li key={ex}>&ldquo;{ex}&rdquo;</li>
+                        ))}
+                      </ul>
+                    </section>
+                  ))}
+                </div>
+              )}
+
+              {guideSection === 'figuras' && (
+                <div className="divide-y divide-stone-200 dark:divide-slate-800">
+                  {FIGURES_OF_SPEECH.map((item) => (
+                    <section key={item.name} className="py-5">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <h3 className="font-serif-wiki text-lg font-semibold text-stone-900 dark:text-slate-100">
+                          {item.name}
+                        </h3>
+                        {item.lookupWord && (
+                          <button
+                            type="button"
+                            onClick={() => selectWord(item.lookupWord!)}
+                            className="text-xs text-amber-800 underline decoration-amber-300 underline-offset-4 hover:text-amber-950 dark:text-amber-400 dark:decoration-amber-500/40"
+                          >
+                            Ver verbete &ldquo;{item.lookupWord}&rdquo;
+                          </button>
+                        )}
+                      </div>
+                      <p className="mt-1.5 text-sm leading-relaxed text-stone-700 dark:text-slate-300">
+                        {item.definition}
+                      </p>
+                      <p className="mt-2 font-serif-wiki text-sm italic text-stone-600 dark:text-slate-400">
+                        {item.example}
+                      </p>
+                    </section>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : onlineLoading ? (
             <div className="mx-auto flex max-w-2xl flex-col items-center justify-center py-20 text-center">
               <Loader2 className="h-6 w-6 animate-spin text-amber-700 dark:text-amber-400" />
               <p className="mt-3 text-sm text-stone-600 dark:text-slate-300">
@@ -739,7 +968,13 @@ export function DictionaryWindow() {
                   </h2>
                   <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-stone-600 dark:text-slate-400">
                     {displayedEntry.source !== 'dicionario-aberto' && (
-                      <span className="font-serif-wiki italic">{displayedEntry.syllables}</span>
+                      <>
+                        <span className="font-serif-wiki italic">{displayedEntry.syllables}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono-wiki text-[11px] tabular-nums text-stone-500 dark:text-slate-400">
+                          {getSyllableCount(displayedEntry)} síl. · {getLetterCount(displayedEntry.word)} letras
+                        </span>
+                      </>
                     )}
                     {displayedEntry.ipa && (
                       <>
@@ -945,6 +1180,53 @@ export function DictionaryWindow() {
                     </div>
                   )}
 
+                  {displayedEntry.wordFamily && displayedEntry.wordFamily.length > 0 && (
+                    <div className="grid grid-cols-1 gap-2 py-4 sm:grid-cols-[9rem_1fr]">
+                      <dt className="text-xs font-medium tracking-wider uppercase text-stone-500 dark:text-slate-400">
+                        Família lexical
+                      </dt>
+                      <dd className="flex flex-wrap gap-x-3 gap-y-1.5 font-serif-wiki text-sm text-stone-800 dark:text-slate-200">
+                        {displayedEntry.wordFamily.map((cognate) => (
+                          <button
+                            key={cognate}
+                            type="button"
+                            onClick={() => selectWord(cognate)}
+                            className="underline decoration-stone-300 underline-offset-4 transition-colors hover:text-amber-800 hover:decoration-amber-700 dark:decoration-slate-600 dark:hover:text-amber-300 dark:hover:decoration-amber-400"
+                          >
+                            {cognate}
+                          </button>
+                        ))}
+                      </dd>
+                    </div>
+                  )}
+
+                  {displayedEntry.collocations && displayedEntry.collocations.length > 0 && (
+                    <div className="grid grid-cols-1 gap-2 py-4 sm:grid-cols-[9rem_1fr]">
+                      <dt className="text-xs font-medium tracking-wider uppercase text-stone-500 dark:text-slate-400">
+                        Expressões
+                      </dt>
+                      <dd className="font-serif-wiki text-sm italic text-stone-700 dark:text-slate-300">
+                        {displayedEntry.collocations.join(' · ')}
+                      </dd>
+                    </div>
+                  )}
+
+                  {(displayedEntry.english || displayedEntry.spanish) && (
+                    <div className="grid grid-cols-1 gap-2 py-4 sm:grid-cols-[9rem_1fr]">
+                      <dt className="text-xs font-medium tracking-wider uppercase text-stone-500 dark:text-slate-400">
+                        Traduções
+                      </dt>
+                      <dd className="text-sm text-stone-700 dark:text-slate-300">
+                        {[
+                          displayedEntry.english ? `Inglês: ${displayedEntry.english}` : '',
+                          displayedEntry.spanish ? `Espanhol: ${displayedEntry.spanish}` : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </dd>
+                    </div>
+                  )}
+
                   {displayedEntry.forms && displayedEntry.forms.length > 0 && (
                     <div className="grid grid-cols-1 gap-2 py-4 sm:grid-cols-[9rem_1fr]">
                       <dt className="text-xs font-medium tracking-wider uppercase text-stone-500 dark:text-slate-400">
@@ -952,6 +1234,28 @@ export function DictionaryWindow() {
                       </dt>
                       <dd className="text-sm text-stone-700 dark:text-slate-300">
                         {displayedEntry.forms.join(' · ')}
+                      </dd>
+                    </div>
+                  )}
+
+                  {displayedEntry.regency && (
+                    <div className="grid grid-cols-1 gap-2 py-4 sm:grid-cols-[9rem_1fr]">
+                      <dt className="text-xs font-medium tracking-wider uppercase text-stone-500 dark:text-slate-400">
+                        Regência
+                      </dt>
+                      <dd className="text-sm leading-relaxed text-stone-700 dark:text-slate-300">
+                        {displayedEntry.regency}
+                      </dd>
+                    </div>
+                  )}
+
+                  {displayedEntry.orthographyTip && (
+                    <div className="grid grid-cols-1 gap-2 py-4 sm:grid-cols-[9rem_1fr]">
+                      <dt className="text-xs font-medium tracking-wider uppercase text-stone-500 dark:text-slate-400">
+                        Ortografia
+                      </dt>
+                      <dd className="text-sm leading-relaxed text-stone-700 dark:text-slate-300">
+                        {displayedEntry.orthographyTip}
                       </dd>
                     </div>
                   )}

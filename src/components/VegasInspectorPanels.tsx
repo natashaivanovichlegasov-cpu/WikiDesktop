@@ -706,7 +706,7 @@ export const VegasRenderModal: React.FC<{
                 onChange={(e) => props.setExportIncludeAudio(e.target.checked)}
                 className="accent-[#7c5cff]"
               />
-              <span>Incluir áudio (AAC)</span>
+              <span>Incluir áudio ({props.exportFormat === 'mp4' ? 'AAC' : 'Opus'})</span>
             </label>
           </div>
 

@@ -56,7 +56,7 @@ Todos os aplicativos abrem dentro do **Navegador de Arquivos Unificado** (`/apli
 - **Editor de Imagens (JSON)** (`/aplicativos/paint`, `wazzima-paint-json/v1`): criação, edição, redimensionamento e exportação/importação em JSON (`< 1 MB`) e GIF/PNG/JPG, integrado aos anexos dos artigos.
 - **Editor MIDI & Sintetizador** (`/aplicativos/midi`): Piano Roll multifixas, rack de sintetizador avançado (`SynthRackPanel`, presets em `synthPresets`), teclado virtual (`PianoKeyboardDock`), sequenciador, importação/exportação `.mid` e renderização/exportação de áudio **MP3/WAV** (`@breezystack/lamejs`).
 - **Calculadora** (`/aplicativos/calculator`): inspirada na Calculadora do Windows, com modos Padrão, Científica, Programador (64-bit), Cálculo de Data e conversores de unidades (`calculatorEngine`).
-- **Dicionário da Língua Portuguesa** (`/aplicativos/dictionary`): acervo editorial curado em português com definições, divisão silábica, tonicidade, transcrição IPA, pronúncia em áudio (`pt-BR`), sinônimos/antônimos clicáveis, etimologia, Palavra do Dia, favoritos/histórico locais, cópia em **Wikitext** e consulta online ao **Dicionário Aberto** (`/api/dictionary`).
+- **Dicionário da Língua Portuguesa** (`/aplicativos/dictionary`): acervo editorial curado com **194 verbetes em português**, definições, divisão e contagem silábica/letras, tonicidade (com filtro), transcrição IPA, pronúncia em áudio (`pt-BR`), sinônimos/antônimos e **família lexical** clicáveis, **expressões comuns**, **traduções de referência (EN/ES)**, **regência**, dicas do **Acordo Ortográfico**, etimologia, **Palavra do Dia**, **Guia da Língua Portuguesa** (Acentuação, Uso do Hífen, Dúvidas Frequentes e Figuras de Linguagem), favoritos/histórico locais, cópia em **Wikitext** e consulta online ao **Dicionário Aberto** (`/api/dictionary`).
 - **Gerenciador de Tarefas** (`Ctrl+Shift+Esc`), **Laboratório Wikitext**, **Notícias Recentes** e **Explorador Científico**.
 
 ### 3. Explorador Científico (55 Repositórios Abertos Ativos)
@@ -275,7 +275,7 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 │   │   ├── SynthRackPanel.tsx         # Rack de sintetizador avançado e modulação
 │   │   ├── PianoKeyboardDock.tsx      # Teclado virtual interativo do estúdio MIDI
 │   │   ├── CalculatorWindow.tsx       # Calculadora (Padrão, Científica, Programador, Data, Conversores)
-│   │   ├── DictionaryWindow.tsx       # Dicionário da Língua Portuguesa (acervo local + Dicionário Aberto)
+│   │   ├── DictionaryWindow.tsx       # Dicionário da Língua Portuguesa (194 verbetes + Guia + Dicionário Aberto)
 │   │   ├── RepoExplorerWindow.tsx     # Explorador Científico + painel de Busca Avançada
 │   │   ├── NewsImporterWindow.tsx     # Central de Notícias Recentes
 │   │   ├── WikiBrowserWindow.tsx      # Leitor e editor de páginas da wiki
