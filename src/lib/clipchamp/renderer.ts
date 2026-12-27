@@ -383,6 +383,713 @@ function drawProceduralScene(
     return;
   }
 
+  if (sceneId === 'starfield') {
+    const bg = ctx.createRadialGradient(w * 0.5, h * 0.5, 10, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+    bg.addColorStop(0, '#0f172a');
+    bg.addColorStop(0.55, '#070b1a');
+    bg.addColorStop(1, '#02040a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle nebula glow
+    const neb = ctx.createRadialGradient(
+      w * (0.5 + 0.14 * Math.sin(t * 0.3)),
+      h * (0.45 + 0.1 * Math.cos(t * 0.25)),
+      20,
+      w * 0.5,
+      h * 0.5,
+      Math.max(w, h) * 0.55
+    );
+    neb.addColorStop(0, 'rgba(56,189,248,0.22)');
+    neb.addColorStop(0.5, 'rgba(139,92,246,0.12)');
+    neb.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = neb;
+    ctx.fillRect(0, 0, w, h);
+
+    // Warp stars radiating outward
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const maxDist = Math.hypot(cx, cy);
+    for (let i = 0; i < 110; i++) {
+      const angle = ((i * 137.508) * Math.PI) / 180;
+      const speed = 0.22 + (i % 7) * 0.06;
+      const depth = ((t * speed + i * 0.097) % 1);
+      const dist = Math.pow(depth, 1.9) * maxDist;
+      const prevDist = Math.pow(Math.max(0, depth - 0.045), 1.9) * maxDist;
+      const x = cx + Math.cos(angle) * dist;
+      const y = cy + Math.sin(angle) * dist;
+      const px = cx + Math.cos(angle) * prevDist;
+      const py = cy + Math.sin(angle) * prevDist;
+      const alpha = Math.min(1, depth * 1.4);
+      ctx.strokeStyle =
+        i % 5 === 0
+          ? `rgba(125,211,252,${alpha.toFixed(2)})`
+          : `rgba(248,250,252,${(alpha * 0.9).toFixed(2)})`;
+      ctx.lineWidth = Math.max(1, depth * 2.8);
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+    }
+    return;
+  }
+
+  if (sceneId === 'fireEmbers') {
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#090404');
+    bg.addColorStop(0.55, '#2a0b05');
+    bg.addColorStop(0.85, '#7c1d07');
+    bg.addColorStop(1, '#c2410c');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Pulsing ember glow at bottom
+    const glow = ctx.createRadialGradient(
+      w * 0.5,
+      h * 1.05,
+      w * 0.05,
+      w * 0.5,
+      h * 0.92,
+      w * 0.72
+    );
+    const pulse = 0.34 + 0.1 * Math.sin(t * 3.1);
+    glow.addColorStop(0, `rgba(251,146,60,${pulse.toFixed(2)})`);
+    glow.addColorStop(0.5, 'rgba(220,38,38,0.16)');
+    glow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, w, h);
+
+    for (let i = 0; i < 65; i++) {
+      const life = ((t * (0.28 + (i % 6) * 0.08) + i * 0.173) % 1);
+      const baseX = ((i * 97.3) % w + w) % w;
+      const x = baseX + Math.sin(t * 2.1 + i * 1.3) * (18 + (i % 4) * 10);
+      const y = h + 20 - life * (h + 60);
+      const r = Math.max(1.2, (1 - life * 0.65) * (2.2 + (i % 4) * 1.1));
+      const a = Math.sin(life * Math.PI);
+      ctx.fillStyle =
+        i % 3 === 0
+          ? `rgba(254,240,138,${(a * 0.95).toFixed(2)})`
+          : `rgba(249,115,22,${(a * 0.85).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+
+  if (sceneId === 'equalizerBars') {
+    const bg = ctx.createLinearGradient(0, 0, w, h);
+    bg.addColorStop(0, '#09091a');
+    bg.addColorStop(0.5, '#1b1138');
+    bg.addColorStop(1, '#081b2c');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    const bars = 36;
+    const marginX = w * 0.08;
+    const usableW = w - marginX * 2;
+    const step = usableW / bars;
+    const barW = Math.max(3, step * 0.62);
+    const cy = h * 0.5;
+
+    for (let i = 0; i < bars; i++) {
+      const norm = Math.abs(i - (bars - 1) / 2) / ((bars - 1) / 2);
+      const envelope = 1 - norm * 0.58;
+      const amp =
+        (0.18 +
+          0.38 * Math.abs(Math.sin(t * 4.4 + i * 0.48)) +
+          0.28 * Math.abs(Math.cos(t * 2.7 - i * 0.31))) *
+        envelope;
+      const bh = Math.max(8, h * 0.68 * amp);
+      const x = marginX + i * step + (step - barW) * 0.5;
+
+      const grad = ctx.createLinearGradient(0, cy - bh * 0.5, 0, cy + bh * 0.5);
+      grad.addColorStop(0, '#22d3ee');
+      grad.addColorStop(0.5, '#a855f7');
+      grad.addColorStop(1, '#ec4899');
+      ctx.fillStyle = grad;
+      const rad = Math.min(barW / 2, 6);
+      ctx.beginPath();
+      ctx.roundRect(x, cy - bh * 0.5, barW, bh, rad);
+      ctx.fill();
+    }
+
+    // Center baseline
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.fillRect(marginX, cy - 1, usableW, 2);
+    return;
+  }
+
+  if (sceneId === 'rainGlass') {
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#071324');
+    bg.addColorStop(0.55, '#0f2338');
+    bg.addColorStop(1, '#101827');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Out-of-focus city bokeh lights behind glass
+    const lights = ['#f59e0b', '#38bdf8', '#f43f5e', '#fde68a', '#818cf8'];
+    for (let i = 0; i < 16; i++) {
+      const lx = ((i * 193.7) % w + w) % w;
+      const ly = h * (0.32 + ((i * 71) % 52) / 100);
+      const lr = Math.min(w, h) * (0.045 + (i % 4) * 0.025);
+      const g = ctx.createRadialGradient(lx, ly, 0, lx, ly, lr);
+      const col = lights[i % lights.length];
+      g.addColorStop(0, `${col}55`);
+      g.addColorStop(1, `${col}00`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(lx, ly, lr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Falling rain streaks
+    ctx.strokeStyle = 'rgba(203,213,225,0.34)';
+    for (let i = 0; i < 90; i++) {
+      const rx = ((i * 73.1 + t * 28) % (w + 60)) - 30;
+      const ry = ((i * 119.3 + t * (280 + (i % 5) * 75)) % (h + 90)) - 45;
+      const len = 18 + (i % 5) * 10;
+      ctx.lineWidth = i % 4 === 0 ? 1.8 : 1.1;
+      ctx.beginPath();
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - len * 0.14, ry + len);
+      ctx.stroke();
+    }
+    return;
+  }
+
+  if (sceneId === 'lavaLamp') {
+    const bg = ctx.createLinearGradient(0, 0, w, h);
+    bg.addColorStop(0, '#140521');
+    bg.addColorStop(0.5, '#2d0b44');
+    bg.addColorStop(1, '#100c24');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    const blobs = [
+      { cx: 0.3, cy: 0.4, rx: 0.32, ry: 0.3, sx: 0.45, sy: 0.38, c: '#ec4899' },
+      { cx: 0.72, cy: 0.58, rx: 0.3, ry: 0.34, sx: 0.34, sy: 0.48, c: '#f59e0b' },
+      { cx: 0.5, cy: 0.65, rx: 0.36, ry: 0.28, sx: 0.52, sy: 0.29, c: '#6366f1' },
+      { cx: 0.22, cy: 0.75, rx: 0.26, ry: 0.26, sx: 0.41, sy: 0.55, c: '#06b6d4' },
+    ];
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    for (let i = 0; i < blobs.length; i++) {
+      const b = blobs[i];
+      const bx = w * (b.cx + Math.sin(t * b.sx + i * 1.4) * 0.2);
+      const by = h * (b.cy + Math.cos(t * b.sy + i * 1.9) * 0.22);
+      const br = Math.min(w, h) * (b.rx + 0.05 * Math.sin(t * 0.9 + i));
+      const g = ctx.createRadialGradient(bx, by, 10, bx, by, br);
+      g.addColorStop(0, `${b.c}cc`);
+      g.addColorStop(0.55, `${b.c}55`);
+      g.addColorStop(1, `${b.c}00`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(bx, by, br, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (sceneId === 'snowFall') {
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#08172b');
+    bg.addColorStop(0.55, '#133154');
+    bg.addColorStop(1, '#2d537a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Soft moonlit horizon glow
+    const moon = ctx.createRadialGradient(w * 0.72, h * 0.24, 6, w * 0.72, h * 0.24, Math.min(w, h) * 0.34);
+    moon.addColorStop(0, 'rgba(224,242,254,0.6)');
+    moon.addColorStop(0.4, 'rgba(125,211,252,0.18)');
+    moon.addColorStop(1, 'rgba(125,211,252,0)');
+    ctx.fillStyle = moon;
+    ctx.fillRect(0, 0, w, h);
+
+    for (let i = 0; i < 85; i++) {
+      const speed = 36 + (i % 5) * 18;
+      const sway = Math.sin(t * (0.9 + (i % 3) * 0.4) + i * 0.8) * (14 + (i % 4) * 6);
+      const sx = ((i * 89.3 + t * 14 + sway) % (w + 40) + (w + 40)) % (w + 40) - 20;
+      const sy = ((i * 67.1 + t * speed) % (h + 40)) - 20;
+      const sr = 1.4 + (i % 4) * 1.1;
+      const alpha = 0.38 + (i % 3) * 0.2;
+      ctx.fillStyle = `rgba(241,245,249,${alpha.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+
+  if (sceneId === 'spotlightStage') {
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#09070d');
+    bg.addColorStop(0.7, '#191021');
+    bg.addColorStop(1, '#2a160c');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    const beams = [
+      { ox: 0.18, angle: -0.35 + Math.sin(t * 0.7) * 0.28, c: 'rgba(251,191,36,0.22)' },
+      { ox: 0.5, angle: Math.sin(t * 0.55 + 1.2) * 0.32, c: 'rgba(244,114,182,0.18)' },
+      { ox: 0.82, angle: 0.35 - Math.cos(t * 0.65) * 0.28, c: 'rgba(56,189,248,0.2)' },
+    ];
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const b of beams) {
+      const x0 = w * b.ox;
+      const len = Math.hypot(w, h) * 1.1;
+      const spread = 0.14;
+      const x1 = x0 + Math.sin(b.angle - spread) * len;
+      const y1 = Math.cos(b.angle - spread) * len;
+      const x2 = x0 + Math.sin(b.angle + spread) * len;
+      const y2 = Math.cos(b.angle + spread) * len;
+      const g = ctx.createLinearGradient(x0, 0, (x1 + x2) / 2, h);
+      g.addColorStop(0, b.c);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(x0 - 10, 0);
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x0 + 10, 0);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+
+    // Subtle haze along the floor
+    const floor = ctx.createLinearGradient(0, h * 0.72, 0, h);
+    floor.addColorStop(0, 'rgba(255,255,255,0)');
+    floor.addColorStop(1, 'rgba(251,146,60,0.24)');
+    ctx.fillStyle = floor;
+    ctx.fillRect(0, h * 0.72, w, h * 0.28);
+    return;
+  }
+
+  if (sceneId === 'paperCollage') {
+    ctx.fillStyle = '#f3ece1';
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle editorial paper grain dots
+    ctx.fillStyle = 'rgba(120,104,86,0.06)';
+    for (let i = 0; i < 120; i++) {
+      const gx = ((i * 113.7) % w + w) % w;
+      const gy = ((i * 79.3) % h + h) % h;
+      ctx.fillRect(gx, gy, 2, 2);
+    }
+
+    // Gentle floating geometric editorial accents
+    const drift1 = Math.sin(t * 0.55) * 14;
+    const drift2 = Math.cos(t * 0.48) * 12;
+
+    ctx.fillStyle = 'rgba(180,83,9,0.16)';
+    ctx.beginPath();
+    ctx.arc(w * 0.16 + drift1, h * 0.26, Math.min(w, h) * 0.18, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.translate(w * 0.84 - drift2, h * 0.74);
+    ctx.rotate(0.18 + Math.sin(t * 0.35) * 0.04);
+    ctx.fillStyle = 'rgba(30,58,138,0.12)';
+    const rw = w * 0.28;
+    const rh = h * 0.34;
+    ctx.fillRect(-rw / 2, -rh / 2, rw, rh);
+    ctx.restore();
+
+    // Subtle grid rules
+    ctx.strokeStyle = 'rgba(92,77,60,0.08)';
+    ctx.lineWidth = 1;
+    const step = Math.max(40, Math.round(Math.min(w, h) * 0.09));
+    for (let x = step; x < w; x += step) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+    return;
+  }
+
+  if (sceneId === 'cityNight') {
+    const sky = ctx.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, '#040814');
+    sky.addColorStop(0.55, '#121b38');
+    sky.addColorStop(1, '#2f1c3b');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, h);
+
+    // Moon halo
+    const moon = ctx.createRadialGradient(w * 0.78, h * 0.22, 4, w * 0.78, h * 0.22, Math.min(w, h) * 0.22);
+    moon.addColorStop(0, 'rgba(254,243,199,0.75)');
+    moon.addColorStop(0.35, 'rgba(251,191,36,0.18)');
+    moon.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = moon;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle stars
+    ctx.fillStyle = 'rgba(248,250,252,0.7)';
+    for (let i = 0; i < 40; i++) {
+      const sx = ((i * 173.3) % w + w) % w;
+      const sy = ((i * 89.7) % (h * 0.48));
+      const r = 1 + (i % 2) * 0.8;
+      ctx.globalAlpha = 0.35 + 0.45 * Math.abs(Math.sin(t * 1.4 + i));
+      ctx.fillRect(sx, sy, r, r);
+    }
+    ctx.globalAlpha = 1;
+
+    // Skyline silhouettes & twinkling windows
+    const count = 18;
+    const bw = w / count;
+    for (let i = 0; i < count; i++) {
+      const bh = h * (0.24 + ((i * 37) % 34) / 100);
+      const bx = i * bw;
+      const by = h - bh;
+      ctx.fillStyle = i % 2 === 0 ? '#070b14' : '#0b101d';
+      ctx.fillRect(bx, by, bw + 1, bh);
+
+      const cols = Math.max(2, Math.floor(bw / 18));
+      const rows = Math.max(3, Math.floor(bh / 22));
+      for (let r = 1; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const seed = (i * 53 + r * 17 + c * 7) % 11;
+          if (seed < 4) {
+            const flicker = Math.sin(t * 0.9 + seed + i) > -0.7;
+            if (!flicker) continue;
+            ctx.fillStyle = seed === 0 ? 'rgba(56,189,248,0.65)' : 'rgba(251,191,36,0.75)';
+            ctx.fillRect(bx + 6 + c * (bw / cols), by + r * 20, Math.max(4, bw / cols - 10), 8);
+          }
+        }
+      }
+    }
+    return;
+  }
+
+  if (sceneId === 'confettiParty') {
+    const bg = ctx.createLinearGradient(0, 0, w, h);
+    bg.addColorStop(0, '#1e1038');
+    bg.addColorStop(0.5, '#3b0764');
+    bg.addColorStop(1, '#0f172a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    const palette = ['#facc15', '#ec4899', '#38bdf8', '#22c55e', '#f97316', '#c084fc'];
+    for (let i = 0; i < 80; i++) {
+      const speed = 75 + (i % 6) * 26;
+      const sway = Math.sin(t * 1.9 + i * 0.9) * 28;
+      const cx = ((i * 67.3 + sway) % w + w) % w;
+      const cy = ((i * 91.7 + t * speed) % (h + 40)) - 20;
+      const rot = t * (2 + (i % 4)) + i;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(rot);
+      ctx.scale(1, Math.cos(t * 3 + i) * 0.6 + 0.4);
+      ctx.fillStyle = palette[i % palette.length];
+      ctx.fillRect(-5, -3, 10 + (i % 3) * 3, 5 + (i % 2) * 3);
+      ctx.restore();
+    }
+    return;
+  }
+
+  if (sceneId === 'binaryPulse') {
+    const bg = ctx.createRadialGradient(w * 0.5, h * 0.5, 8, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
+    bg.addColorStop(0, '#13244a');
+    bg.addColorStop(0.55, '#071126');
+    bg.addColorStop(1, '#020611');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const maxR = Math.hypot(cx, cy) * 0.95;
+    for (let i = 0; i < 9; i++) {
+      const phase = ((t * 0.34 + i / 9) % 1);
+      const r = phase * maxR;
+      const alpha = (1 - phase) * 0.68;
+      ctx.strokeStyle = i % 2 === 0 ? `rgba(56,189,248,${alpha.toFixed(2)})` : `rgba(129,140,248,${alpha.toFixed(2)})`;
+      ctx.lineWidth = Math.max(1.5, (1 - phase) * 5);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Center diamond core
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(t * 0.5);
+    const s = Math.min(w, h) * (0.08 + 0.015 * Math.sin(t * 4));
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(-s, -s, s * 2, s * 2);
+    ctx.restore();
+    return;
+  }
+
+  if (sceneId === 'forestMist') {
+    const sky = ctx.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, '#041210');
+    sky.addColorStop(0.5, '#0b2b26');
+    sky.addColorStop(1, '#1c463d');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, h);
+
+    // Drifting mist layers
+    const mist1 = ctx.createLinearGradient(0, h * 0.42, 0, h * 0.85);
+    mist1.addColorStop(0, 'rgba(167,243,208,0)');
+    mist1.addColorStop(0.5, 'rgba(167,243,208,0.16)');
+    mist1.addColorStop(1, 'rgba(167,243,208,0)');
+    ctx.fillStyle = mist1;
+    ctx.fillRect(0, h * 0.42 + Math.sin(t * 0.5) * 14, w, h * 0.42);
+
+    // Layered pine silhouettes
+    const drawRidge = (baseY: number, color: string, step: number, height: number, offset: number) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      for (let x = -step; x <= w + step; x += step) {
+        const px = x + ((t * offset) % step);
+        const peak = baseY - height * (0.55 + 0.45 * Math.abs(Math.sin(x * 0.03 + offset)));
+        ctx.lineTo(px - step * 0.5, baseY);
+        ctx.lineTo(px, peak);
+        ctx.lineTo(px + step * 0.5, baseY);
+      }
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fill();
+    };
+    drawRidge(h * 0.72, '#07201c', 72, h * 0.22, 4);
+    drawRidge(h * 0.85, '#041411', 56, h * 0.25, 9);
+
+    // Floating soft fireflies
+    for (let i = 0; i < 24; i++) {
+      const fx = ((i * 131.7 + Math.sin(t * 0.8 + i) * 35) % w + w) % w;
+      const fy = h * (0.35 + ((i * 53) % 52) / 100) + Math.cos(t * 1.1 + i) * 18;
+      const alpha = 0.25 + 0.55 * Math.abs(Math.sin(t * 1.8 + i * 1.7));
+      ctx.fillStyle = `rgba(253,224,71,${alpha.toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(fx, fy, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+
+  if (sceneId === 'northernSea') {
+    const sky = ctx.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, '#020917');
+    sky.addColorStop(0.45, '#0b2545');
+    sky.addColorStop(0.56, '#134e6f');
+    sky.addColorStop(1, '#041221');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, w, h);
+
+    const horizonY = h * 0.56;
+    const moonX = w * 0.52;
+    const moonY = h * 0.25;
+    const moonR = Math.min(w, h) * 0.08;
+    const halo = ctx.createRadialGradient(moonX, moonY, moonR * 0.3, moonX, moonY, moonR * 3.2);
+    halo.addColorStop(0, 'rgba(224,242,254,0.85)');
+    halo.addColorStop(0.35, 'rgba(125,211,252,0.22)');
+    halo.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(0, 0, w, horizonY);
+
+    // Distant iceberg silhouettes
+    ctx.fillStyle = '#0f2f4a';
+    const peaks = [
+      { x: 0.14, w: 0.22, h: 0.14 },
+      { x: 0.78, w: 0.26, h: 0.18 },
+      { x: 0.38, w: 0.14, h: 0.08 },
+    ];
+    for (const p of peaks) {
+      const px = w * p.x + Math.sin(t * 0.15 + p.x * 10) * 8;
+      ctx.beginPath();
+      ctx.moveTo(px - w * p.w * 0.5, horizonY);
+      ctx.lineTo(px - w * p.w * 0.12, horizonY - h * p.h);
+      ctx.lineTo(px + w * p.w * 0.15, horizonY - h * p.h * 0.78);
+      ctx.lineTo(px + w * p.w * 0.5, horizonY);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Moon shimmer reflection on arctic water
+    for (let i = 0; i < 20; i++) {
+      const p = i / 20;
+      const ry = horizonY + 8 + p * (h - horizonY - 12);
+      const rw = (moonR * 1.1 + p * w * 0.16) * (0.7 + 0.3 * Math.sin(t * 2.2 + i * 0.8));
+      const rx = moonX - rw / 2 + Math.sin(t * 1.7 + i * 1.3) * 14;
+      ctx.fillStyle = `rgba(186,230,253,${(0.32 * (1 - p * 0.65)).toFixed(2)})`;
+      ctx.fillRect(rx, ry, rw, Math.max(2, 4 * p + 1.5));
+    }
+    return;
+  }
+
+  if (sceneId === 'laserGrid') {
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#04020a');
+    bg.addColorStop(0.7, '#110620');
+    bg.addColorStop(1, '#1e0a36');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    const originX = w * 0.5;
+    const originY = h * 0.08;
+    const colors = ['#ec4899', '#22d3ee', '#a855f7', '#f43f5e', '#38bdf8'];
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 10; i++) {
+      const spread = (i - 4.5) * 0.22;
+      const angle = spread + Math.sin(t * (1.2 + (i % 3) * 0.4) + i * 0.7) * 0.26;
+      const endX = originX + Math.sin(angle) * Math.hypot(w, h) * 1.1;
+      const endY = originY + Math.cos(angle) * Math.hypot(w, h) * 1.1;
+      const col = colors[i % colors.length];
+      ctx.strokeStyle = `${col}99`;
+      ctx.lineWidth = Math.max(2.5, w * 0.004);
+      ctx.beginPath();
+      ctx.moveTo(originX + (i - 4.5) * (w * 0.08), originY);
+      ctx.lineTo(endX, endY);
+      ctx.stroke();
+
+      ctx.strokeStyle = `${col}2e`;
+      ctx.lineWidth = Math.max(12, w * 0.018);
+      ctx.beginPath();
+      ctx.moveTo(originX + (i - 4.5) * (w * 0.08), originY);
+      ctx.lineTo(endX, endY);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    const haze = ctx.createLinearGradient(0, h * 0.72, 0, h);
+    haze.addColorStop(0, 'rgba(0,0,0,0)');
+    haze.addColorStop(1, 'rgba(168,85,247,0.3)');
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, h * 0.72, w, h * 0.28);
+    return;
+  }
+
+  if (sceneId === 'autumnLeaves') {
+    const bg = ctx.createLinearGradient(0, 0, w, h);
+    bg.addColorStop(0, '#2a1206');
+    bg.addColorStop(0.45, '#6b270b');
+    bg.addColorStop(0.85, '#b45309');
+    bg.addColorStop(1, '#431407');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Warm autumn sunlight glow
+    const sun = ctx.createRadialGradient(w * 0.24, h * 0.22, 10, w * 0.24, h * 0.22, Math.max(w, h) * 0.65);
+    sun.addColorStop(0, 'rgba(254,240,138,0.42)');
+    sun.addColorStop(0.45, 'rgba(249,115,22,0.18)');
+    sun.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = sun;
+    ctx.fillRect(0, 0, w, h);
+
+    const leafColors = ['#f97316', '#ea580c', '#eab308', '#dc2626', '#fbbf24'];
+    for (let i = 0; i < 42; i++) {
+      const speed = 38 + (i % 5) * 14;
+      const sway = Math.sin(t * (1.1 + (i % 3) * 0.35) + i * 1.1) * 44;
+      const lx = ((i * 107.3 + t * 22 + sway) % (w + 60) + (w + 60)) % (w + 60) - 30;
+      const ly = ((i * 83.7 + t * speed) % (h + 60)) - 30;
+      const s = Math.max(8, (i % 4) * 5 + 9);
+      ctx.save();
+      ctx.translate(lx, ly);
+      ctx.rotate(t * (0.9 + (i % 3) * 0.4) + i);
+      ctx.fillStyle = leafColors[i % leafColors.length];
+      ctx.globalAlpha = 0.78;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, s, s * 0.52, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    return;
+  }
+
+  if (sceneId === 'radarHud') {
+    ctx.fillStyle = '#030d12';
+    ctx.fillRect(0, 0, w, h);
+
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const maxR = Math.min(w, h) * 0.42;
+
+    // Subtle grid lines
+    ctx.strokeStyle = 'rgba(34,211,238,0.08)';
+    ctx.lineWidth = 1;
+    const step = Math.max(32, Math.round(Math.min(w, h) * 0.08));
+    for (let x = 0; x < w; x += step) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, h);
+      ctx.stroke();
+    }
+    for (let y = 0; y < h; y += step) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(w, y);
+      ctx.stroke();
+    }
+
+    // Concentric radar rings
+    ctx.strokeStyle = 'rgba(34,211,238,0.28)';
+    ctx.lineWidth = 1.5;
+    for (let i = 1; i <= 4; i++) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, (maxR * i) / 4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Crosshairs
+    ctx.beginPath();
+    ctx.moveTo(cx - maxR * 1.12, cy);
+    ctx.lineTo(cx + maxR * 1.12, cy);
+    ctx.moveTo(cx, cy - maxR * 1.12);
+    ctx.lineTo(cx, cy + maxR * 1.12);
+    ctx.stroke();
+
+    // Sweeping beam wedge
+    const sweep = (t * 1.15) % (Math.PI * 2);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(sweep);
+    const beamGrad = ctx.createLinearGradient(0, 0, maxR, -maxR * 0.35);
+    beamGrad.addColorStop(0, 'rgba(34,211,238,0.42)');
+    beamGrad.addColorStop(1, 'rgba(34,211,238,0)');
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, maxR, -0.45, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(103,232,249,0.92)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(maxR, 0);
+    ctx.stroke();
+    ctx.restore();
+
+    // Blinking radar targets
+    const blips = [
+      { a: 0.7, r: 0.48 },
+      { a: 2.3, r: 0.72 },
+      { a: 4.1, r: 0.36 },
+      { a: 5.4, r: 0.81 },
+    ];
+    for (const b of blips) {
+      const diff = ((sweep - b.a) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+      const glow = Math.max(0, 1 - diff / 2.6);
+      const bx = cx + Math.cos(b.a) * maxR * b.r;
+      const by = cy + Math.sin(b.a) * maxR * b.r;
+      ctx.fillStyle = `rgba(103,232,249,${(0.2 + glow * 0.8).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(bx, by, 4 + glow * 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    return;
+  }
+
   ctx.fillStyle = '#12131a';
   ctx.fillRect(0, 0, w, h);
   const remain = Math.max(1, Math.ceil(5 - (t % 5)));

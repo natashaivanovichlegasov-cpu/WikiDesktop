@@ -29,9 +29,15 @@ Plataforma colaborativa de wiki em formato de sistema operacional desktop (**Med
 - Sistema completo de revisões, comentários, favoritos, verificação de páginas, patrulhamento de mudanças recentes, lixeira e restauração.
 - **Resiliência de conexão com Firestore**: long polling forçado com cache persistente multi-abas (fallback automático para memória), retentativas automáticas em erros transitórios de rede e botão de reconexão na inicialização.
 
-### 2. Suíte de Aplicativos Integrados (11 apps em `/aplicativos`)
+### 2. Suíte de Aplicativos Integrados (16 apps em `/aplicativos`)
 Todos os aplicativos abrem dentro do **Navegador de Arquivos Unificado** (`/aplicativos/<app>`) e também podem ser executados em janela independente:
 
+- **Clipchamp Studio (Editor de Vídeo + recursos Sony Vegas Pro)** (`/aplicativos/clipchamp`): editor multipista completo com linha do tempo interativa, prévias animadas em tempo real e exportação real em **MP4 (H.264/AAC via WebCodecs + `mp4-muxer`, com fallback MediaRecorder)** e **WebM**.
+  - **50 modelos prontos (`VIDEO_TEMPLATES`)** em 6 categorias (`todos`, `social`, `youtube`, `negocios`, `cinema`, `musica`) com barra de busca.
+  - **28 cenas procedurais animadas (`PROCEDURAL_SCENES`)** renderizadas via `<canvas>`.
+  - **84 filtros e LUTs de cor (`FILTER_PRESETS`)** em 6 categorias (`todos`, `cinema`, `vintage`, `cor`, `pb`, `criativo`) com busca e botão **Aplicar em todos** em 1 clique.
+  - **Biblioteca de músicas MP3 do repositório**: leitura automática ao abrir o projeto de arquivos `.mp3` em `public/music/` (subpastas `lofi`, `eletronica`, `cinema`, `ambiente`), prévia ao vivo, filtro por pasta, inserção persistente por `sourceUrl` na linha do tempo e mixagem offline na exportação.
+  - **Recursos avançados estilo Sony Vegas Pro**: marcadores (`M`), região de loop (`I`/`O`), *Auto-Ripple* (`Ctrl+L`), divisão total (`Shift+S`), controle de faixa (*Mute*, *Solo*, *Lock*, volume e modo de mesclagem), *crossfades* (`X`), curvas de *fade*, *keyframes* de *Pan/Crop*, rack de efeitos FX (*Chroma Keyer*, *Glow*, temperatura, *RGB Split*, *Scanlines*, pixelização), áudio (*Pan*, EQ de 3 bandas, *Pitch*), medidor VU estéreo ao vivo, timecode SMPTE e *shuttle* `J`/`K`/`L`.
 - **Console da Wiki (CLI)** (`Ctrl+\``): terminal interativo com **73 comandos** em 7 categorias, ajuda contextual (`help` / `help <comando>`), catálogo lateral pesquisável, autocompletar (`Tab`), histórico persistente (`↑`/`↓`), links clicáveis nas saídas, execução em lote (`batch`), avaliador matemático seguro (`calc`, sem `eval`/`new Function`), ajuste de tamanho de fonte e exportação de logs (`.txt` / `.json`). Ações destrutivas (`delete`, `db-del`, `reset-consent`, `logout`) exigem `--confirm`.
   - **Sistema & Ajuda (12)**: `help`, `clear`, `echo`, `history`, `whoami`, `status`, `time`, `version`, `calc`, `export`, `shortcuts`, `batch`
   - **Páginas & Artigos (23)**: `ls`, `search`, `read`, `cat`, `info`, `revisions`, `create`, `edit`, `delete`, `comment`, `vote`, `watch`, `unwatch`, `watchlist`, `drafts`, `recent`, `popular`, `backlinks`, `wanted`, `orphans`, `verify`, `unverify`, `patrol`
@@ -40,12 +46,16 @@ Todos os aplicativos abrem dentro do **Navegador de Arquivos Unificado** (`/apli
   - **Usuários & Conta (7)**: `users`, `profile`, `notifs`, `notif-read`, `notif-del`, `reset-consent`, `logout`
   - **Extensões, Bots & Modelos (8)**: `ext`, `ext-info`, `ext-toggle`, `bots`, `bot-run`, `templates`, `tpl-info`, `tpl-use`
   - **Banco Firebase (4)**: `db-ls`, `db-get`, `db-del`, `db-refresh`
-- **Editor de Texto (Word & Docs)**: processador de texto completo com modelos (`DOC_TEMPLATES`), tamanhos/orientações/margens de página, fontes, cores, tabelas, comentários com respostas, histórico de revisões, estatísticas, sumário automático e exportação para **Word (`.doc`)**, **HTML**, **Markdown**, **TXT**, **JSON** e impressão/PDF.
-- **Editor de Planilhas (Excel & Sheets)**: múltiplas abas, modelos (orçamento e vendas), estilos e formatos numéricos, avaliação de fórmulas e exportação para **CSV**, **Excel (`.xls` HTML)** e **JSON** (`wazzima-sheets-json/v1`, registros ou matriz), além de importação de arquivos JSON.
-- **Editor de Imagem (GIMP)**: edição raster avançada com camadas, modos de mesclagem, pincéis, seleções, filtros, ajustes de cor e exportação PNG/JPEG/WebP (`gimpEngine`).
-- **Editor de Imagens (JSON)** (`wazzima-paint-json/v1`): criação, edição, redimensionamento e exportação/importação em JSON (`< 1 MB`) e GIF/PNG/JPG, integrado aos anexos dos artigos.
-- **Editor MIDI & Sintetizador**: Piano Roll multifixas, rack de sintetizador avançado (`SynthRackPanel`, presets em `synthPresets`), teclado virtual (`PianoKeyboardDock`), sequenciador, importação/exportação `.mid` e renderização/exportação de áudio **MP3/WAV** (`@breezystack/lamejs`).
-- **Calculadora**: inspirada na Calculadora do Windows, com modos Padrão, Científica, Programador (64-bit), Cálculo de Data e conversores de unidades (`calculatorEngine`).
+- **Editor de Texto (Word & Docs)** (`/aplicativos/docs`): processador de texto completo com modelos (`DOC_TEMPLATES`), tamanhos/orientações/margens de página, fontes, cores, tabelas, comentários com respostas, histórico de revisões, estatísticas, sumário automático e exportação para **Word (`.doc`)**, **HTML**, **Markdown**, **TXT**, **JSON** e impressão/PDF.
+- **Editor de Planilhas (Excel & Sheets)** (`/aplicativos/sheets`): múltiplas abas, modelos (orçamento e vendas), estilos e formatos numéricos, avaliação de fórmulas e exportação para **CSV**, **Excel (`.xls` HTML)** e **JSON** (`wazzima-sheets-json/v1`, registros ou matriz), além de importação de arquivos JSON.
+- **Apresentações (LibreOffice Impress)** (`/aplicativos/impress`): editor de slides com temas, transições, formas e exportação (`impressCodec`).
+- **Desenho Vetorial (LibreOffice Draw)** (`/aplicativos/draw`): criação e edição de diagramas e ilustrações vetoriais (`drawCodec`).
+- **Fórmulas Matemáticas (LibreOffice Math)** (`/aplicativos/math`): compositor de equações e expressões matemáticas com prévia formatada (`mathCodec`).
+- **Source Engine (Half-Life 2 Arena)** (`/aplicativos/sourcegame`): arena 3D interativa construída com **Three.js**, contendo modelos, texturas procedurais, mapas e áudio próprios (`src/lib/sourceEngine/`).
+- **Editor de Imagem (GIMP)** (`/aplicativos/gimp`): edição raster avançada com camadas, modos de mesclagem, pincéis, seleções, filtros, ajustes de cor e exportação PNG/JPEG/WebP (`gimpEngine`).
+- **Editor de Imagens (JSON)** (`/aplicativos/paint`, `wazzima-paint-json/v1`): criação, edição, redimensionamento e exportação/importação em JSON (`< 1 MB`) e GIF/PNG/JPG, integrado aos anexos dos artigos.
+- **Editor MIDI & Sintetizador** (`/aplicativos/midi`): Piano Roll multifixas, rack de sintetizador avançado (`SynthRackPanel`, presets em `synthPresets`), teclado virtual (`PianoKeyboardDock`), sequenciador, importação/exportação `.mid` e renderização/exportação de áudio **MP3/WAV** (`@breezystack/lamejs`).
+- **Calculadora** (`/aplicativos/calculator`): inspirada na Calculadora do Windows, com modos Padrão, Científica, Programador (64-bit), Cálculo de Data e conversores de unidades (`calculatorEngine`).
 - **Gerenciador de Tarefas** (`Ctrl+Shift+Esc`), **Laboratório Wikitext**, **Notícias Recentes** e **Explorador Científico**.
 
 ### 3. Explorador Científico (55 Repositórios Abertos Ativos)
@@ -101,6 +111,94 @@ Agregador ao vivo com cache de 3 minutos, deduplicação por link/título e impo
 
 ---
 
+## Configurações do Wiki-site
+
+### 1. Metadados da Aplicação (`metadata.json`)
+- **Nome**: `WazzimaGiygg Core`
+- **Descrição**: Wiki desktop colaborativa inspirada em Wikidot, MediaWiki e Fandom com autenticação Google e persistência em Firebase Firestore.
+- **Capacidades declaradas**: `MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API`
+- **Permissões de frame**: `[]`
+
+### 2. Variáveis de Ambiente (`.env.example`)
+Configure as variáveis no ambiente de execução (sem nunca commitar segredos no repositório):
+
+| Variável | Obrigatória | Descrição |
+| --- | --- | --- |
+| `GEMINI_API_KEY` | Para recursos de IA no servidor | Chave da API Gemini injetada em tempo de execução via painel de segredos |
+| `APP_URL` | Opcional / hospedagem | URL pública da aplicação para links autorreferenciais e endpoints |
+| `PORT` | Opcional (padrão `3000`) | Porta do servidor Express (`server.ts`) |
+| `NODE_ENV` | Opcional | Define modo de desenvolvimento (`vite.middlewares`) ou produção |
+| `DISABLE_HMR` | Opcional | Desativa Hot Module Replacement quando definido no ambiente gerenciado |
+
+### 3. Firebase (Firestore & Google Sign-In)
+A aplicação utiliza Firebase configurado em `firebase-applet-config.json` (sem chaves ou segredos expostos neste README) com *long polling* forçado e cache persistente multi-abas (com fallback automático para memória):
+
+| Campo | Valor |
+| --- | --- |
+| **Project ID** | `gen-lang-client-0068826282` |
+| **Auth Domain** | `gen-lang-client-0068826282.firebaseapp.com` |
+| **Firestore Database ID** | `ai-studio-6ccdf1ad-450a-4d73-bcc7-cca0592ae1aa` |
+| **Provedor de Login** | Google Sign-In |
+| **Regras de Segurança** | `firestore.rules` |
+| **Esquema (Blueprint)** | `firebase-blueprint.json` |
+
+#### Coleções do Cloud Firestore (16 coleções)
+| Coleção / Subcoleção | Finalidade |
+| --- | --- |
+| `/admins/{uid}` | Registro de contas com privilégios de administrador |
+| `/publicUsers/{uid}` | Perfil público (nome, foto JSON, biografia, cargo, contagem de edições) |
+| `/privateUsers/{uid}` | Preferências privadas da conta e consentimento |
+| `/privateUsers/{uid}/desktopIcons/{iconId}` | Atalhos e ícones personalizados privados por usuário |
+| `/pages/{pageId}` | Artigos, namespaces, categorias, tags, proteção e metadados da wiki |
+| `/pages/{pageId}/revisions/{revisionId}` | Histórico imutável de revisões para visualização e *diffs* |
+| `/pages/{pageId}/discussions/{commentId}` | Comentários e páginas de discussão |
+| `/pages/{pageId}/votes/{voterUid}` | Avaliações e votos por usuário |
+| `/recentChanges/{changeId}` | Registro global de alterações recentes e patrulhamento |
+| `/notifications/{notificationId}` | Avisos, menções `@` e eventos da conta |
+| `/seedMeta/{docId}` | Controle de inicialização (*seed*) do conteúdo padrão |
+| `/extensions/{extId}` | Extensões registradas e status de ativação |
+| `/userAuditLogs/{logId}` | Logs de auditoria de moderação e alterações de papel |
+| `/bots/{botId}` | Definições e execuções dos bots da wiki |
+| `/wikiTemplates/{templateId}` | Catálogo de predefinições (90 integradas + customizadas) |
+| `/wikiImages/{imageId}` | Imagens anexadas em formato JSON (`wazzima-paint-json/v1`, `< 1 MB`) |
+
+### 4. Biblioteca de Músicas MP3 do Repositório (`public/music/`)
+O **Clipchamp Studio** carrega automaticamente músicas em `.mp3` presentes em `public/music/` assim que o projeto é aberto:
+- **Estrutura de pastas padrão**: `public/music/lofi/`, `public/music/eletronica/`, `public/music/cinema/` e `public/music/ambiente/` (com 6 faixas estéreo iniciais inclusas).
+- **Como adicionar músicas**: copie arquivos `.mp3` para qualquer subpasta (até **3 níveis** de profundidade, limite de **200 arquivos**). O servidor detecta os arquivos automaticamente via `GET /api/music` e os serve em `/music/*.mp3` com suporte a *HTTP Range* (seek instantâneo).
+- **Regras de segurança**: apenas arquivos com extensão `.mp3` são expostos; arquivos ocultos (iniciados por `.`), documentos (como `README.md`), extensões diferentes e tentativas de *path traversal* retornam `404`.
+
+### 5. Configurações de Rede & Cache do Servidor
+- Porta padrão **`3000`** (`process.env.PORT`) com `trust proxy` habilitado para ambientes atrás de proxy reverso.
+- **Rate limiting**: até `90 req/min` em `/api/*` e `12 req/min` quando `?fresh=1` é informado.
+- **Cache em memória**: `3 minutos` para notícias RSS e `5 minutos` para buscas científicas; cabeçalho `Cache-Control: no-store` nas respostas de `/api/*`.
+
+### 6. Build, Vite & TypeScript (`vite.config.ts` / `tsconfig.json`)
+- **Vite 8.3.0**: plugins `@vitejs/plugin-react`, `@tailwindcss/vite` e plugin interno `copy-unbundled-src-assets` (copia `src/assets` para `dist/src/assets` no build).
+- **Otimização e aliases**: `optimizeDeps.include` com `react`, `react-dom`, `react-dom/client` e `lucide-react`; `resolve.dedupe` para React; alias `@` apontando para a raiz do projeto.
+- **Modo HMR e proteção de arquivos (`server.fs.deny`)**: `hmr` e `watch` são desativados quando `DISABLE_HMR=true`; acesso estático bloqueado para `.env`, `.env.*`, `*.rules`, `firestore.rules`, `DRAFT_firestore.rules`, `firebase-blueprint.json`, `security_spec.md`, `server.ts`, `server/**`, `*.pem` e `*.key`.
+- **TypeScript (`tsconfig.json`)**: `target: ES2022`, `module: ESNext`, `moduleResolution: bundler`, `jsx: react-jsx`, `isolatedModules: true`, `allowImportingTsExtensions: true`, `noEmit: true` e `paths: { "@/*": ["./*"] }`.
+
+### 7. HTML, SEO & Tipografia (`index.html`)
+- **Idioma e tema inicial**: `<html lang="pt-br" class="dark">`, título `Wiki Desktop` e fundo padrão `#0b111c`.
+- **Metadados sociais e estruturados**: OpenGraph (`og:title`, `og:description`, `og:image`, `og:type`), Twitter Card (`summary_large_image`) e Schema.org `JSON-LD` (`WebSite` em `https://wazzimagiygg.com`).
+- **Fontes (Google Fonts)**: `Plus Jakarta Sans`, `Source Serif 4` e `JetBrains Mono`.
+
+### 8. Inicialização e Resiliência do Cliente Firebase (`src/lib/firebase.ts`)
+- **Transporte**: `experimentalForceLongPolling: true` com `timeoutSeconds: 15`.
+- **Cache offline**: `persistentLocalCache` com `persistentMultipleTabManager()` e fallback automático para `memoryLocalCache()`.
+- **Autenticação**: `GoogleAuthProvider` com `prompt: 'select_account'`.
+- **Retentativas**: `withFirestoreRetry` com reconexão automática (`enableNetwork`) em erros transitórios de rede e teste inicial de conexão (`testConnection`).
+
+### 9. Conformidade, Domínios & Licenciamento (`src/lib/ecosystemInfo.ts`)
+- **Ecossistema**: **WazzimaGiygg** (`https://wazzimagiygg.com` e Core em `https://core.wazzimagiygg.com`).
+- **Política e retenção**: versão `2026.1-LGPD-MCI`, retenção de **6 meses** conforme o Art. 15 da Lei nº 12.965/2014 (Marco Civil da Internet).
+- **Base legal**: LGPD (Lei nº 13.709/2018), Marco Civil da Internet, Decreto nº 8.771/2016 e diretrizes europeias RGPD (UE 2016/679), ePrivacy, DSA e NIS2.
+- **Licenças**: conteúdo sob **Creative Commons CC BY-SA 4.0**; referências de código incluem **Apache 2.0** (`NotMediaWiki-Beta-`) e notas **GPLv2/GPLv3**.
+- **Encarregado (DPO)**: `pedrohenriquecardonaperes@gmail.com`.
+
+---
+
 ## Atalhos de Teclado
 
 | Atalho | Ação |
@@ -122,7 +220,10 @@ Agregador ao vivo com cache de 3 minutos, deduplicação por link/título e impo
 ## Arquitetura do Projeto
 
 ```text
-├── server.ts                          # Servidor Express + Vite (dev/prod) e rotas /api/*
+├── public/
+│   └── music/                         # Biblioteca automática de faixas .mp3 (lofi, eletronica, cinema, ambiente)
+│       └── README.md                  # Guia rápido para adicionar músicas ao repositório
+├── server.ts                          # Servidor Express + Vite (dev/prod), rotas /api/* e /music/*.mp3
 ├── server/
 │   └── repoExplorer.ts                # Allowlist e adaptadores dos 55 repositórios + parser de busca
 ├── src/
@@ -130,12 +231,18 @@ Agregador ao vivo com cache de 3 minutos, deduplicação por link/título e impo
 │   ├── contexts/
 │   │   └── WikiImagesContext.tsx      # Cache e recompilação sob demanda de imagens JSON
 │   ├── components/
-│   │   ├── UnifiedFileExplorerWindow.tsx # Navegador de arquivos unificado (Wiki, Apps, Config, Usuário, Firebase)
+│   │   ├── UnifiedFileExplorerWindow.tsx # Navegador de arquivos unificado (Wiki, 16 Apps, Config, Usuário, Firebase)
 │   │   ├── OsExplorerChrome.tsx       # Barra de endereço editável, árvore lateral e inspetor do explorador
 │   │   ├── OsFileExplorerWindow.tsx   # Visualização auxiliar de arquivos do sistema
+│   │   ├── ClipchampEditorWindow.tsx  # Editor de vídeo multipista (Clipchamp + Sony Vegas Pro + MP3 repo)
+│   │   ├── VegasInspectorPanels.tsx   # Painéis avançados (FX Rack, Pan/Crop Keyframes, EQ/Audio, Track controls)
 │   │   ├── ConsoleWindow.tsx          # Terminal interativo + catálogo pesquisável de 73 comandos
 │   │   ├── DocsEditorWindow.tsx       # Editor de Texto completo (Word & Docs)
 │   │   ├── SheetsEditorWindow.tsx     # Editor de Planilhas (Excel & Sheets) com exportação/importação JSON
+│   │   ├── ImpressEditorWindow.tsx    # Editor de Apresentações (LibreOffice Impress)
+│   │   ├── DrawEditorWindow.tsx       # Editor de Desenho Vetorial (LibreOffice Draw)
+│   │   ├── MathEditorWindow.tsx       # Editor de Fórmulas Matemáticas (LibreOffice Math)
+│   │   ├── SourceGameWindow.tsx       # Arena 3D Source Engine (Half-Life 2 Arena)
 │   │   ├── GimpEditorWindow.tsx       # Editor de Imagem com camadas, filtros e mesclagem (estilo GIMP)
 │   │   ├── PaintEditorWindow.tsx      # Editor de Imagens JSON (wazzima-paint-json/v1)
 │   │   ├── MidiEditorWindow.tsx       # Editor MIDI multifixas com Piano Roll e sequenciador
@@ -166,9 +273,25 @@ Agregador ao vivo com cache de 3 minutos, deduplicação por link/título e impo
 │   │   ├── PrivacyComplianceWindow.tsx # Central de privacidade, LGPD e cookies
 │   │   └── governance/                # Painéis de extensões, bots, modelos e verificação
 │   ├── lib/
+│   │   ├── clipchamp/                 # Motor do editor de vídeo (50 modelos, 28 cenas, 84 filtros, MP4/WebM)
+│   │   │   ├── types.ts               # Tipagens, FILTER_PRESETS (84 filtros) e cenas procedurais (28)
+│   │   │   ├── templates.ts           # PROCEDURAL_SCENES (28) e VIDEO_TEMPLATES (50)
+│   │   │   ├── renderer.ts            # Renderizador canvas de cenas animadas, efeitos FX e transições
+│   │   │   ├── audio.ts               # Motor Web Audio, EQ 3 bandas, Pan, Pitch e mixagem
+│   │   │   └── exporter.ts            # Exportação MP4 (WebCodecs + mp4-muxer) e WebM
+│   │   ├── sourceEngine/              # Motor 3D Three.js do Half-Life 2 Arena
+│   │   │   ├── types.ts               # Tipos de entidades, armas e estado do jogo
+│   │   │   ├── models.ts              # Modelos 3D aprimorados (armas, inimigos e props)
+│   │   │   ├── textures.ts            # Texturas procedurais PBR
+│   │   │   ├── maps.ts                # Geometria e layout das arenas
+│   │   │   ├── audio.ts               # Efeitos sonoros espaciais
+│   │   │   └── engine.ts              # Loop físico, combate e renderização Three.js
 │   │   ├── consoleCommands.ts         # Motor, parser, autocompletar e 73 comandos do Console
 │   │   ├── docsCodec.ts               # Modelos, sanitização e exportação (.doc/.html/.md/.txt/.json)
 │   │   ├── sheetsEngine.ts            # Fórmulas, templates, exportação CSV/Excel/JSON e importação JSON
+│   │   ├── impressCodec.ts            # Codec e exportação do editor de apresentações (Impress)
+│   │   ├── drawCodec.ts               # Codec e exportação do editor vetorial (Draw)
+│   │   ├── mathCodec.ts               # Codec e formatação de fórmulas matemáticas (Math)
 │   │   ├── gimpEngine.ts              # Motor de camadas, filtros e operações raster
 │   │   ├── calculatorEngine.ts        # Operações Padrão, Científica, Programador, Data e conversores
 │   │   ├── midiCodec.ts               # Parser/serializador de arquivos MIDI (.mid)
@@ -211,16 +334,20 @@ Agregador ao vivo com cache de 3 minutos, deduplicação por link/título e impo
 │   │   └── wikiImagesService.ts       # Persistência e cache de imagens JSON no Firestore
 │   └── types/
 │       └── wiki.ts                    # Tipagens centrais da aplicação
+├── .env.example                       # Modelo de variáveis de ambiente (sem segredos)
+├── metadata.json                      # Nome, descrição e capacidades declaradas do aplicativo
 ├── firestore.rules                    # Regras de segurança do Cloud Firestore
-├── firebase-blueprint.json            # Esquema das coleções Firestore
-├── index.html
-├── package.json
-└── vite.config.ts
+├── firebase-blueprint.json            # Esquema das 16 coleções Firestore
+├── firebase-applet-config.json        # Configuração não secreta de conexão do projeto Firebase
+├── index.html                         # Entrada HTML, SEO (OG/Twitter/JSON-LD) e Google Fonts
+├── package.json                       # Scripts e dependências (React 19, Vite 8.3, Express, Firebase, Three.js)
+├── tsconfig.json                      # Configuração TypeScript (ES2022, bundler, alias @/*)
+└── vite.config.ts                     # Plugins, HMR condicional, assets e bloqueio server.fs.deny
 ```
 
 ---
 
-## Rotas de API Internas (`/api/*`)
+## Rotas de API Internas e Mídia
 
 | Rota | Método | Descrição |
 | --- | --- | --- |
@@ -228,6 +355,8 @@ Agregador ao vivo com cache de 3 minutos, deduplicação por link/título e impo
 | `/api/news` | `GET` | Retorna notícias agregadas (`source`, `q`, `limit`, `fresh`) |
 | `/api/repos/sources` | `GET` | Lista os 55 repositórios científicos ativos e seus metadados |
 | `/api/repos/search` | `GET` | Busca acadêmica paralela (`q`, `group`, `repo`, `field`, `lang`, `docType`, `sort`, `yearFrom`, `yearTo`, `oaOnly`, `pdfOnly`, `limit`, `fresh`) |
+| `/api/music` | `GET` | Lista recursivamente os arquivos `.mp3` em `public/music/` (até profundidade 3 e 200 faixas), retornando `{ folder, total, tracks }` |
+| `/music/*.mp3` | `GET` | Serve exclusivamente arquivos `.mp3` de `public/music/` com suporte a *HTTP Range* (bloqueia dotfiles, outras extensões e *path traversal*) |
 
 ---
 
@@ -240,11 +369,17 @@ npm install
 # Executar em desenvolvimento (Express + Vite middlewares na porta 3000)
 npm run dev
 
-# Executar servidor Express
+# Executar servidor Express em modo de produção/start
 npm start
 
 # Gerar build de produção do cliente
 npm run build
+
+# Pré-visualizar o build estático gerado pelo Vite
+npm run preview
+
+# Limpar diretórios/artefatos de build (dist e server.js)
+npm run clean
 
 # Verificar tipagem TypeScript
 npm run lint
@@ -254,6 +389,8 @@ npm run lint
 
 ## Segurança e Boas Práticas
 - **Lista fixa de destinos externos**: tanto os feeds RSS quanto os 55 repositórios acadêmicos são consultados exclusivamente a partir de listas estáticas no servidor, impedindo redirecionamento arbitrário de requisições.
+- **Confinamento estrito da pasta `/music`**: o middleware `/music/*.mp3` valida extensão `.mp3`, bloqueia arquivos ocultos e caminhos com `..` e confirma o caminho físico (`realpath`) dentro de `public/music/`.
+- **Cabeçalhos de segurança e bloqueio de arquivos sensíveis**: o servidor aplica `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `X-DNS-Prefetch-Control: off`, `Permissions-Policy`, `Cache-Control: no-store` em `/api/*`, *rate limiting* (`90 req/min` em `/api` e `12 req/min` em `?fresh=1`) e bloqueia o acesso direto a arquivos como `.env`, `firestore.rules`, `server.ts`, `firebase-blueprint.json` e `firebase-applet-config.json`.
 - **Validação rigorosa de entrada**: grupos, campos de busca, idiomas, tipos de documento, ordenação, anos e limites numéricos são validados no servidor antes de executar consultas.
 - **Execução segura no Console**: o comando `calc` utiliza parser aritmético recursivo próprio (sem `eval` ou `new Function`), ações administrativas/staff verificam permissões do usuário e operações destrutivas exigem a flag `--confirm`.
 - **Sanitização de texto, imagens e links**: metadados externos e documentos HTML (como no Editor de Texto) têm conteúdo sanitizado com segurança, URLs aceitam apenas `http:` e `https:`, e uploads de imagem (incluindo SVG) são rasterizados em `<canvas>` antes de gravar no formato JSON (`< 1 MB`), impedindo injeção de scripts.

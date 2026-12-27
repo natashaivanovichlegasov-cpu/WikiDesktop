@@ -202,6 +202,7 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
   const [previewingRepoUrl, setPreviewingRepoUrl] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [templateCategory, setTemplateCategory] = useState<TemplateCategoryId>('todos');
+  const [templateQuery, setTemplateQuery] = useState('');
   const [filterCategory, setFilterCategory] = useState<FilterCategoryId>('todos');
   const [filterQuery, setFilterQuery] = useState('');
   const [lastPickedFilter, setLastPickedFilter] = useState<FilterPresetId>('none');
@@ -1914,56 +1915,78 @@ export const ClipchampEditorWindow: React.FC<ClipchampEditorWindowProps> = ({
                 </div>
               )}
 
-              {activeTab === 'templates' && (
-                <div className="flex flex-col gap-2.5">
-                  <p className="text-[11px] text-[#9ea3b5]">
-                    Substitui a linha do tempo por um modelo pronto editável ({VIDEO_TEMPLATES.length} modelos).
-                  </p>
-                  <div className="flex flex-wrap gap-1">
-                    {(Object.keys(TEMPLATE_CATEGORY_LABELS) as TemplateCategoryId[]).map((cat) => {
-                      const active = templateCategory === cat;
-                      return (
+              {activeTab === 'templates' && (() => {
+                const tQuery = templateQuery.trim().toLowerCase();
+                const visibleTemplates = VIDEO_TEMPLATES.filter((tpl) => {
+                  const matchCat = templateCategory === 'todos' || tpl.category === templateCategory;
+                  const matchQuery =
+                    !tQuery ||
+                    tpl.name.toLowerCase().includes(tQuery) ||
+                    tpl.subtitle.toLowerCase().includes(tQuery);
+                  return matchCat && matchQuery;
+                });
+                return (
+                  <div className="flex flex-col gap-2.5">
+                    <p className="text-[11px] text-[#9ea3b5]">
+                      Substitui a linha do tempo por um modelo pronto editável ({VIDEO_TEMPLATES.length} modelos).
+                    </p>
+                    <input
+                      type="text"
+                      value={templateQuery}
+                      onChange={(e) => setTemplateQuery(e.target.value)}
+                      placeholder="Buscar modelo..."
+                      className="w-full rounded border border-[#2f313f] bg-[#181922] px-2.5 py-1.5 text-[11px] text-[#f1f2f6] placeholder:text-[#6e7386] focus:border-[#7c5cff] focus:outline-none"
+                    />
+                    <div className="flex flex-wrap gap-1">
+                      {(Object.keys(TEMPLATE_CATEGORY_LABELS) as TemplateCategoryId[]).map((cat) => {
+                        const active = templateCategory === cat;
+                        return (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setTemplateCategory(cat)}
+                            className={`rounded border px-2 py-1 text-[10px] font-medium transition-colors ${
+                              active
+                                ? 'border-[#7c5cff] bg-[#2f294a] text-white'
+                                : 'border-[#2e303e] bg-[#232531] text-[#b4b8c8] hover:border-[#7c5cff]'
+                            }`}
+                          >
+                            {TEMPLATE_CATEGORY_LABELS[cat]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {visibleTemplates.length === 0 ? (
+                      <p className="py-6 text-center text-[11px] text-[#8d93a8]">
+                        Nenhum modelo encontrado.
+                      </p>
+                    ) : (
+                      visibleTemplates.map((tpl) => (
                         <button
-                          key={cat}
+                          key={tpl.id}
                           type="button"
-                          onClick={() => setTemplateCategory(cat)}
-                          className={`rounded border px-2 py-1 text-[10px] font-medium transition-colors ${
-                            active
-                              ? 'border-[#7c5cff] bg-[#2f294a] text-white'
-                              : 'border-[#2e303e] bg-[#232531] text-[#b4b8c8] hover:border-[#7c5cff]'
-                          }`}
+                          onClick={() => applyTemplate(tpl)}
+                          className="group flex flex-col overflow-hidden rounded-md border border-[#2e303e] bg-[#232531] text-left transition-colors hover:border-[#7c5cff]"
                         >
-                          {TEMPLATE_CATEGORY_LABELS[cat]}
+                          <div
+                            className="relative flex h-20 w-full items-center justify-center text-sm font-bold text-white"
+                            style={{ background: tpl.preview }}
+                          >
+                            <span className="drop-shadow">{tpl.aspectRatio}</span>
+                            <span className="absolute right-1.5 top-1.5 rounded bg-black/55 px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wide text-white/90">
+                              {TEMPLATE_CATEGORY_LABELS[tpl.category]}
+                            </span>
+                          </div>
+                          <div className="p-2.5">
+                            <p className="text-xs font-semibold text-[#f1f2f6]">{tpl.name}</p>
+                            <p className="text-[11px] text-[#9ea3b5]">{tpl.subtitle}</p>
+                          </div>
                         </button>
-                      );
-                    })}
+                      ))
+                    )}
                   </div>
-                  {VIDEO_TEMPLATES.filter(
-                    (tpl) => templateCategory === 'todos' || tpl.category === templateCategory
-                  ).map((tpl) => (
-                    <button
-                      key={tpl.id}
-                      type="button"
-                      onClick={() => applyTemplate(tpl)}
-                      className="group flex flex-col overflow-hidden rounded-md border border-[#2e303e] bg-[#232531] text-left transition-colors hover:border-[#7c5cff]"
-                    >
-                      <div
-                        className="relative flex h-20 w-full items-center justify-center text-sm font-bold text-white"
-                        style={{ background: tpl.preview }}
-                      >
-                        <span className="drop-shadow">{tpl.aspectRatio}</span>
-                        <span className="absolute right-1.5 top-1.5 rounded bg-black/55 px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-wide text-white/90">
-                          {TEMPLATE_CATEGORY_LABELS[tpl.category]}
-                        </span>
-                      </div>
-                      <div className="p-2.5">
-                        <p className="text-xs font-semibold text-[#f1f2f6]">{tpl.name}</p>
-                        <p className="text-[11px] text-[#9ea3b5]">{tpl.subtitle}</p>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
+                );
+              })()}
 
               {activeTab === 'text' && (
                 <div className="flex flex-col gap-2">

@@ -44,7 +44,55 @@ export type FilterPresetId =
   | 'tropical'
   | 'highKey'
   | 'charcoal'
-  | 'duotoneNeon';
+  | 'duotoneNeon'
+  | 'hyperSpace'
+  | 'moodyTeal'
+  | 'bleachWarm'
+  | 'agfaVista'
+  | 'faded70s'
+  | 'sepiaWarm'
+  | 'warmHoney'
+  | 'crispStudio'
+  | 'coralSunset'
+  | 'dramaticInk'
+  | 'silverMist'
+  | 'synthwave80'
+  | 'cinemaTeal'
+  | 'stageAmber'
+  | 'neoTokyo'
+  | 'linenFade'
+  | 'daguerreotype'
+  | 'polaroidWarm'
+  | 'champagneGold'
+  | 'glacialBlue'
+  | 'mintFresh'
+  | 'graphite'
+  | 'moonlightBW'
+  | 'prismGlow'
+  | 'cyberAmber'
+  | 'thrillerSlate'
+  | 'goldCinema'
+  | 'fadedKodak'
+  | 'sepiaFilm'
+  | 'vintageRose'
+  | 'partyPop'
+  | 'carbonBlue'
+  | 'cobaltPro'
+  | 'emeraldMist'
+  | 'roseDusk'
+  | 'classicSilver'
+  | 'arcticDrama'
+  | 'goldenNoir'
+  | 'crimsonCine'
+  | 'vintage80'
+  | 'burntFilm'
+  | 'sepiaSoft'
+  | 'autumnAmber'
+  | 'electricBlue'
+  | 'peachGlow'
+  | 'darkMatteBW'
+  | 'acidLime'
+  | 'ultraviolet';
 
 export type TransitionId =
   | 'none'
@@ -69,7 +117,23 @@ export type ProceduralSceneId =
   | 'waveform'
   | 'matrixRain'
   | 'oceanWaves'
-  | 'bokehGold';
+  | 'bokehGold'
+  | 'starfield'
+  | 'fireEmbers'
+  | 'equalizerBars'
+  | 'rainGlass'
+  | 'lavaLamp'
+  | 'snowFall'
+  | 'spotlightStage'
+  | 'paperCollage'
+  | 'cityNight'
+  | 'confettiParty'
+  | 'binaryPulse'
+  | 'forestMist'
+  | 'northernSea'
+  | 'laserGrid'
+  | 'autumnLeaves'
+  | 'radarHud';
 
 export type AudioSynthId =
   | 'electronic'
@@ -570,6 +634,294 @@ export const FILTER_PRESETS: Record<
     category: 'criativo',
     css: 'sepia(1) hue-rotate(235deg) saturate(2.1) contrast(1.2)',
     preview: 'linear-gradient(135deg,#3b0764,#9333ea,#22d3ee)',
+  },
+  hyperSpace: {
+    label: 'Hiperespaço',
+    category: 'cinema',
+    css: 'contrast(1.36) saturate(1.22) brightness(0.92) hue-rotate(205deg)',
+    preview: 'linear-gradient(135deg,#020617,#1d4ed8,#38bdf8)',
+  },
+  moodyTeal: {
+    label: 'Teal Sombrio',
+    category: 'cinema',
+    css: 'contrast(1.28) saturate(0.76) brightness(0.9) hue-rotate(142deg)',
+    preview: 'linear-gradient(135deg,#042f2e,#0f766e,#475569)',
+  },
+  bleachWarm: {
+    label: 'Bleach Quente',
+    category: 'cinema',
+    css: 'contrast(1.44) saturate(0.62) sepia(0.22) brightness(0.95)',
+    preview: 'linear-gradient(135deg,#1c1917,#78350f,#d6d3d1)',
+  },
+  agfaVista: {
+    label: 'Agfa Vista',
+    category: 'vintage',
+    css: 'contrast(1.14) saturate(1.32) sepia(0.18) hue-rotate(-4deg)',
+    preview: 'linear-gradient(135deg,#0f766e,#ca8a04,#dc2626)',
+  },
+  faded70s: {
+    label: 'Desbotado 70s',
+    category: 'vintage',
+    css: 'contrast(0.82) brightness(1.14) saturate(0.78) sepia(0.3)',
+    preview: 'linear-gradient(135deg,#78716c,#d6b88d,#fef3c7)',
+  },
+  sepiaWarm: {
+    label: 'Sépia Âmbar',
+    category: 'vintage',
+    css: 'sepia(0.72) saturate(1.28) contrast(1.08) brightness(1.02)',
+    preview: 'linear-gradient(135deg,#431407,#b45309,#fde68a)',
+  },
+  warmHoney: {
+    label: 'Mel Dourado',
+    category: 'cor',
+    css: 'saturate(1.36) brightness(1.08) sepia(0.2) contrast(1.06)',
+    preview: 'linear-gradient(135deg,#92400e,#f59e0b,#fef9c3)',
+  },
+  crispStudio: {
+    label: 'Estúdio Nítido',
+    category: 'cor',
+    css: 'contrast(1.18) saturate(1.12) brightness(1.05)',
+    preview: 'linear-gradient(135deg,#1e293b,#64748b,#f8fafc)',
+  },
+  coralSunset: {
+    label: 'Coral Tropical',
+    category: 'cor',
+    css: 'saturate(1.58) hue-rotate(-24deg) contrast(1.1) brightness(1.04)',
+    preview: 'linear-gradient(135deg,#be123c,#fb7185,#fed7aa)',
+  },
+  dramaticInk: {
+    label: 'P&B Nanquim',
+    category: 'pb',
+    css: 'grayscale(1) contrast(1.75) brightness(0.92)',
+    preview: 'linear-gradient(135deg,#000000,#18181b,#e4e4e7)',
+  },
+  silverMist: {
+    label: 'Névoa Prata',
+    category: 'pb',
+    css: 'grayscale(1) contrast(0.9) brightness(1.18)',
+    preview: 'linear-gradient(135deg,#52525b,#a1a1aa,#f4f4f5)',
+  },
+  synthwave80: {
+    label: 'Synthwave 80s',
+    category: 'criativo',
+    css: 'contrast(1.26) saturate(1.9) hue-rotate(-28deg) brightness(1.02)',
+    preview: 'linear-gradient(135deg,#4c1d95,#ec4899,#22d3ee)',
+  },
+  cinemaTeal: {
+    label: 'Teal Cinema Pro',
+    category: 'cinema',
+    css: 'contrast(1.26) saturate(1.12) hue-rotate(14deg) brightness(0.95)',
+    preview: 'linear-gradient(135deg,#083344,#0e7490,#f59e0b)',
+  },
+  stageAmber: {
+    label: 'Palco Âmbar',
+    category: 'cinema',
+    css: 'contrast(1.3) saturate(1.34) sepia(0.26) brightness(0.94)',
+    preview: 'linear-gradient(135deg,#1c1917,#b45309,#fde047)',
+  },
+  neoTokyo: {
+    label: 'Neo Tóquio',
+    category: 'cinema',
+    css: 'contrast(1.34) saturate(1.56) hue-rotate(42deg) brightness(0.92)',
+    preview: 'linear-gradient(135deg,#0f172a,#7e22ce,#22d3ee)',
+  },
+  linenFade: {
+    label: 'Linho Suave',
+    category: 'vintage',
+    css: 'contrast(0.88) brightness(1.1) saturate(0.76) sepia(0.24)',
+    preview: 'linear-gradient(135deg,#d6d3d1,#e7e5e4,#fef3c7)',
+  },
+  daguerreotype: {
+    label: 'Daguerreótipo',
+    category: 'vintage',
+    css: 'sepia(0.92) contrast(1.32) brightness(0.9) grayscale(0.2)',
+    preview: 'linear-gradient(135deg,#292524,#78716c,#d6b88d)',
+  },
+  polaroidWarm: {
+    label: 'Polaroid Quente',
+    category: 'vintage',
+    css: 'contrast(0.95) brightness(1.08) saturate(1.14) sepia(0.32)',
+    preview: 'linear-gradient(135deg,#92400e,#d97706,#fef3c7)',
+  },
+  champagneGold: {
+    label: 'Champanhe',
+    category: 'cor',
+    css: 'brightness(1.1) contrast(1.08) saturate(1.18) sepia(0.22)',
+    preview: 'linear-gradient(135deg,#78350f,#eab308,#fef9c3)',
+  },
+  glacialBlue: {
+    label: 'Azul Glacial',
+    category: 'cor',
+    css: 'brightness(1.12) contrast(1.1) saturate(0.88) hue-rotate(188deg)',
+    preview: 'linear-gradient(135deg,#0c4a6e,#38bdf8,#e0f2fe)',
+  },
+  mintFresh: {
+    label: 'Menta Fresca',
+    category: 'cor',
+    css: 'brightness(1.06) contrast(1.06) saturate(1.22) hue-rotate(96deg)',
+    preview: 'linear-gradient(135deg,#065f46,#34d399,#d1fae5)',
+  },
+  graphite: {
+    label: 'Grafite',
+    category: 'pb',
+    css: 'grayscale(1) contrast(1.22) brightness(0.96)',
+    preview: 'linear-gradient(135deg,#18181b,#52525b,#a1a1aa)',
+  },
+  moonlightBW: {
+    label: 'Luar P&B',
+    category: 'pb',
+    css: 'grayscale(1) contrast(1.48) brightness(0.84)',
+    preview: 'linear-gradient(135deg,#020617,#1e293b,#94a3b8)',
+  },
+  prismGlow: {
+    label: 'Prisma Neon',
+    category: 'criativo',
+    css: 'contrast(1.2) saturate(1.88) hue-rotate(-52deg) brightness(1.06)',
+    preview: 'linear-gradient(135deg,#a21caf,#f59e0b,#06b6d4)',
+  },
+  cyberAmber: {
+    label: 'Âmbar Noturno',
+    category: 'cinema',
+    css: 'contrast(1.28) saturate(1.22) sepia(0.3) hue-rotate(-10deg) brightness(0.92)',
+    preview: 'linear-gradient(135deg,#0f172a,#b45309,#fbbf24)',
+  },
+  thrillerSlate: {
+    label: 'Ardósia Suspense',
+    category: 'cinema',
+    css: 'contrast(1.36) saturate(0.54) brightness(0.86) hue-rotate(192deg)',
+    preview: 'linear-gradient(135deg,#020617,#334155,#64748b)',
+  },
+  goldCinema: {
+    label: 'Ouro Cinema',
+    category: 'cinema',
+    css: 'contrast(1.22) saturate(1.32) sepia(0.34) brightness(1.02)',
+    preview: 'linear-gradient(135deg,#451a03,#d97706,#fef08a)',
+  },
+  fadedKodak: {
+    label: 'Kodak Desbotado',
+    category: 'vintage',
+    css: 'contrast(0.86) brightness(1.1) saturate(0.86) sepia(0.26)',
+    preview: 'linear-gradient(135deg,#78716c,#d97706,#fef3c7)',
+  },
+  sepiaFilm: {
+    label: 'Filme Sépia 60s',
+    category: 'vintage',
+    css: 'sepia(0.78) contrast(1.12) brightness(0.96)',
+    preview: 'linear-gradient(135deg,#292524,#92400e,#e7d8c3)',
+  },
+  vintageRose: {
+    label: 'Rosa Vintage',
+    category: 'vintage',
+    css: 'sepia(0.32) saturate(0.96) hue-rotate(-18deg) brightness(1.06) contrast(0.92)',
+    preview: 'linear-gradient(135deg,#881337,#fda4af,#fef3c7)',
+  },
+  partyPop: {
+    label: 'Festa Vibrante',
+    category: 'cor',
+    css: 'saturate(1.72) contrast(1.16) brightness(1.08)',
+    preview: 'linear-gradient(135deg,#db2777,#facc15,#06b6d4)',
+  },
+  carbonBlue: {
+    label: 'Carbono Azul',
+    category: 'cor',
+    css: 'contrast(1.26) saturate(1.05) brightness(0.94) hue-rotate(196deg)',
+    preview: 'linear-gradient(135deg,#020617,#0369a1,#38bdf8)',
+  },
+  cobaltPro: {
+    label: 'Cobalto Pro',
+    category: 'cor',
+    css: 'contrast(1.2) saturate(1.38) hue-rotate(172deg) brightness(1.02)',
+    preview: 'linear-gradient(135deg,#1e1b4b,#2563eb,#60a5fa)',
+  },
+  emeraldMist: {
+    label: 'Esmeralda Névoa',
+    category: 'cor',
+    css: 'contrast(1.04) saturate(1.16) brightness(1.04) hue-rotate(84deg)',
+    preview: 'linear-gradient(135deg,#064e3b,#10b981,#a7f3d0)',
+  },
+  roseDusk: {
+    label: 'Crepúsculo Rosa',
+    category: 'cor',
+    css: 'saturate(1.28) hue-rotate(-26deg) brightness(1.02) contrast(1.08)',
+    preview: 'linear-gradient(135deg,#3b0764,#be185d,#fdba74)',
+  },
+  classicSilver: {
+    label: 'Prata Clássico',
+    category: 'pb',
+    css: 'grayscale(1) contrast(1.3) brightness(1.02)',
+    preview: 'linear-gradient(135deg,#111827,#6b7280,#f3f4f6)',
+  },
+  arcticDrama: {
+    label: 'Ártico Dramático',
+    category: 'cinema',
+    css: 'contrast(1.32) saturate(0.72) brightness(0.96) hue-rotate(184deg)',
+    preview: 'linear-gradient(135deg,#082f49,#0284c7,#e0f2fe)',
+  },
+  goldenNoir: {
+    label: 'Noir Dourado',
+    category: 'cinema',
+    css: 'contrast(1.42) saturate(0.68) sepia(0.32) brightness(0.88)',
+    preview: 'linear-gradient(135deg,#09090b,#78350f,#fbbf24)',
+  },
+  crimsonCine: {
+    label: 'Carmesim Cinema',
+    category: 'cinema',
+    css: 'contrast(1.34) saturate(1.44) hue-rotate(-32deg) brightness(0.92)',
+    preview: 'linear-gradient(135deg,#1f060a,#b91c1c,#fb7185)',
+  },
+  vintage80: {
+    label: 'Anos 80 Pop',
+    category: 'vintage',
+    css: 'sepia(0.22) contrast(1.12) saturate(1.46) hue-rotate(-14deg) brightness(1.05)',
+    preview: 'linear-gradient(135deg,#4c1d95,#ec4899,#fbbf24)',
+  },
+  burntFilm: {
+    label: 'Filme Queimado',
+    category: 'vintage',
+    css: 'sepia(0.6) contrast(1.26) saturate(1.18) brightness(0.94)',
+    preview: 'linear-gradient(135deg,#271307,#b45309,#f97316)',
+  },
+  sepiaSoft: {
+    label: 'Sépia Suave',
+    category: 'vintage',
+    css: 'sepia(0.48) contrast(0.94) brightness(1.08) saturate(0.92)',
+    preview: 'linear-gradient(135deg,#57534e,#d6b88d,#fef9c3)',
+  },
+  autumnAmber: {
+    label: 'Âmbar de Outono',
+    category: 'cor',
+    css: 'saturate(1.48) sepia(0.28) hue-rotate(-16deg) contrast(1.1) brightness(1.03)',
+    preview: 'linear-gradient(135deg,#7c2d12,#ea580c,#facc15)',
+  },
+  electricBlue: {
+    label: 'Azul Elétrico',
+    category: 'cor',
+    css: 'saturate(1.66) contrast(1.22) hue-rotate(195deg) brightness(1.04)',
+    preview: 'linear-gradient(135deg,#1e1b4b,#0284c7,#22d3ee)',
+  },
+  peachGlow: {
+    label: 'Pêssego Solar',
+    category: 'cor',
+    css: 'brightness(1.08) saturate(1.32) sepia(0.22) hue-rotate(-22deg) contrast(1.04)',
+    preview: 'linear-gradient(135deg,#be123c,#fb923c,#fef3c7)',
+  },
+  darkMatteBW: {
+    label: 'P&B Fosco Escuro',
+    category: 'pb',
+    css: 'grayscale(1) contrast(1.12) brightness(0.84)',
+    preview: 'linear-gradient(135deg,#020617,#27272a,#71717a)',
+  },
+  acidLime: {
+    label: 'Lima Ácido',
+    category: 'criativo',
+    css: 'contrast(1.28) saturate(1.82) hue-rotate(62deg) brightness(1.04)',
+    preview: 'linear-gradient(135deg,#052e16,#65a30d,#bef264)',
+  },
+  ultraviolet: {
+    label: 'Ultravioleta',
+    category: 'criativo',
+    css: 'contrast(1.26) saturate(1.92) hue-rotate(255deg) brightness(1.02)',
+    preview: 'linear-gradient(135deg,#1e1b4b,#7e22ce,#e879f9)',
   },
 };
 
