@@ -6,6 +6,7 @@ import {
   Bookmark,
   BookOpen,
   Calculator,
+  Clapperboard,
   Code2,
   Compass,
   Copy,
@@ -909,6 +910,11 @@ export function buildContextMenuEntries(deps: ContextMenuBuilderDeps): ContextMe
     label: 'Source Engine (HL2)',
     icon: <Gamepad2 className="h-3.5 w-3.5 text-amber-500" />,
     onSelect: () => deps.onOpenWindow('sourcegame'),
+  });
+  act({
+    label: 'Clipchamp (Vídeos)',
+    icon: <Clapperboard className="h-3.5 w-3.5 text-violet-500" />,
+    onSelect: () => deps.onOpenWindow('clipchamp'),
   });
   act({
     label: 'Calculadora',

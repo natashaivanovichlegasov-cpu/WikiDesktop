@@ -296,7 +296,8 @@ export type WindowKind =
   | 'usermgmt'
   | 'taskmanager'
   | 'console'
-  | 'sourcegame';
+  | 'sourcegame'
+  | 'clipchamp';
 
 export interface DesktopWindowState {
   id: string;

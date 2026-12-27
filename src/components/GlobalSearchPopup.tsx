@@ -518,6 +518,16 @@ export function GlobalSearchPopup({
         onSelect: () => launch('sourcegame'),
       },
       {
+        id: 'sys-clipchamp',
+        title: 'Clipchamp Studio (Editor de Vídeo)',
+        subtitle: 'Editor de vídeo multitrilha estilo Microsoft Clipchamp com modelos, gravação de tela/câmera, filtros, transições, áudio e exportação WebM',
+        typeLabel: 'Ferramenta',
+        category: 'sistema',
+        keywords: 'clipchamp video editor timeline cortes transicoes legendas exportar webm microsoft gravar tela',
+        icon: 'tool',
+        onSelect: () => launch('clipchamp'),
+      },
+      {
         id: 'sys-news',
         title: 'Importar Notícias Recentes',
         subtitle: 'Buscar e importar notícias atuais e recentes para a wiki',

@@ -65,6 +65,7 @@ import {
   Sigma,
   Terminal,
   Gamepad2,
+  Clapperboard,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -150,6 +151,9 @@ const MathEditorWindow = lazy(() =>
 const SourceGameWindow = lazy(() =>
   import('./SourceGameWindow').then((m) => ({ default: m.SourceGameWindow }))
 );
+const ClipchampEditorWindow = lazy(() =>
+  import('./ClipchampEditorWindow').then((m) => ({ default: m.ClipchampEditorWindow }))
+);
 
 const ROOT_PATH = 'raiz';
 const SYSTEM_ROOT = 'sistema';
@@ -180,7 +184,8 @@ type EmbeddedAppId =
   | 'repos'
   | 'taskmanager'
   | 'console'
-  | 'sourcegame';
+  | 'sourcegame'
+  | 'clipchamp';
 
 type AppCategoryFilter = 'todos' | 'editores' | 'utilitarios' | 'pesquisa';
 
@@ -261,6 +266,17 @@ const UNIFIED_APPS: UnifiedAppDef[] = [
     description:
       'FPS 3D inspirado na Source Engine da Valve com física de movimento, Arma de Gravidade, 3 mapas, IA Combine/Headcrab e Console [~].',
     icon: <Gamepad2 className="h-4 w-4 text-amber-500" />,
+  },
+  {
+    id: 'clipchamp',
+    name: 'Clipchamp Studio (Editor de Vídeo)',
+    shortName: 'Clipchamp',
+    group: 'editores',
+    groupLabel: 'Editores',
+    sizeLabel: 'WebM · Timeline',
+    description:
+      'Editor de vídeo multitrilha estilo Microsoft Clipchamp com modelos prontos, gravação de tela/câmera/voz, filtros, transições, áudio e exportação WebM.',
+    icon: <Clapperboard className="h-4 w-4 text-violet-500" />,
   },
   {
     id: 'gimp',
@@ -1789,6 +1805,11 @@ export function UnifiedFileExplorerWindow({
       'half-life': 'sourcegame',
       valve: 'sourcegame',
       jogo: 'sourcegame',
+      clipchamp: 'clipchamp',
+      video: 'clipchamp',
+      'vídeo': 'clipchamp',
+      videos: 'clipchamp',
+      editorvideo: 'clipchamp',
       gimp: 'gimp',
       imagem: 'gimp',
       paint: 'paint',
@@ -3754,6 +3775,17 @@ export function UnifiedFileExplorerWindow({
                 }
               >
                 <SourceGameWindow onDirtyChange={handleEmbeddedDirty} />
+              </Suspense>
+            )}
+            {activeEmbeddedAppId === 'clipchamp' && (
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center text-xs text-violet-400">
+                    Carregando Clipchamp Studio…
+                  </div>
+                }
+              >
+                <ClipchampEditorWindow onDirtyChange={handleEmbeddedDirty} />
               </Suspense>
             )}
             {activeEmbeddedAppId === 'gimp' && (

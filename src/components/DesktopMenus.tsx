@@ -31,6 +31,7 @@ import {
   Sigma,
   Terminal,
   Gamepad2,
+  Clapperboard,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -272,6 +273,14 @@ export function DesktopMenus({
             >
               <Gamepad2 className="h-4 w-4 text-amber-500" />
               <span>Source Engine (HL2)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('clipchamp')}
+              className={itemClass}
+            >
+              <Clapperboard className="h-4 w-4 text-violet-500" />
+              <span>Clipchamp (Vídeos)</span>
             </button>
             <button
               type="button"
@@ -644,6 +653,14 @@ export function DesktopMenus({
             >
               <Gamepad2 className="h-4 w-4 text-amber-500" />
               <span>Source Engine (HL2)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('clipchamp')}
+              className={itemClass}
+            >
+              <Clapperboard className="h-4 w-4 text-violet-500" />
+              <span>Clipchamp (Vídeos)</span>
             </button>
             <button
               type="button"

@@ -131,6 +131,7 @@ const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
   taskmanager: 'Gerenciador de Tarefas',
   console: 'Console da Wiki (CLI)',
   sourcegame: 'Source Engine (Half-Life 2 Arena)',
+  clipchamp: 'Clipchamp Studio (Editor de Vídeo)',
 };
 
 function renderLargeIcon(kind: DesktopShortcutDef['icon']) {

@@ -36,6 +36,7 @@ import {
   Sigma,
   Terminal,
   Gamepad2,
+  Clapperboard,
 } from 'lucide-react';
 import {
   auth,
@@ -170,6 +171,11 @@ const SourceGameWindow = lazy(() =>
     default: m.SourceGameWindow,
   }))
 );
+const ClipchampEditorWindow = lazy(() =>
+  import('./components/ClipchampEditorWindow').then((m) => ({
+    default: m.ClipchampEditorWindow,
+  }))
+);
 
 function WindowChunkFallback({ label }: { label: string }) {
   return (
@@ -293,6 +299,8 @@ function windowIcon(kind: WindowKind) {
       return <Terminal className="h-3.5 w-3.5" />;
     case 'sourcegame':
       return <Gamepad2 className="h-3.5 w-3.5 text-amber-400" />;
+    case 'clipchamp':
+      return <Clapperboard className="h-3.5 w-3.5 text-violet-400" />;
   }
 }
 
@@ -724,6 +732,7 @@ function DesktopOSApp() {
         'taskmanager',
         'console',
         'sourcegame',
+        'clipchamp',
       ]);
 
       if (kind === 'dbbrowser') {
@@ -873,6 +882,7 @@ function DesktopOSApp() {
           taskmanager: { title: 'Gerenciador de Tarefas', w: Math.min(960, vw - 80), h: Math.min(620, vh - 56) },
           console: { title: 'Console da Wiki', w: Math.min(980, vw - 72), h: Math.min(640, vh - 52) },
           sourcegame: { title: 'Source Engine — Half-Life 2 Arena', w: Math.min(1260, vw - 36), h: Math.min(780, vh - 32) },
+          clipchamp: { title: 'Clipchamp Studio — Editor de Vídeo', w: Math.min(1280, vw - 36), h: Math.min(800, vh - 32) },
         };
 
         const d = defaults[effectiveKind];
@@ -1619,6 +1629,14 @@ function DesktopOSApp() {
             {win.kind === 'sourcegame' && (
               <Suspense fallback={<WindowChunkFallback label="Carregando Wazzima Source Engine…" />}>
                 <SourceGameWindow
+                  onDirtyChange={getDirtyCallback(win.id)}
+                />
+              </Suspense>
+            )}
+
+            {win.kind === 'clipchamp' && (
+              <Suspense fallback={<WindowChunkFallback label="Carregando Clipchamp Studio…" />}>
+                <ClipchampEditorWindow
                   onDirtyChange={getDirtyCallback(win.id)}
                 />
               </Suspense>
