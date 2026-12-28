@@ -568,6 +568,16 @@ export function GlobalSearchPopup({
         onSelect: () => launch('cad'),
       },
       {
+        id: 'sys-inventor3d',
+        title: 'CAD WAZ (Modelagem Paramétrica 3D)',
+        subtitle: 'CAD mecânico 3D estilo Autodesk Inventor com 16 peças, gizmo, medição 3D, CG, análise σ/SF, BOM/custo R$ e exportação STL/OBJ',
+        typeLabel: 'Ferramenta',
+        category: 'sistema',
+        keywords: 'cad waz cadwaz waz cad-waz inventor inventory autodesk 3d mecanica parametrico engrenagem flange montagem ipt iam stl obj bom massa custo threejs',
+        icon: 'tool',
+        onSelect: () => launch('inventor3d'),
+      },
+      {
         id: 'sys-console',
         title: 'Console da Wiki (CLI)',
         subtitle: 'Executar comandos de texto, ajuda, gerenciamento de páginas, categorias, Firebase e janelas (Ctrl+`)',

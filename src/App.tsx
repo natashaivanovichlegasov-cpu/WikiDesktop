@@ -7,6 +7,7 @@ import {
 } from 'firebase/auth';
 import {
   BookA,
+  Box,
   DraftingCompass,
   BookOpen,
   Compass,
@@ -184,6 +185,7 @@ const DictionaryWindow = lazy(() =>
   }))
 );
 const CadStudioWindow = lazy(() => import('./components/CadStudioWindow'));
+const Inventor3DWindow = lazy(() => import('./components/Inventor3DWindow'));
 
 function WindowChunkFallback({ label }: { label: string }) {
   return (
@@ -315,6 +317,8 @@ function windowIcon(kind: WindowKind) {
       return <BookA className="h-3.5 w-3.5 text-amber-400" />;
     case 'cad':
       return <DraftingCompass className="h-3.5 w-3.5 text-sky-400" />;
+    case 'inventor3d':
+      return <Box className="h-3.5 w-3.5 text-amber-400" />;
   }
 }
 
@@ -749,6 +753,7 @@ function DesktopOSApp() {
         'alphaPlayerV1',
         'dictionary',
         'cad',
+        'inventor3d',
       ]);
 
       if (kind === 'dbbrowser') {
@@ -901,6 +906,7 @@ function DesktopOSApp() {
           alphaPlayerV1: { title: 'Alpha Player V1 — Editor de Vídeo', w: Math.min(1280, vw - 36), h: Math.min(800, vh - 32) },
           dictionary: { title: 'Dicionário da Língua Portuguesa', w: Math.min(1040, vw - 64), h: Math.min(680, vh - 48) },
           cad: { title: 'CAD Studio — DWG / DXF (LibreDWG)', w: Math.min(1280, vw - 36), h: Math.min(780, vh - 36) },
+          inventor3d: { title: 'CAD WAZ — Modelagem Paramétrica 3D', w: Math.min(1280, vw - 36), h: Math.min(780, vh - 36) },
         };
 
         const d = defaults[effectiveKind];
@@ -1669,6 +1675,12 @@ function DesktopOSApp() {
             {win.kind === 'cad' && (
               <Suspense fallback={<WindowChunkFallback label="Carregando CAD Studio (DWG / DXF)…" />}>
                 <CadStudioWindow />
+              </Suspense>
+            )}
+
+            {win.kind === 'inventor3d' && (
+              <Suspense fallback={<WindowChunkFallback label="Carregando CAD WAZ…" />}>
+                <Inventor3DWindow />
               </Suspense>
             )}
 

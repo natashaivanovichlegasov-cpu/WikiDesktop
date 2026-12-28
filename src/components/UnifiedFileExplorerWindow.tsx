@@ -39,6 +39,7 @@ import {
   LogOut,
   Tag,
   BookA,
+  Box,
   DraftingCompass,
   BookOpen,
   FilePlus,
@@ -160,6 +161,7 @@ const DictionaryWindow = lazy(() =>
   import('./DictionaryWindow').then((m) => ({ default: m.DictionaryWindow }))
 );
 const CadStudioWindow = lazy(() => import('./CadStudioWindow'));
+const Inventor3DWindow = lazy(() => import('./Inventor3DWindow'));
 
 const ROOT_PATH = 'raiz';
 const SYSTEM_ROOT = 'sistema';
@@ -193,7 +195,8 @@ type EmbeddedAppId =
   | 'sourcegame'
   | 'alphaPlayerV1'
   | 'dictionary'
-  | 'cad';
+  | 'cad'
+  | 'inventor3d';
 
 type AppCategoryFilter = 'todos' | 'editores' | 'utilitarios' | 'pesquisa';
 
@@ -406,6 +409,17 @@ const UNIFIED_APPS: UnifiedAppDef[] = [
     description:
       'Visualize, modele e gerencie desenhos DWG e DXF no estilo AutoCAD com camadas, grips, OSNAP, cotas, linha de comando e exportação DXF/SVG/PNG.',
     icon: <DraftingCompass className="h-4 w-4 text-sky-500" />,
+  },
+  {
+    id: 'inventor3d',
+    name: 'CAD WAZ (Paramétrico 3D)',
+    shortName: 'CAD WAZ',
+    group: 'editores',
+    groupLabel: 'Editores & Criação',
+    sizeLabel: 'Three.js PBR · STL/OBJ/BOM',
+    description:
+      'Modelador CAD 3D mecânico com 16 peças paramétricas, gizmo 3D interativo, medição ponto a ponto, CG/envelope, padrões circular/linear, análise de tensão/SF, BOM com custo em R$ e exportação STL/OBJ.',
+    icon: <Box className="h-4 w-4 text-amber-500" />,
   },
 ];
 
@@ -1872,6 +1886,16 @@ export function UnifiedFileExplorerWindow({
       planta: 'cad',
       desenho: 'cad',
       libredwg: 'cad',
+      cadwaz: 'inventor3d',
+      'cad-waz': 'inventor3d',
+      waz: 'inventor3d',
+      inventor: 'inventor3d',
+      inventory: 'inventor3d',
+      inventor3d: 'inventor3d',
+      autodesk: 'inventor3d',
+      ipt: 'inventor3d',
+      iam: 'inventor3d',
+      stl: 'inventor3d',
       taskmanager: 'taskmanager',
       tarefas: 'taskmanager',
       console: 'console',
@@ -3853,6 +3877,17 @@ export function UnifiedFileExplorerWindow({
                 }
               >
                 <CadStudioWindow />
+              </Suspense>
+            )}
+            {activeEmbeddedAppId === 'inventor3d' && (
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center text-xs text-amber-400">
+                    Carregando CAD WAZ…
+                  </div>
+                }
+              >
+                <Inventor3DWindow />
               </Suspense>
             )}
             {activeEmbeddedAppId === 'gimp' && (

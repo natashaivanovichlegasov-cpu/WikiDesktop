@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Bold,
   BookA,
+  Box,
   DraftingCompass,
   Bookmark,
   BookOpen,
@@ -932,6 +933,11 @@ export function buildContextMenuEntries(deps: ContextMenuBuilderDeps): ContextMe
     label: 'CAD Studio (DWG / DXF)',
     icon: <DraftingCompass className="h-3.5 w-3.5 text-sky-500" />,
     onSelect: () => deps.onOpenWindow('cad'),
+  });
+  act({
+    label: 'CAD WAZ (Paramétrico 3D)',
+    icon: <Box className="h-3.5 w-3.5 text-amber-500" />,
+    onSelect: () => deps.onOpenWindow('inventor3d'),
   });
   sep();
   act({

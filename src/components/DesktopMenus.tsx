@@ -1,5 +1,6 @@
 import {
   BookA,
+  Box,
   DraftingCompass,
   BookOpen,
   Compass,
@@ -323,6 +324,14 @@ export function DesktopMenus({
             >
               <DraftingCompass className="h-4 w-4 text-sky-500" />
               <span>CAD Studio (DWG / DXF)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('inventor3d')}
+              className={itemClass}
+            >
+              <Box className="h-4 w-4 text-amber-500" />
+              <span>CAD WAZ (Paramétrico 3D)</span>
             </button>
             <button
               type="button"
@@ -719,6 +728,14 @@ export function DesktopMenus({
             >
               <DraftingCompass className="h-4 w-4 text-sky-500" />
               <span>CAD Studio (DWG / DXF)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('inventor3d')}
+              className={itemClass}
+            >
+              <Box className="h-4 w-4 text-amber-500" />
+              <span>CAD WAZ (Paramétrico 3D)</span>
             </button>
             <button
               type="button"

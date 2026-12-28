@@ -299,7 +299,8 @@ export type WindowKind =
   | 'sourcegame'
   | 'alphaPlayerV1'
   | 'dictionary'
-  | 'cad';
+  | 'cad'
+  | 'inventor3d';
 
 export interface DesktopWindowState {
   id: string;

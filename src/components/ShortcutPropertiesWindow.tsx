@@ -135,6 +135,7 @@ const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
   alphaPlayerV1: 'Alpha Player V1 (Editor de Vídeo)',
   dictionary: 'Dicionário da Língua Portuguesa',
   cad: 'CAD Studio (DWG / DXF)',
+  inventor3d: 'CAD WAZ (Paramétrico 3D)',
 };
 
 function renderLargeIcon(kind: DesktopShortcutDef['icon']) {
