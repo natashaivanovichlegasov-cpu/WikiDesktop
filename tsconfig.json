@@ -19,6 +19,9 @@
     "paths": {
       "@/*": [
         "./*"
+      ],
+      "@libredwg-web": [
+        "./node_modules/@mlightcad/libredwg-web/lib/index.d.ts"
       ]
     },
     "allowImportingTsExtensions": true,

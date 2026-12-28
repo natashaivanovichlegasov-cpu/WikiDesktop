@@ -29,7 +29,7 @@ Plataforma colaborativa de wiki em formato de sistema operacional desktop (**Med
 - Sistema completo de revisões, comentários, favoritos, verificação de páginas, patrulhamento de mudanças recentes, lixeira e restauração.
 - **Resiliência de conexão com Firestore**: long polling forçado com cache persistente multi-abas (fallback automático para memória), retentativas automáticas em erros transitórios de rede e botão de reconexão na inicialização.
 
-### 2. Suíte de Aplicativos Integrados (17 apps em `/aplicativos`)
+### 2. Suíte de Aplicativos Integrados (18 apps em `/aplicativos`)
 Todos os aplicativos abrem dentro do **Navegador de Arquivos Unificado** (`/aplicativos/<app>`) e também podem ser executados em janela independente:
 
 - **Alpha Player V1 (Editor de Vídeo + recursos Sony Vegas Pro)** (`/aplicativos/alphaPlayerV1`): editor multipista completo com linha do tempo interativa, prévias animadas em tempo real e exportação real em **MP4 (H.264/AAC via WebCodecs + `mp4-muxer`, com fallback MediaRecorder)** e **WebM**.
@@ -57,6 +57,7 @@ Todos os aplicativos abrem dentro do **Navegador de Arquivos Unificado** (`/apli
 - **Editor MIDI & Sintetizador** (`/aplicativos/midi`): Piano Roll multifixas, rack de sintetizador avançado (`SynthRackPanel`, presets em `synthPresets`), teclado virtual (`PianoKeyboardDock`), sequenciador, importação/exportação `.mid` e renderização/exportação de áudio **MP3/WAV** (`@breezystack/lamejs`).
 - **Calculadora** (`/aplicativos/calculator`): inspirada na Calculadora do Windows, com modos Padrão, Científica, Programador (64-bit), Cálculo de Data e conversores de unidades (`calculatorEngine`).
 - **Dicionário da Língua Portuguesa** (`/aplicativos/dictionary`): acervo editorial curado com **194 verbetes em português**, definições, divisão e contagem silábica/letras, tonicidade (com filtro), transcrição IPA, pronúncia em áudio (`pt-BR`), sinônimos/antônimos e **família lexical** clicáveis, **expressões comuns**, **traduções de referência (EN/ES)**, **regência**, dicas do **Acordo Ortográfico**, etimologia, **Palavra do Dia**, **Guia da Língua Portuguesa** (Acentuação, Uso do Hífen, Dúvidas Frequentes e Figuras de Linguagem), favoritos/histórico locais, cópia em **Wikitext** e consulta online ao **Dicionário Aberto** (`/api/dictionary`).
+- **CAD Studio (DWG / DXF)** (`/aplicativos/cad`): visualizador e modelador CAD estilo AutoCAD alimentado por **`@mlightcad/libredwg-web` (LibreDWG WASM)** em `/wasm/` com abertura nativa de `.dwg` e `.dxf`, parser ASCII DXF resiliente, ferramentas de desenho e edição (Linha, Polilinha, Retângulo, Círculo, Arco, Texto, Cota Linear, Ponto, Medição, Mover, Copiar, Rotacionar, Espelhar, Apagar), edição por **grips**, seleção em janela/cruzamento, **OSNAP / ORTO / Grade**, gerenciador completo de **camadas** (cor ACI, visibilidade, congelamento, bloqueio, tipo de linha, isolamento e renomeação), inspetor de propriedades e blocos, linha de comando estilo AutoCAD (`L`, `PL`, `REC`, `C`, `A`, `T`, `DIM`, `Z`, `x,y`, `@dx,dy`), 3 plantas/modelos prontos e exportação em **DXF R2000**, **SVG**, **PNG** e **JSON** (além de conversão direta DWG → DXF via LibreDWG).
 - **Gerenciador de Tarefas** (`Ctrl+Shift+Esc`), **Laboratório Wikitext**, **Notícias Recentes** e **Explorador Científico**.
 
 ### 3. Explorador Científico (55 Repositórios Abertos Ativos)
@@ -276,6 +277,7 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 │   │   ├── PianoKeyboardDock.tsx      # Teclado virtual interativo do estúdio MIDI
 │   │   ├── CalculatorWindow.tsx       # Calculadora (Padrão, Científica, Programador, Data, Conversores)
 │   │   ├── DictionaryWindow.tsx       # Dicionário da Língua Portuguesa (194 verbetes + Guia + Dicionário Aberto)
+│   │   ├── CadStudioWindow.tsx        # CAD Studio DWG/DXF (AutoCAD-like + LibreDWG WASM + camadas + cotas)
 │   │   ├── RepoExplorerWindow.tsx     # Explorador Científico + painel de Busca Avançada
 │   │   ├── NewsImporterWindow.tsx     # Central de Notícias Recentes
 │   │   ├── WikiBrowserWindow.tsx      # Leitor e editor de páginas da wiki

@@ -32,11 +32,16 @@ export default defineConfig(() => {
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {
       include: ['react', 'react-dom', 'react-dom/client', 'lucide-react'],
+      exclude: ['@mlightcad/libredwg-web', '@libredwg-web'],
     },
     resolve: {
       dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(import.meta.dirname, '.'),
+        '@libredwg-web': path.resolve(
+          import.meta.dirname,
+          'node_modules/@mlightcad/libredwg-web/lib/index.js'
+        ),
       },
     },
     server: {

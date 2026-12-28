@@ -39,6 +39,7 @@ import {
   LogOut,
   Tag,
   BookA,
+  DraftingCompass,
   BookOpen,
   FilePlus,
   Info,
@@ -158,6 +159,7 @@ const AlphaPlayerV1Window = lazy(() =>
 const DictionaryWindow = lazy(() =>
   import('./DictionaryWindow').then((m) => ({ default: m.DictionaryWindow }))
 );
+const CadStudioWindow = lazy(() => import('./CadStudioWindow'));
 
 const ROOT_PATH = 'raiz';
 const SYSTEM_ROOT = 'sistema';
@@ -190,7 +192,8 @@ type EmbeddedAppId =
   | 'console'
   | 'sourcegame'
   | 'alphaPlayerV1'
-  | 'dictionary';
+  | 'dictionary'
+  | 'cad';
 
 type AppCategoryFilter = 'todos' | 'editores' | 'utilitarios' | 'pesquisa';
 
@@ -392,6 +395,17 @@ const UNIFIED_APPS: UnifiedAppDef[] = [
     description:
       'Definições, divisão silábica, pronúncia (IPA e áudio), sinônimos, antônimos, etimologia e consulta online ao Dicionário Aberto.',
     icon: <BookA className="h-4 w-4 text-amber-500" />,
+  },
+  {
+    id: 'cad',
+    name: 'CAD Studio (DWG / DXF)',
+    shortName: 'CAD Studio',
+    group: 'editores',
+    groupLabel: 'Editores & Criação',
+    sizeLabel: 'LibreDWG WASM · R2000',
+    description:
+      'Visualize, modele e gerencie desenhos DWG e DXF no estilo AutoCAD com camadas, grips, OSNAP, cotas, linha de comando e exportação DXF/SVG/PNG.',
+    icon: <DraftingCompass className="h-4 w-4 text-sky-500" />,
   },
 ];
 
@@ -1851,6 +1865,13 @@ export function UnifiedFileExplorerWindow({
       dic: 'dictionary',
       palavras: 'dictionary',
       verbete: 'dictionary',
+      cad: 'cad',
+      dwg: 'cad',
+      dxf: 'cad',
+      autocad: 'cad',
+      planta: 'cad',
+      desenho: 'cad',
+      libredwg: 'cad',
       taskmanager: 'taskmanager',
       tarefas: 'taskmanager',
       console: 'console',
@@ -3821,6 +3842,17 @@ export function UnifiedFileExplorerWindow({
                 }
               >
                 <DictionaryWindow />
+              </Suspense>
+            )}
+            {activeEmbeddedAppId === 'cad' && (
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center text-xs text-sky-400">
+                    Carregando CAD Studio (DWG / DXF)…
+                  </div>
+                }
+              >
+                <CadStudioWindow />
               </Suspense>
             )}
             {activeEmbeddedAppId === 'gimp' && (

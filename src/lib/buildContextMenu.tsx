@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Bold,
   BookA,
+  DraftingCompass,
   Bookmark,
   BookOpen,
   Calculator,
@@ -926,6 +927,11 @@ export function buildContextMenuEntries(deps: ContextMenuBuilderDeps): ContextMe
     label: 'Dicionário (Português)',
     icon: <BookA className="h-3.5 w-3.5 text-amber-500" />,
     onSelect: () => deps.onOpenWindow('dictionary'),
+  });
+  act({
+    label: 'CAD Studio (DWG / DXF)',
+    icon: <DraftingCompass className="h-3.5 w-3.5 text-sky-500" />,
+    onSelect: () => deps.onOpenWindow('cad'),
   });
   sep();
   act({

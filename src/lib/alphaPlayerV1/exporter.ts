@@ -1,5 +1,12 @@
-import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
+import { ArrayBufferTarget, Muxer, StreamTarget } from 'mp4-muxer';
 import { scheduleSynthBurst } from './audio';
+import {
+  estimateExportBytes,
+  getEditorMemoryProfile,
+  getSafeOfflineSampleRate,
+  shouldUseFragmentedStream,
+  supportsDirectDiskExport,
+} from './memory';
 import { renderFrameToCanvas, type RenderContextAssets } from './renderer';
 import {
   DEFAULT_TRACK_SETTINGS,
@@ -28,6 +35,8 @@ export interface ExportOptions {
   images: Map<string, HTMLImageElement>;
   videos: Map<string, HTMLVideoElement>;
   trackSettings: Record<TrackId, TrackSettings>;
+  streamToDisk?: boolean;
+  suggestedFileName?: string;
   onProgress: (info: { percent: number; frame: number; totalFrames: number; stage: string }) => void;
   shouldCancel: () => boolean;
 }
@@ -39,6 +48,7 @@ export interface ExportResult {
   ext: 'mp4' | 'webm';
   encoderLabel: string;
   sizeBytes: number;
+  savedToDisk?: boolean;
 }
 
 export function isTrackAudible(
@@ -122,7 +132,8 @@ async function renderAudioMixOffline(
   trackSettings: Record<TrackId, TrackSettings>,
   startSec: number,
   endSec: number,
-  sampleRate = 48000
+  sampleRate = 48000,
+  sharedDecodedCache?: Map<string, AudioBuffer | null>
 ): Promise<AudioBuffer | null> {
   const duration = Math.max(0.25, endSec - startSec);
   const OfflineCtx =
@@ -144,7 +155,7 @@ async function renderAudioMixOffline(
   try {
     const totalSamples = Math.max(1, Math.ceil(duration * sampleRate));
     const offline = new OfflineCtx(2, totalSamples, sampleRate);
-    const decodedCache = new Map<string, AudioBuffer | null>();
+    const decodedCache = sharedDecodedCache ?? new Map<string, AudioBuffer | null>();
     let scheduledCount = 0;
 
     for (const clip of audioClips) {
@@ -449,15 +460,100 @@ async function pickAacConfig(
   return null;
 }
 
-/** Encode an AudioBuffer into AAC chunks BEFORE creating the MP4 muxer so we never emit an empty audio track. */
-async function encodeAudioBufferToAac(
-  audioBuffer: AudioBuffer,
-  config: AudioEncoderConfig,
-  shouldCancel: () => boolean
-): Promise<Array<{ chunk: EncodedAudioChunk; meta?: EncodedAudioChunkMetadata }> | null> {
-  const chunks: Array<{ chunk: EncodedAudioChunk; meta?: EncodedAudioChunkMetadata }> = [];
-  let encodeError: Error | null = null;
+interface EncodedAudioEntry {
+  chunk: EncodedAudioChunk;
+  meta?: EncodedAudioChunkMetadata;
+}
 
+/** Feed a single AudioBuffer into an active AudioEncoder with timestamp offset & backpressure. */
+async function feedAudioBufferToEncoder(
+  encoder: AudioEncoder,
+  audioBuffer: AudioBuffer,
+  baseTimestampUs: number,
+  getError: () => Error | null,
+  shouldCancel: () => boolean
+): Promise<boolean> {
+  const ch = audioBuffer.numberOfChannels;
+  const sr = audioBuffer.sampleRate;
+  const totalSamples = audioBuffer.length;
+  const chunkFrames = 1024;
+
+  for (let offset = 0; offset < totalSamples; offset += chunkFrames) {
+    if (shouldCancel()) {
+      throw new Error('EXPORT_CANCELLED');
+    }
+    if (getError()) return false;
+
+    const frames = Math.min(chunkFrames, totalSamples - offset);
+    const planar = new Float32Array(frames * ch);
+    for (let c = 0; c < ch; c++) {
+      const chanData = audioBuffer.getChannelData(c);
+      planar.set(chanData.subarray(offset, offset + frames), c * frames);
+    }
+
+    const audioData = new AudioData({
+      format: 'f32-planar',
+      sampleRate: sr,
+      numberOfFrames: frames,
+      numberOfChannels: ch,
+      timestamp: baseTimestampUs + Math.round((offset / sr) * 1_000_000),
+      data: planar,
+    });
+    encoder.encode(audioData);
+    audioData.close();
+
+    if (encoder.encodeQueueSize > 16) {
+      await new Promise<void>((resolve) => {
+        const check = () => {
+          if (encoder.encodeQueueSize <= 6 || getError() || shouldCancel()) resolve();
+          else window.setTimeout(check, 6);
+        };
+        check();
+      });
+    }
+  }
+  return !getError();
+}
+
+/**
+ * Mix and encode audio in memory-bounded sliding windows so long multi-hour timelines
+ * never allocate a single multi-GB OfflineAudioContext buffer.
+ */
+async function renderAndEncodeAudioWindowed(
+  clips: ClipItem[],
+  assets: Map<string, MediaAsset>,
+  trackSettings: Record<TrackId, TrackSettings>,
+  startSec: number,
+  endSec: number,
+  windowSec: number,
+  preferredSampleRate: number,
+  shouldCancel: () => boolean,
+  onWindowProgress?: (windowIdx: number, totalWindows: number) => void
+): Promise<{
+  chunks: Array<EncodedAudioEntry | undefined>;
+  sampleRate: number;
+  channels: number;
+} | null> {
+  const duration = Math.max(0.25, endSec - startSec);
+  const totalWindows = Math.max(1, Math.ceil(duration / Math.max(30, windowSec)));
+  const candidates = Array.from(new Set([preferredSampleRate, 48000, 44100, 32000, 24000])).filter(
+    (sr) => sr <= preferredSampleRate || sr === 44100
+  );
+
+  let chosenConfig: AudioEncoderConfig | null = null;
+  let chosenSr = preferredSampleRate;
+  for (const sr of candidates) {
+    const cfg = await pickAacConfig(sr, 2);
+    if (cfg) {
+      chosenConfig = cfg;
+      chosenSr = sr;
+      break;
+    }
+  }
+  if (!chosenConfig) return null;
+
+  const chunks: Array<EncodedAudioEntry | undefined> = [];
+  let encodeError: Error | null = null;
   const encoder = new AudioEncoder({
     output: (chunk, meta) => {
       chunks.push({ chunk, meta });
@@ -467,57 +563,69 @@ async function encodeAudioBufferToAac(
     },
   });
 
+  const sharedDecodedCache = new Map<string, AudioBuffer | null>();
+
   try {
-    encoder.configure(config);
-    const ch = audioBuffer.numberOfChannels;
-    const sr = audioBuffer.sampleRate;
-    const totalSamples = audioBuffer.length;
-    const chunkFrames = 1024;
+    encoder.configure(chosenConfig);
+    let hasAnyAudio = false;
 
-    for (let offset = 0; offset < totalSamples; offset += chunkFrames) {
-      if (shouldCancel()) {
-        throw new Error('EXPORT_CANCELLED');
-      }
-      if (encodeError) {
-        return null;
+    for (let wIdx = 0; wIdx < totalWindows; wIdx++) {
+      if (shouldCancel()) throw new Error('EXPORT_CANCELLED');
+      if (encodeError) return null;
+
+      onWindowProgress?.(wIdx + 1, totalWindows);
+
+      const wStart = startSec + wIdx * windowSec;
+      const wEnd = Math.min(endSec, wStart + windowSec);
+      const wDur = wEnd - wStart;
+      if (wDur <= 0.01) continue;
+
+      let buf = await renderAudioMixOffline(
+        clips,
+        assets,
+        trackSettings,
+        wStart,
+        wEnd,
+        chosenSr,
+        sharedDecodedCache
+      );
+
+      // Keep timeline audio continuous even if a single middle window is silent
+      if (!buf) {
+        const OfflineCtx =
+          window.OfflineAudioContext ||
+          (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext })
+            .webkitOfflineAudioContext;
+        if (!OfflineCtx) continue;
+        // Skip creating silent buffers until we know the project actually has audible clips
+        if (wIdx === 0 && totalWindows === 1) return null;
+        const silentSamples = Math.max(1, Math.ceil(wDur * chosenSr));
+        buf = new OfflineCtx(2, silentSamples, chosenSr).createBuffer(2, silentSamples, chosenSr);
+      } else {
+        hasAnyAudio = true;
       }
 
-      const frames = Math.min(chunkFrames, totalSamples - offset);
-      const planar = new Float32Array(frames * ch);
-      for (let c = 0; c < ch; c++) {
-        const chanData = audioBuffer.getChannelData(c);
-        planar.set(chanData.subarray(offset, offset + frames), c * frames);
-      }
-
-      const audioData = new AudioData({
-        format: 'f32-planar',
-        sampleRate: sr,
-        numberOfFrames: frames,
-        numberOfChannels: ch,
-        timestamp: Math.round((offset / sr) * 1_000_000),
-        data: planar,
-      });
-      encoder.encode(audioData);
-      audioData.close();
-
-      if (encoder.encodeQueueSize > 16) {
-        await new Promise<void>((resolve) => {
-          const check = () => {
-            if (encoder.encodeQueueSize <= 6 || encodeError || shouldCancel()) resolve();
-            else window.setTimeout(check, 6);
-          };
-          check();
-        });
-      }
+      const baseUs = Math.round((wStart - startSec) * 1_000_000);
+      const ok = await feedAudioBufferToEncoder(
+        encoder,
+        buf,
+        baseUs,
+        () => encodeError,
+        shouldCancel
+      );
+      buf = null;
+      if (!ok) return null;
     }
 
+    if (!hasAnyAudio) return null;
     await encoder.flush();
     if (encodeError || chunks.length === 0) return null;
-    return chunks;
+    return { chunks, sampleRate: chosenSr, channels: 2 };
   } catch (err) {
     if (err instanceof Error && err.message === 'EXPORT_CANCELLED') throw err;
     return null;
   } finally {
+    sharedDecodedCache.clear();
     try {
       if (encoder.state !== 'closed') encoder.close();
     } catch {
@@ -616,79 +724,182 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
   };
 
   try {
-    // Mix audio once for both WebCodecs MP4 and MediaRecorder (WebM / MP4)
-    let audioBuffer: AudioBuffer | null = null;
-    if (opts.includeAudio) {
-      audioBuffer = await renderAudioMixOffline(
-        opts.clips,
-        assetMap,
-        opts.trackSettings,
-        startSec,
-        startSec + duration,
-        48000
-      );
+    const memProfile = getEditorMemoryProfile();
+    const safeSampleRate = getSafeOfflineSampleRate(duration, memProfile);
+    const estimatedBytes = estimateExportBytes(duration, opts.bitrateMbps, opts.includeAudio);
+    let useFragmented = shouldUseFragmentedStream(estimatedBytes, memProfile);
+
+    // Optional direct-to-disk streaming via File System Access API (bypasses JS heap limits)
+    let diskWritable: FileSystemWritableFileStream | null = null;
+    if (opts.format === 'mp4' && opts.streamToDisk && supportsDirectDiskExport()) {
+      try {
+        const picker = (
+          window as Window & {
+            showSaveFilePicker?: (options?: {
+              suggestedName?: string;
+              types?: Array<{ description: string; accept: Record<string, string[]> }>;
+            }) => Promise<FileSystemFileHandle>;
+          }
+        ).showSaveFilePicker;
+        if (picker) {
+          const handle = await picker({
+            suggestedName: opts.suggestedFileName || 'video.mp4',
+            types: [{ description: 'Vídeo MP4', accept: { 'video/mp4': ['.mp4'] } }],
+          });
+          diskWritable = await handle.createWritable();
+          useFragmented = true;
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          throw new Error('EXPORT_CANCELLED');
+        }
+        // In cross-origin iframes or restricted contexts, fall back smoothly to in-memory stream
+        diskWritable = null;
+      }
     }
+
+    const hasPotentialAudio =
+      opts.includeAudio &&
+      opts.clips.some(
+        (c) =>
+          (c.track === 'audio' || c.kind === 'audio' || c.kind === 'video') &&
+          !c.muted &&
+          isTrackAudible(c.track, opts.trackSettings) &&
+          c.start + c.duration > startSec &&
+          c.start < startSec + duration
+      );
 
     // 1) WebCodecs H.264 (+ AAC audio) real MP4 muxing via mp4-muxer
     if (opts.format === 'mp4') {
       const h264Config = await pickH264Config(w, h, bitrate, opts.fps);
       if (h264Config) {
         let canUseWebCodecs = true;
-        let encodedAudioChunks: Array<{
-          chunk: EncodedAudioChunk;
-          meta?: EncodedAudioChunkMetadata;
-        }> | null = null;
-        let aacSampleRate = audioBuffer?.sampleRate ?? 48000;
-        let aacChannels = audioBuffer?.numberOfChannels ?? 2;
+        let encodedAudio: {
+          chunks: Array<EncodedAudioEntry | undefined>;
+          sampleRate: number;
+          channels: number;
+        } | null = null;
 
-        if (audioBuffer) {
-          opts.onProgress({
-            percent: 4,
-            frame: 0,
-            totalFrames,
-            stage: 'Codificando faixa de áudio AAC…',
-          });
+        // Streaming audio config used when `useFragmented` is true (constant O(1) RAM!)
+        let streamAudioCfg: { config: AudioEncoderConfig; sampleRate: number } | null = null;
 
-          let aacConfig = await pickAacConfig(audioBuffer.sampleRate, audioBuffer.numberOfChannels);
-          if (!aacConfig && audioBuffer.sampleRate !== 44100) {
-            const altAudio = await renderAudioMixOffline(
+        if (hasPotentialAudio) {
+          if (useFragmented) {
+            const srCandidates = Array.from(
+              new Set([safeSampleRate, 48000, 44100, 32000, 24000])
+            ).filter((sr) => sr <= safeSampleRate || sr === 44100);
+            for (const sr of srCandidates) {
+              const cfg = await pickAacConfig(sr, 2);
+              if (cfg) {
+                streamAudioCfg = { config: cfg, sampleRate: sr };
+                break;
+              }
+            }
+            if (!streamAudioCfg) {
+              const hasSynthOrAudioClip = opts.clips.some(
+                (c) =>
+                  (c.track === 'audio' || c.kind === 'audio') &&
+                  !c.muted &&
+                  isTrackAudible(c.track, opts.trackSettings) &&
+                  c.start + c.duration > startSec &&
+                  c.start < startSec + duration
+              );
+              if (hasSynthOrAudioClip) {
+                canUseWebCodecs = false;
+              }
+            }
+          } else {
+            opts.onProgress({
+              percent: 3,
+              frame: 0,
+              totalFrames,
+              stage:
+                duration > memProfile.audioWindowSec
+                  ? 'Mixando e codificando áudio AAC em blocos…'
+                  : 'Codificando faixa de áudio AAC…',
+            });
+
+            encodedAudio = await renderAndEncodeAudioWindowed(
               opts.clips,
               assetMap,
               opts.trackSettings,
               startSec,
               startSec + duration,
-              44100
+              memProfile.audioWindowSec,
+              safeSampleRate,
+              opts.shouldCancel,
+              (wIdx, totalW) => {
+                if (totalW > 1) {
+                  opts.onProgress({
+                    percent: 2 + Math.round((wIdx / totalW) * 6),
+                    frame: 0,
+                    totalFrames,
+                    stage: `Mixando áudio AAC · Bloco ${wIdx}/${totalW}`,
+                  });
+                }
+              }
             );
-            if (altAudio) {
-              const altConfig = await pickAacConfig(altAudio.sampleRate, altAudio.numberOfChannels);
-              if (altConfig) {
-                audioBuffer = altAudio;
-                aacConfig = altConfig;
-                aacSampleRate = altAudio.sampleRate;
-                aacChannels = altAudio.numberOfChannels;
+
+            // If timeline genuinely contains audio (synth or file) but AAC failed in this browser,
+            // fall back to MediaRecorder (with live Opus/AAC audio) rather than exporting muted!
+            if (!encodedAudio) {
+              const hasSynthOrAudioClip = opts.clips.some(
+                (c) =>
+                  (c.track === 'audio' || c.kind === 'audio') &&
+                  !c.muted &&
+                  isTrackAudible(c.track, opts.trackSettings) &&
+                  c.start + c.duration > startSec &&
+                  c.start < startSec + duration
+              );
+              if (hasSynthOrAudioClip) {
+                canUseWebCodecs = false;
               }
             }
-          }
-
-          if (aacConfig && audioBuffer) {
-            encodedAudioChunks = await encodeAudioBufferToAac(
-              audioBuffer,
-              aacConfig,
-              opts.shouldCancel
-            );
-          }
-
-          // If the project has real audio but AAC encoding failed in this browser,
-          // automatically fall back to MediaRecorder (with live Opus/AAC audio) so the file is NOT muted!
-          if (!encodedAudioChunks || encodedAudioChunks.length === 0) {
-            canUseWebCodecs = false;
           }
         }
 
         if (canUseWebCodecs) {
+          let diskBytesWritten = 0;
+          let diskWriteChain: Promise<void> = Promise.resolve();
+          let diskWriteError: Error | null = null;
+          let finalizedDisk = false;
+
           try {
-            const target = new ArrayBufferTarget();
-            const hasAudioTrack = Boolean(encodedAudioChunks && encodedAudioChunks.length > 0);
+            const streamParts: BlobPart[] = [];
+            const arrayTarget = useFragmented ? null : new ArrayBufferTarget();
+            const streamTarget = useFragmented
+              ? new StreamTarget({
+                  chunked: true,
+                  chunkSize: 4 * 1024 * 1024,
+                  onData: (data, position) => {
+                    const copy = new Uint8Array(data);
+                    if (diskWritable) {
+                      diskBytesWritten = Math.max(diskBytesWritten, position + copy.byteLength);
+                      const writer = diskWritable;
+                      diskWriteChain = diskWriteChain
+                        .then(() =>
+                          writer.write({ type: 'write', position, data: copy })
+                        )
+                        .catch((err) => {
+                          diskWriteError = err instanceof Error ? err : new Error(String(err));
+                        });
+                    } else {
+                      streamParts.push(copy);
+                    }
+                  },
+                })
+              : null;
+            const target = streamTarget ?? arrayTarget!;
+
+            const useStreamingAudio = Boolean(useFragmented && streamAudioCfg);
+            const hasAudioTrack = useStreamingAudio
+              ? true
+              : Boolean(encodedAudio && encodedAudio.chunks.length > 0);
+            const audioSampleRate = useStreamingAudio
+              ? streamAudioCfg!.sampleRate
+              : (encodedAudio?.sampleRate ?? safeSampleRate);
+            const audioChannels = useStreamingAudio ? 2 : (encodedAudio?.channels ?? 2);
+
             const muxer = new Muxer({
               target,
               video: {
@@ -701,14 +912,77 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
                 ? {
                     audio: {
                       codec: 'aac',
-                      numberOfChannels: aacChannels,
-                      sampleRate: aacSampleRate,
+                      numberOfChannels: audioChannels,
+                      sampleRate: audioSampleRate,
                     },
                   }
                 : {}),
               firstTimestampBehavior: 'offset',
-              fastStart: 'in-memory',
+              fastStart: useFragmented ? 'fragmented' : 'in-memory',
             });
+
+            // Lazily-fed AudioEncoder queue for O(1)-RAM multi-hour fragmented exports
+            const streamAudioQueue: EncodedAudioEntry[] = [];
+            const streamDecodedCache = new Map<string, AudioBuffer | null>();
+            let streamAudioError: Error | null = null;
+            let streamAudioEncoder: AudioEncoder | null = null;
+            let nextAudioWindowStart = startSec;
+            const endSec = startSec + duration;
+            const windowSec = Math.max(30, memProfile.audioWindowSec);
+
+            if (useStreamingAudio && streamAudioCfg) {
+              streamAudioEncoder = new AudioEncoder({
+                output: (chunk, meta) => {
+                  streamAudioQueue.push({ chunk, meta });
+                },
+                error: (err) => {
+                  streamAudioError = err instanceof Error ? err : new Error(String(err));
+                },
+              });
+              streamAudioEncoder.configure(streamAudioCfg.config);
+            }
+
+            const pumpAudioWindow = async (): Promise<void> => {
+              if (!streamAudioEncoder || !streamAudioCfg || streamAudioError) return;
+              if (nextAudioWindowStart >= endSec) return;
+              const wStart = nextAudioWindowStart;
+              const wEnd = Math.min(endSec, wStart + windowSec);
+              nextAudioWindowStart = wEnd;
+              const wDur = wEnd - wStart;
+              if (wDur <= 0.01) return;
+
+              let buf = await renderAudioMixOffline(
+                opts.clips,
+                assetMap,
+                opts.trackSettings,
+                wStart,
+                wEnd,
+                streamAudioCfg.sampleRate,
+                streamDecodedCache
+              );
+              if (!buf) {
+                const OfflineCtx =
+                  window.OfflineAudioContext ||
+                  (window as unknown as { webkitOfflineAudioContext?: typeof OfflineAudioContext })
+                    .webkitOfflineAudioContext;
+                if (!OfflineCtx) return;
+                const silentSamples = Math.max(1, Math.ceil(wDur * streamAudioCfg.sampleRate));
+                buf = new OfflineCtx(
+                  2,
+                  silentSamples,
+                  streamAudioCfg.sampleRate
+                ).createBuffer(2, silentSamples, streamAudioCfg.sampleRate);
+              }
+              const baseUs = Math.round((wStart - startSec) * 1_000_000);
+              await feedAudioBufferToEncoder(
+                streamAudioEncoder,
+                buf,
+                baseUs,
+                () => streamAudioError,
+                opts.shouldCancel
+              );
+              buf = null;
+            };
 
             let videoEncoderError: Error | null = null;
             let videoChunksWritten = 0;
@@ -724,21 +998,33 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
 
             videoEncoder.configure(h264Config);
             const keyframeEvery = Math.max(1, opts.fps * 2);
+            let audioIdx = 0;
 
             try {
               for (let i = 0; i < totalFrames; i++) {
                 if (opts.shouldCancel()) {
                   throw new Error('EXPORT_CANCELLED');
                 }
-                if (videoEncoderError) {
-                  throw videoEncoderError;
+                if (videoEncoderError) throw videoEncoderError;
+                if (diskWriteError) throw diskWriteError;
+
+                const t = Math.min(endSec - 0.0005, startSec + i / opts.fps);
+                const ts = Math.round((i * 1_000_000) / opts.fps);
+
+                // Lazily mix & encode the next audio window just ahead of the current video frame
+                if (
+                  useStreamingAudio &&
+                  streamAudioEncoder &&
+                  !streamAudioError &&
+                  nextAudioWindowStart < endSec &&
+                  t + 3 >= nextAudioWindowStart
+                ) {
+                  await pumpAudioWindow();
                 }
 
-                const t = Math.min(startSec + duration - 0.0005, startSec + i / opts.fps);
                 await syncExportVideosForTime(visibleClips, exportVideos, t);
                 renderFrameToCanvas(ctx, w, h, visibleClips, opts.bgColor, t, mediaCtx);
 
-                const ts = Math.round((i * 1_000_000) / opts.fps);
                 const dur = Math.max(1, Math.round(((i + 1) * 1_000_000) / opts.fps) - ts);
                 const frame = new VideoFrame(off, {
                   timestamp: ts,
@@ -747,10 +1033,39 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
                 videoEncoder.encode(frame, { keyFrame: i % keyframeEvery === 0 });
                 frame.close();
 
+                if (useStreamingAudio && streamAudioQueue.length > 0) {
+                  let consumed = 0;
+                  while (
+                    consumed < streamAudioQueue.length &&
+                    streamAudioQueue[consumed].chunk.timestamp <= ts
+                  ) {
+                    muxer.addAudioChunk(
+                      streamAudioQueue[consumed].chunk,
+                      streamAudioQueue[consumed].meta
+                    );
+                    consumed += 1;
+                  }
+                  if (consumed > 0) {
+                    streamAudioQueue.splice(0, consumed);
+                  }
+                } else if (useFragmented && !useStreamingAudio && hasAudioTrack && encodedAudio) {
+                  while (audioIdx < encodedAudio.chunks.length) {
+                    const entry = encodedAudio.chunks[audioIdx];
+                    if (!entry || entry.chunk.timestamp > ts) break;
+                    muxer.addAudioChunk(entry.chunk, entry.meta);
+                    encodedAudio.chunks[audioIdx] = undefined;
+                    audioIdx += 1;
+                  }
+                }
+
                 if (videoEncoder.encodeQueueSize > 6) {
                   await new Promise<void>((resolve) => {
                     const check = () => {
-                      if (videoEncoder.encodeQueueSize <= 2 || videoEncoderError || opts.shouldCancel()) {
+                      if (
+                        videoEncoder.encodeQueueSize <= 2 ||
+                        videoEncoderError ||
+                        opts.shouldCancel()
+                      ) {
                         resolve();
                       } else {
                         window.setTimeout(check, 8);
@@ -760,12 +1075,22 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
                   });
                 }
 
-                const pct = 6 + Math.round(((i + 1) / totalFrames) * 86);
+                // Periodically flush pending disk writes so queued buffers stay minimal
+                if (diskWritable && i % 60 === 0) {
+                  await diskWriteChain;
+                  if (diskWriteError) throw diskWriteError;
+                }
+
+                const pct = 8 + Math.round(((i + 1) / totalFrames) * 85);
                 opts.onProgress({
                   percent: pct,
                   frame: i + 1,
                   totalFrames,
-                  stage: `Codificando MP4 (H.264) · Frame ${i + 1}/${totalFrames}`,
+                  stage: diskWritable
+                    ? `Gravando no disco (MP4) · Frame ${i + 1}/${totalFrames}`
+                    : useFragmented
+                      ? `MP4 Stream · Frame ${i + 1}/${totalFrames}`
+                      : `Codificando MP4 (H.264) · Frame ${i + 1}/${totalFrames}`,
                 });
 
                 if (i % 4 === 0) {
@@ -786,20 +1111,79 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
               }
             }
 
-            if (hasAudioTrack && encodedAudioChunks) {
+            if (useStreamingAudio && streamAudioEncoder) {
               opts.onProgress({
-                percent: 95,
+                percent: 96,
+                frame: totalFrames,
+                totalFrames,
+                stage: 'Finalizando faixa de áudio AAC e arquivo MP4…',
+              });
+              try {
+                while (nextAudioWindowStart < endSec && !streamAudioError) {
+                  await pumpAudioWindow();
+                }
+                if (streamAudioEncoder.state !== 'closed') {
+                  await streamAudioEncoder.flush();
+                }
+                for (const item of streamAudioQueue) {
+                  muxer.addAudioChunk(item.chunk, item.meta);
+                }
+                streamAudioQueue.length = 0;
+              } finally {
+                streamDecodedCache.clear();
+                try {
+                  if (streamAudioEncoder.state !== 'closed') streamAudioEncoder.close();
+                } catch {
+                  // ignore
+                }
+              }
+            } else if (hasAudioTrack && encodedAudio) {
+              opts.onProgress({
+                percent: 96,
                 frame: totalFrames,
                 totalFrames,
                 stage: 'Muxando áudio AAC e finalizando MP4…',
               });
-              for (const item of encodedAudioChunks) {
-                muxer.addAudioChunk(item.chunk, item.meta);
+              for (; audioIdx < encodedAudio.chunks.length; audioIdx++) {
+                const entry = encodedAudio.chunks[audioIdx];
+                if (entry) {
+                  muxer.addAudioChunk(entry.chunk, entry.meta);
+                  encodedAudio.chunks[audioIdx] = undefined;
+                }
               }
             }
 
             muxer.finalize();
-            const blob = new Blob([target.buffer], { type: 'video/mp4' });
+
+            if (diskWritable) {
+              await diskWriteChain;
+              if (diskWriteError) throw diskWriteError;
+              await diskWritable.close();
+              finalizedDisk = true;
+              opts.onProgress({
+                percent: 100,
+                frame: totalFrames,
+                totalFrames,
+                stage: 'MP4 gravado diretamente no disco!',
+              });
+              return {
+                blob: new Blob([], { type: 'video/mp4' }),
+                url: '',
+                mimeType: 'video/mp4',
+                ext: 'mp4',
+                encoderLabel: hasAudioTrack
+                  ? 'WebCodecs H.264 + AAC · Stream Direto no Disco (.mp4)'
+                  : 'WebCodecs H.264 · Stream Direto no Disco (.mp4)',
+                sizeBytes: diskBytesWritten,
+                savedToDisk: true,
+              };
+            }
+
+            const blob = useFragmented
+              ? new Blob(streamParts, { type: 'video/mp4' })
+              : new Blob([arrayTarget!.buffer], { type: 'video/mp4' });
+            streamParts.length = 0;
+
             if (blob.size > 0) {
               const url = URL.createObjectURL(blob);
               opts.onProgress({
@@ -808,18 +1192,27 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
                 totalFrames,
                 stage: 'MP4 pronto!',
               });
+              const modeSuffix = useFragmented ? ' · Stream fMP4' : '';
               return {
                 blob,
                 url,
                 mimeType: 'video/mp4',
                 ext: 'mp4',
                 encoderLabel: hasAudioTrack
-                  ? 'WebCodecs H.264 + AAC (.mp4)'
-                  : 'WebCodecs H.264 (.mp4 · sem áudio na timeline)',
+                  ? `WebCodecs H.264 + AAC${modeSuffix} (.mp4)`
+                  : `WebCodecs H.264${modeSuffix} (.mp4 · sem áudio na timeline)`,
                 sizeBytes: blob.size,
               };
             }
           } catch (err) {
+            if (diskWritable && !finalizedDisk) {
+              try {
+                await diskWritable.abort();
+              } catch {
+                // ignore abort error
+              }
+              diskWritable = null;
+            }
             if (err instanceof Error && err.message === 'EXPORT_CANCELLED') throw err;
             // Fall through to MediaRecorder fallback so user still gets a playable video with audio
           }
@@ -828,6 +1221,17 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
     }
 
     // 2) MediaRecorder path (WebM VP9/VP8 + Opus, or native MP4 + AAC) with synced audio & frame capture
+    let audioBuffer: AudioBuffer | null = null;
+    if (hasPotentialAudio) {
+      audioBuffer = await renderAudioMixOffline(
+        opts.clips,
+        assetMap,
+        opts.trackSettings,
+        startSec,
+        startSec + duration,
+        safeSampleRate
+      );
+    }
     const hasAudio = Boolean(audioBuffer);
     const { mimeType, ext } = pickMediaRecorderMime(opts.format, hasAudio);
 

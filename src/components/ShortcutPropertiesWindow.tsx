@@ -134,6 +134,7 @@ const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
   sourcegame: 'Source Engine (Half-Life 2 Arena)',
   alphaPlayerV1: 'Alpha Player V1 (Editor de Vídeo)',
   dictionary: 'Dicionário da Língua Portuguesa',
+  cad: 'CAD Studio (DWG / DXF)',
 };
 
 function renderLargeIcon(kind: DesktopShortcutDef['icon']) {

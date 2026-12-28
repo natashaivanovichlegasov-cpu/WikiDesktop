@@ -64,6 +64,19 @@ import {
   type TemplateCategoryId,
 } from '../lib/alphaPlayerV1/templates';
 import {
+  formatCapacityLabel,
+  formatRamLabel,
+  formatRulerTime,
+  getEditorMemoryProfile,
+  getSafeMaxZoom,
+  MAX_TIMELINE_WIDTH_PX,
+  parseTimecodeToSeconds,
+  pickRulerStep,
+  sliderToZoom,
+  TIMELINE_MIN_PX_PER_SEC,
+  zoomToSlider,
+} from '../lib/alphaPlayerV1/memory';
+import {
   ASPECT_RATIOS,
   BLEND_MODE_LABELS,
   DEFAULT_ADJUSTMENTS,
@@ -215,6 +228,9 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
   const [exportBitrate, setExportBitrate] = useState<number>(6);
   const [exportLoopOnly, setExportLoopOnly] = useState(false);
   const [exportIncludeAudio, setExportIncludeAudio] = useState(true);
+  const [exportStreamToDisk, setExportStreamToDisk] = useState(true);
+  const [jumpOpen, setJumpOpen] = useState(false);
+  const [jumpValue, setJumpValue] = useState('');
   const [exporting, setExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
   const [exportStage, setExportStage] = useState('Preparando…');
@@ -261,14 +277,78 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
     typeof project.loopEnd === 'number' &&
     project.loopEnd > project.loopStart + 0.2;
 
+  const [memoryProfile, setMemoryProfile] = useState(() => getEditorMemoryProfile());
+  const maxUndoSteps = memoryProfile.maxUndoSteps;
+  const [timelineViewport, setTimelineViewport] = useState<{ scrollLeft: number; width: number }>({
+    scrollLeft: 0,
+    width: 1000,
+  });
+
+  // Live heap monitoring: refresh profile periodically & prune undo stack automatically under pressure
+  useEffect(() => {
+    const refresh = () => {
+      const next = getEditorMemoryProfile();
+      setMemoryProfile(next);
+      if (next.pressure !== 'normal' && historyRef.current.length > next.maxUndoSteps) {
+        const trimmed = historyRef.current.slice(-next.maxUndoSteps);
+        historyRef.current = trimmed;
+        setHistory(trimmed);
+      }
+      if (next.pressure === 'critical' && futureRef.current.length > 5) {
+        const trimmedF = futureRef.current.slice(0, 5);
+        futureRef.current = trimmedF;
+        setFuture(trimmedF);
+      }
+    };
+    const id = window.setInterval(refresh, 10_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    if (exportOpen) {
+      setMemoryProfile(getEditorMemoryProfile());
+    }
+  }, [exportOpen]);
+
   const totalDuration = useMemo(() => {
     const maxEnd = project.clips.reduce((acc, c) => Math.max(acc, c.start + c.duration), 0);
     return Math.max(5, Math.ceil(maxEnd * 10) / 10);
   }, [project.clips]);
 
+  const safeMaxZoom = useMemo(() => getSafeMaxZoom(totalDuration), [totalDuration]);
+  const effectivePxPerSec = useMemo(
+    () => Math.max(TIMELINE_MIN_PX_PER_SEC, Math.min(safeMaxZoom, pxPerSec)),
+    [pxPerSec, safeMaxZoom]
+  );
+
   const timelineWidth = useMemo(() => {
-    return Math.max(920, Math.ceil((totalDuration + 8) * pxPerSec));
-  }, [totalDuration, pxPerSec]);
+    return Math.min(MAX_TIMELINE_WIDTH_PX, Math.max(920, Math.ceil((totalDuration + 8) * effectivePxPerSec)));
+  }, [totalDuration, effectivePxPerSec]);
+
+  useEffect(() => {
+    const el = timelineScrollRef.current;
+    if (!el) return;
+    let raf = 0;
+    const sync = () => {
+      if (raf) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = 0;
+        setTimelineViewport({
+          scrollLeft: el.scrollLeft,
+          width: el.clientWidth || 1000,
+        });
+      });
+    };
+    sync();
+    el.addEventListener('scroll', sync, { passive: true });
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(sync) : null;
+    ro?.observe(el);
+    return () => {
+      if (raf) window.cancelAnimationFrame(raf);
+      el.removeEventListener('scroll', sync);
+      ro?.disconnect();
+    };
+  }, []);
 
   const selectedClip = useMemo(
     () => project.clips.find((c) => c.id === selectedClipId) ?? null,
@@ -391,7 +471,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
         clips: nextClips,
         updatedAt: Date.now(),
       };
-      const nextHistory = [...historyRef.current.slice(-39), prevClips];
+      const nextHistory = [...historyRef.current.slice(-(maxUndoSteps - 1)), prevClips];
       projectRef.current = nextProject;
       historyRef.current = nextHistory;
       futureRef.current = [];
@@ -400,7 +480,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
       setFuture([]);
       onDirtyChange?.(true);
     },
-    [onDirtyChange]
+    [maxUndoSteps, onDirtyChange]
   );
 
   const updateClipLive = useCallback((id: string, patch: Partial<ClipItem>) => {
@@ -417,7 +497,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
     const previous = curHistory[curHistory.length - 1];
     const nextHistory = curHistory.slice(0, -1);
     const prevProject = projectRef.current;
-    const nextFuture = [prevProject.clips, ...futureRef.current.slice(0, 39)];
+    const nextFuture = [prevProject.clips, ...futureRef.current.slice(0, maxUndoSteps - 1)];
     const nextProject: AlphaPlayerProject = {
       ...prevProject,
       clips: previous,
@@ -430,7 +510,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
     setFuture(nextFuture);
     setProject(nextProject);
     onDirtyChange?.(true);
-  }, [onDirtyChange]);
+  }, [maxUndoSteps, onDirtyChange]);
 
   const handleRedo = useCallback(() => {
     const curFuture = futureRef.current;
@@ -438,7 +518,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
     const next = curFuture[0];
     const nextFuture = curFuture.slice(1);
     const prevProject = projectRef.current;
-    const nextHistory = [...historyRef.current.slice(-39), prevProject.clips];
+    const nextHistory = [...historyRef.current.slice(-(maxUndoSteps - 1)), prevProject.clips];
     const nextProject: AlphaPlayerProject = {
       ...prevProject,
       clips: next,
@@ -451,7 +531,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
     setHistory(nextHistory);
     setProject(nextProject);
     onDirtyChange?.(true);
-  }, [onDirtyChange]);
+  }, [maxUndoSteps, onDirtyChange]);
 
   const handleSave = useCallback(() => {
     saveProject(projectRef.current);
@@ -967,6 +1047,10 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
       } else if ((e.ctrlKey || e.metaKey) && lower === 's') {
         e.preventDefault();
         handleSave();
+      } else if ((e.ctrlKey || e.metaKey) && lower === 'g') {
+        e.preventDefault();
+        setJumpValue(formatRulerTime(playheadRef.current));
+        setJumpOpen(true);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -991,7 +1075,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
     const onMove = (e: PointerEvent) => {
       const st = dragStateRef.current;
       if (st) {
-        const dtSec = (e.clientX - st.startX) / pxPerSec;
+        const dtSec = (e.clientX - st.startX) / effectivePxPerSec;
         const clip = projectRef.current.clips.find((c) => c.id === st.clipId);
         if (!clip) return;
         const ts = projectRef.current.trackSettings ?? DEFAULT_TRACK_SETTINGS;
@@ -1052,7 +1136,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
       if (scrubbingRef.current && timelineScrollRef.current) {
         const rect = timelineScrollRef.current.getBoundingClientRect();
         const x = e.clientX - rect.left + timelineScrollRef.current.scrollLeft - 152;
-        const sec = Math.max(0, Math.min(totalDuration + 4, x / pxPerSec));
+        const sec = Math.max(0, Math.min(totalDuration + 4, x / effectivePxPerSec));
         setPlayhead(sec);
       }
     };
@@ -1068,7 +1152,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
     };
-  }, [pxPerSec, rippleEnabled, snapEnabled, totalDuration, updateClipLive]);
+  }, [effectivePxPerSec, rippleEnabled, snapEnabled, totalDuration, updateClipLive]);
 
   // Register uploaded files into media library
   const ingestFiles = useCallback(
@@ -1330,7 +1414,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
       setIsPlaying(false);
       const nextClips = tpl.build();
       const prevProject = projectRef.current;
-      const nextHistory = [...historyRef.current.slice(-39), prevProject.clips];
+      const nextHistory = [...historyRef.current.slice(-(maxUndoSteps - 1)), prevProject.clips];
       const nextProject: AlphaPlayerProject = {
         ...prevProject,
         name: tpl.name,
@@ -1349,7 +1433,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
       onDirtyChange?.(true);
       notifyStatus(`Modelo "${tpl.name}" carregado`);
     },
-    [notifyStatus, onDirtyChange]
+    [maxUndoSteps, notifyStatus, onDirtyChange]
   );
 
   const applyTransitionToSelected = useCallback(
@@ -1549,6 +1633,8 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
         images: imageCacheRef.current,
         videos: videoCacheRef.current,
         trackSettings: cur.trackSettings ?? DEFAULT_TRACK_SETTINGS,
+        streamToDisk: exportStreamToDisk,
+        suggestedFileName: `${(cur.name || 'video').replace(/[^a-zA-Z0-9_-]+/g, '_')}.mp4`,
         onProgress: ({ percent, stage }) => {
           setExportProgress(percent);
           setExportStage(stage);
@@ -1558,7 +1644,11 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
 
       setExportResult(res);
       setExporting(false);
-      notifyStatus(`Vídeo exportado em .${res.ext.toUpperCase()}`);
+      notifyStatus(
+        res.savedToDisk
+          ? 'MP4 gravado diretamente no disco!'
+          : `Vídeo exportado em .${res.ext.toUpperCase()}`
+      );
     } catch (err) {
       if (err instanceof Error && err.message === 'EXPORT_CANCELLED') {
         setExporting(false);
@@ -1576,6 +1666,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
     exportIncludeAudio,
     exportLoopOnly,
     exportRes,
+    exportStreamToDisk,
     notifyStatus,
     totalDuration,
   ]);
@@ -1586,7 +1677,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
     if (!scroller) return;
     const rect = scroller.getBoundingClientRect();
     const x = e.clientX - rect.left + scroller.scrollLeft - 152;
-    setPlayhead(Math.max(0, Math.min(totalDuration + 4, x / pxPerSec)));
+    setPlayhead(Math.max(0, Math.min(totalDuration + 4, x / effectivePxPerSec)));
   };
 
   const handleNewProject = () => {
@@ -1602,12 +1693,18 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
   };
 
   const tickMarks = useMemo(() => {
-    const step = pxPerSec < 36 ? 5 : pxPerSec < 75 ? 2 : 1;
+    const step = pickRulerStep(effectivePxPerSec);
     const maxSec = Math.ceil(totalDuration + 8);
+    const visibleStart = Math.max(0, (timelineViewport.scrollLeft - 320) / effectivePxPerSec);
+    const visibleEnd = Math.min(
+      maxSec,
+      (timelineViewport.scrollLeft + timelineViewport.width + 320) / effectivePxPerSec
+    );
+    const firstTick = Math.max(0, Math.floor(visibleStart / step) * step);
     const out: number[] = [];
-    for (let s = 0; s <= maxSec; s += step) out.push(s);
+    for (let s = firstTick; s <= visibleEnd; s += step) out.push(s);
     return out;
-  }, [pxPerSec, totalDuration]);
+  }, [effectivePxPerSec, timelineViewport.scrollLeft, timelineViewport.width, totalDuration]);
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[#14151b] text-[#f1f2f6] select-none">
@@ -2349,9 +2446,51 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
           {/* Playback Transport Strip (SMPTE + J/K/L Shuttle + Live Stereo VU Meter) */}
           <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-t border-[#262834] bg-[#16171f] px-3">
             <div className="flex items-center gap-2 font-mono text-[11px] tabular-nums text-[#cfd2df]">
-              <span title="Timecode SMPTE (HH:MM:SS;FF)" className="text-white">
-                {formatTimecodeSMPTE(playhead, project.fps || 30)}
-              </span>
+              {jumpOpen ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const parsed = parseTimecodeToSeconds(jumpValue, project.fps || 30);
+                    if (parsed !== null) {
+                      const target = Math.max(0, Math.min(totalDuration, parsed));
+                      setPlayhead(target);
+                      if (timelineScrollRef.current) {
+                        timelineScrollRef.current.scrollLeft = Math.max(
+                          0,
+                          target * effectivePxPerSec - timelineViewport.width * 0.35
+                        );
+                      }
+                    }
+                    setJumpOpen(false);
+                  }}
+                  className="flex items-center gap-1"
+                >
+                  <input
+                    autoFocus
+                    type="text"
+                    value={jumpValue}
+                    onChange={(e) => setJumpValue(e.target.value)}
+                    onBlur={() => setJumpOpen(false)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setJumpOpen(false);
+                    }}
+                    placeholder="H:MM:SS"
+                    className="w-24 rounded border border-[#7c5cff] bg-[#101118] px-1.5 py-0.5 font-mono text-[11px] text-white outline-none"
+                  />
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setJumpValue(formatRulerTime(playhead));
+                    setJumpOpen(true);
+                  }}
+                  title="Timecode SMPTE (HH:MM:SS;FF) — clique ou Ctrl+G para ir a um tempo"
+                  className="rounded px-1 text-white hover:bg-[#252734]"
+                >
+                  {formatTimecodeSMPTE(playhead, project.fps || 30)}
+                </button>
+              )}
               <span className="hidden text-[#6c7082] md:inline">/</span>
               <span className="hidden text-[#8e92a6] md:inline">
                 {formatTimecodeSMPTE(totalDuration, project.fps || 30)}
@@ -2377,8 +2516,8 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setPlayhead((p) => Math.max(0, p - 5))}
-                title="Voltar 5s"
+                onClick={(e) => setPlayhead((p) => Math.max(0, p - (e.shiftKey ? 30 : 5)))}
+                title="Voltar 5s (Shift: 30s)"
                 className="rounded p-1.5 text-[#c8cbd8] hover:bg-[#252734] hover:text-white"
               >
                 <SkipBack className="h-3.5 w-3.5" />
@@ -2401,8 +2540,8 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setPlayhead((p) => Math.min(totalDuration, p + 5))}
-                title="Avançar 5s"
+                onClick={(e) => setPlayhead((p) => Math.min(totalDuration, p + (e.shiftKey ? 30 : 5)))}
+                title="Avançar 5s (Shift: 30s)"
                 className="rounded p-1.5 text-[#c8cbd8] hover:bg-[#252734] hover:text-white"
               >
                 <SkipForward className="h-3.5 w-3.5" />
@@ -2986,18 +3125,48 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
           </div>
 
           <div className="flex shrink-0 items-center gap-2 text-[11px] text-[#9ea3b5]">
+            <span
+              className={`hidden font-mono text-[10px] md:inline ${
+                memoryProfile.pressure === 'critical'
+                  ? 'text-[#fca5a5]'
+                  : memoryProfile.pressure === 'elevated'
+                    ? 'text-[#fbbf24]'
+                    : 'text-[#8e92a6]'
+              }`}
+              title={`Memória detectada: ${formatRamLabel(memoryProfile)}${
+                memoryProfile.heapUsageRatio !== null
+                  ? ` · Heap ${Math.round(memoryProfile.heapUsageRatio * 100)}%`
+                  : ''
+              } · Histórico: ${memoryProfile.maxUndoSteps} ações${
+                memoryProfile.supportsDiskStream ? ' · Stream em disco disponível' : ''
+              }`}
+            >
+              Até ~{formatCapacityLabel(memoryProfile.maxRecommendedMinutes)} ({formatRamLabel(memoryProfile)})
+              {memoryProfile.heapUsageRatio !== null
+                ? ` · ${Math.round(memoryProfile.heapUsageRatio * 100)}%`
+                : ''}
+            </span>
             <span className="hidden sm:inline">Zoom</span>
             <input
               type="range"
-              min={24}
-              max={160}
-              value={pxPerSec}
-              onChange={(e) => setPxPerSec(Number(e.target.value))}
+              min={0}
+              max={100}
+              value={zoomToSlider(effectivePxPerSec, TIMELINE_MIN_PX_PER_SEC, safeMaxZoom)}
+              onChange={(e) =>
+                setPxPerSec(sliderToZoom(Number(e.target.value), TIMELINE_MIN_PX_PER_SEC, safeMaxZoom))
+              }
+              title={`Zoom da linha do tempo (${effectivePxPerSec.toFixed(effectivePxPerSec < 4 ? 2 : 0)} px/s)`}
               className="w-20 accent-[#7c5cff]"
             />
             <button
               type="button"
-              onClick={() => setPxPerSec(64)}
+              onClick={() => {
+                const availW = Math.max(320, (timelineScrollRef.current?.clientWidth || 1000) - 180);
+                const fit = availW / Math.max(5, totalDuration + 4);
+                setPxPerSec(
+                  Math.max(TIMELINE_MIN_PX_PER_SEC, Math.min(safeMaxZoom, Number(fit.toFixed(2))))
+                );
+              }}
               className="rounded px-1.5 py-0.5 text-[11px] text-[#d5d7e0] hover:bg-[#252734]"
             >
               Ajustar
@@ -3027,8 +3196,8 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                 {hasLoopRegion && project.loopStart != null && project.loopEnd != null && (
                   <div
                     style={{
-                      left: `${project.loopStart * pxPerSec}px`,
-                      width: `${Math.max(6, (project.loopEnd - project.loopStart) * pxPerSec)}px`,
+                      left: `${project.loopStart * effectivePxPerSec}px`,
+                      width: `${Math.max(6, (project.loopEnd - project.loopStart) * effectivePxPerSec)}px`,
                     }}
                     className="pointer-events-none absolute top-0 h-1.5 bg-[#f59e0b]/90"
                   />
@@ -3037,10 +3206,10 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                 {tickMarks.map((s) => (
                   <div
                     key={s}
-                    style={{ left: `${s * pxPerSec}px` }}
+                    style={{ left: `${s * effectivePxPerSec}px` }}
                     className="absolute top-0 flex h-full flex-col justify-end border-l border-[#303344] pb-0.5 pl-1 text-[9px] tabular-nums text-[#8e92a6]"
                   >
-                    <span>{formatTimecode(s).slice(0, 5)}</span>
+                    <span>{formatRulerTime(s)}</span>
                   </div>
                 ))}
 
@@ -3055,7 +3224,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                       e.preventDefault();
                       handleRemoveMarker(mk.id);
                     }}
-                    style={{ left: `${mk.time * pxPerSec}px` }}
+                    style={{ left: `${mk.time * effectivePxPerSec}px` }}
                     title={`${mk.label} (${formatTimecodeSMPTE(mk.time, project.fps || 30)}) · Clique: ir · Botão dir.: remover`}
                     className="absolute top-0.5 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded bg-[#f59e0b] px-1 py-[1px] text-[8px] font-bold text-black shadow hover:bg-[#fbbf24]"
                   >
@@ -3182,9 +3351,21 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                       }
                     }}
                   >
-                    {trackClips.map((clip) => {
+                    {trackClips
+                      .filter((clip) => {
+                        if (clip.id === selectedClipId) return true;
+                        const visStart = Math.max(
+                          0,
+                          (timelineViewport.scrollLeft - 360) / effectivePxPerSec
+                        );
+                        const visEnd =
+                          (timelineViewport.scrollLeft + timelineViewport.width + 360) /
+                          effectivePxPerSec;
+                        return clip.start + clip.duration >= visStart && clip.start <= visEnd;
+                      })
+                      .map((clip) => {
                       const selected = clip.id === selectedClipId;
-                      const widthPx = Math.max(20, clip.duration * pxPerSec);
+                      const widthPx = Math.max(20, clip.duration * effectivePxPerSec);
                       const hasVegasFx = Boolean(
                         clip.vegasFx &&
                           (clip.vegasFx.chromaKey.enabled ||
@@ -3200,7 +3381,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                         <div
                           key={clip.id}
                           style={{
-                            left: `${clip.start * pxPerSec}px`,
+                            left: `${clip.start * effectivePxPerSec}px`,
                             width: `${widthPx}px`,
                             backgroundColor: clip.color,
                           }}
@@ -3221,8 +3402,8 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                             ts.locked ? 'cursor-not-allowed' : 'cursor-grab active:cursor-grabbing'
                           } ${selected ? 'ring-2 ring-white z-10' : 'opacity-90 hover:opacity-100'}`}
                         >
-                          {/* Waveform preview for audio clips */}
-                          {clip.kind === 'audio' && clip.waveform && (
+                          {/* Waveform preview for audio clips (skipped when zoomed way out to keep DOM lean) */}
+                          {clip.kind === 'audio' && clip.waveform && widthPx >= 48 && (
                             <div className="pointer-events-none absolute inset-0 flex items-center gap-[2px] px-1 opacity-40">
                               {clip.waveform.map((amp, idx) => (
                                 <div
@@ -3238,7 +3419,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                           {clip.fadeIn > 0 && (
                             <svg
                               className="pointer-events-none absolute top-0 bottom-0 left-0 h-full opacity-40"
-                              style={{ width: `${Math.min(widthPx * 0.45, clip.fadeIn * pxPerSec)}px` }}
+                              style={{ width: `${Math.min(widthPx * 0.45, clip.fadeIn * effectivePxPerSec)}px` }}
                               viewBox="0 0 100 100"
                               preserveAspectRatio="none"
                             >
@@ -3248,7 +3429,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                           {clip.fadeOut > 0 && (
                             <svg
                               className="pointer-events-none absolute top-0 right-0 bottom-0 h-full opacity-40"
-                              style={{ width: `${Math.min(widthPx * 0.45, clip.fadeOut * pxPerSec)}px` }}
+                              style={{ width: `${Math.min(widthPx * 0.45, clip.fadeOut * effectivePxPerSec)}px` }}
                               viewBox="0 0 100 100"
                               preserveAspectRatio="none"
                             >
@@ -3342,8 +3523,8 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                       <svg
                         key={ov.id}
                         style={{
-                          left: `${ov.start * pxPerSec}px`,
-                          width: `${ov.width * pxPerSec}px`,
+                          left: `${ov.start * effectivePxPerSec}px`,
+                          width: `${ov.width * effectivePxPerSec}px`,
                         }}
                         className="pointer-events-none absolute top-1 bottom-1 z-20 h-[calc(100%-8px)] rounded border border-[#fbbf24]/70 bg-black/25"
                         viewBox="0 0 100 100"
@@ -3360,7 +3541,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
 
             {/* Playhead Indicator Line */}
             <div
-              style={{ left: `${152 + playhead * pxPerSec}px` }}
+              style={{ left: `${152 + playhead * effectivePxPerSec}px` }}
               className="pointer-events-none absolute top-0 bottom-0 z-30 w-[2px] bg-[#f8fafc]"
             >
               <div className="h-3 w-3 -translate-x-[5px] rounded-b bg-[#f8fafc]" />
@@ -3390,6 +3571,8 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
           setExportLoopOnly={setExportLoopOnly}
           exportIncludeAudio={exportIncludeAudio}
           setExportIncludeAudio={setExportIncludeAudio}
+          exportStreamToDisk={exportStreamToDisk}
+          setExportStreamToDisk={setExportStreamToDisk}
           exporting={exporting}
           progress={exportProgress}
           stageLabel={exportStage}
@@ -3403,6 +3586,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
             if (exporting) exportCancelRef.current = true;
             setExportOpen(false);
           }}
+          memoryProfile={memoryProfile}
           onResetResult={() => setExportResult(null)}
         />
       )}

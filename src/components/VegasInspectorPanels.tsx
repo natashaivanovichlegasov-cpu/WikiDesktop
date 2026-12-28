@@ -20,6 +20,14 @@ import {
   type ExportResult,
 } from '../lib/alphaPlayerV1/exporter';
 import {
+  estimateExportBytes,
+  formatCapacityLabel,
+  formatRamLabel,
+  getEditorMemoryProfile,
+  shouldUseFragmentedStream,
+  type EditorMemoryProfile,
+} from '../lib/alphaPlayerV1/memory';
+import {
   DEFAULT_AUDIO_FX,
   DEFAULT_VEGAS_FX,
   formatTimecodeSMPTE,
@@ -536,6 +544,8 @@ export const VegasRenderModal: React.FC<{
   setExportLoopOnly: (v: boolean) => void;
   exportIncludeAudio: boolean;
   setExportIncludeAudio: (v: boolean) => void;
+  exportStreamToDisk?: boolean;
+  setExportStreamToDisk?: (v: boolean) => void;
   exporting: boolean;
   progress: number;
   stageLabel: string;
@@ -545,13 +555,17 @@ export const VegasRenderModal: React.FC<{
   onCancel: () => void;
   onClose: () => void;
   onResetResult: () => void;
+  memoryProfile?: EditorMemoryProfile;
 }> = (props) => {
   const mp4Engine = detectBestMp4Engine();
+  const memProfile = props.memoryProfile ?? getEditorMemoryProfile();
   const renderDur =
     props.exportLoopOnly && props.hasLoopRegion && props.loopStart != null && props.loopEnd != null
       ? Math.max(0.5, props.loopEnd - props.loopStart)
       : props.totalDuration;
-  const estBytes = ((props.exportBitrate * 1_000_000) / 8) * renderDur * 1.04;
+  const estBytes = estimateExportBytes(renderDur, props.exportBitrate, props.exportIncludeAudio);
+  const useStreamMode =
+    props.exportFormat === 'mp4' && shouldUseFragmentedStream(estBytes, memProfile);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
@@ -708,17 +722,38 @@ export const VegasRenderModal: React.FC<{
               />
               <span>Incluir áudio ({props.exportFormat === 'mp4' ? 'AAC' : 'Opus'})</span>
             </label>
+            {props.exportFormat === 'mp4' &&
+              memProfile.supportsDiskStream &&
+              props.setExportStreamToDisk && (
+                <label className="flex cursor-pointer items-center gap-2 text-[#d5d7e0]">
+                  <input
+                    type="checkbox"
+                    disabled={props.exporting}
+                    checked={Boolean(props.exportStreamToDisk)}
+                    onChange={(e) => props.setExportStreamToDisk?.(e.target.checked)}
+                    className="accent-[#10b981]"
+                  />
+                  <span>Salvar direto no disco (vídeos longos / baixa RAM)</span>
+                </label>
+              )}
           </div>
 
           {/* Summary Bar */}
-          <div className="flex items-center justify-between rounded-md bg-[#14151c] px-3 py-2 text-[11px] text-[#a3a7b8]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-[#14151c] px-3 py-2 text-[11px] text-[#a3a7b8]">
             <span>
               Duração: <strong className="font-mono text-white">{formatTimecodeSMPTE(renderDur, props.exportFps)}</strong> · {props.aspectRatio}
             </span>
             <span className="tabular-nums">
               ≈ {formatBytes(estBytes)}
+              {useStreamMode ? ' · Stream fMP4' : ''}
             </span>
           </div>
+          <p className="text-[10px] text-[#8e92a6]">
+            Capacidade estimada nesta máquina: até ~{formatCapacityLabel(memProfile.maxRecommendedMinutes)} ({formatRamLabel(memProfile)} RAM
+            {memProfile.heapUsageRatio !== null ? ` · Heap ${Math.round(memProfile.heapUsageRatio * 100)}%` : ''}
+            {' '}· blocos de áudio de {Math.round(memProfile.audioWindowSec / 60)} min).
+            {useStreamMode ? ' Modo Stream fragmentado O(1) RAM ativado automaticamente.' : ''}
+          </p>
 
           {props.exporting && (
             <div className="flex flex-col gap-1.5 rounded-md border border-[#2f313f] bg-[#14151c] p-3">
@@ -753,14 +788,20 @@ export const VegasRenderModal: React.FC<{
                 </span>
               </div>
               <p className="text-[10px] text-[#bbf7d0]/80">{props.result.encoderLabel}</p>
-              <a
-                href={props.result.url}
-                download={`${props.projectName.replace(/\s+/g, '_') || 'video'}.${props.result.ext}`}
-                className="flex items-center justify-center gap-2 rounded-md bg-[#16a34a] py-2 text-xs font-semibold text-white hover:bg-[#15803d]"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>Baixar arquivo .{props.result.ext.toUpperCase()}</span>
-              </a>
+              {props.result.savedToDisk ? (
+                <p className="rounded-md bg-[#166534]/50 px-3 py-2 text-center text-xs font-medium text-[#dcfce7]">
+                  Arquivo MP4 gravado diretamente no disco ({formatBytes(props.result.sizeBytes)}).
+                </p>
+              ) : (
+                <a
+                  href={props.result.url}
+                  download={`${props.projectName.replace(/\s+/g, '_') || 'video'}.${props.result.ext}`}
+                  className="flex items-center justify-center gap-2 rounded-md bg-[#16a34a] py-2 text-xs font-semibold text-white hover:bg-[#15803d]"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Baixar arquivo .{props.result.ext.toUpperCase()}</span>
+                </a>
+              )}
             </div>
           )}
         </div>

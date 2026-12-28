@@ -558,6 +558,16 @@ export function GlobalSearchPopup({
         onSelect: () => launch('dictionary'),
       },
       {
+        id: 'sys-cad',
+        title: 'CAD Studio (DWG / DXF)',
+        subtitle: 'Visualizador e modelador CAD estilo AutoCAD com motor LibreDWG WASM, camadas, cotas e exportação DXF/SVG',
+        typeLabel: 'Ferramenta',
+        category: 'sistema',
+        keywords: 'cad dwg dxf autocad libredwg planta baixa engenharia arquitetura camadas cotas desenho tecnico',
+        icon: 'tool',
+        onSelect: () => launch('cad'),
+      },
+      {
         id: 'sys-console',
         title: 'Console da Wiki (CLI)',
         subtitle: 'Executar comandos de texto, ajuda, gerenciamento de páginas, categorias, Firebase e janelas (Ctrl+`)',

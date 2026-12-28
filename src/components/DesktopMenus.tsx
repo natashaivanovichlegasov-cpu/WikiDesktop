@@ -1,5 +1,6 @@
 import {
   BookA,
+  DraftingCompass,
   BookOpen,
   Compass,
   FilePlus,
@@ -314,6 +315,14 @@ export function DesktopMenus({
             >
               <BookA className="h-4 w-4 text-amber-500" />
               <span>Dicionário (Português)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('cad')}
+              className={itemClass}
+            >
+              <DraftingCompass className="h-4 w-4 text-sky-500" />
+              <span>CAD Studio (DWG / DXF)</span>
             </button>
             <button
               type="button"
@@ -702,6 +711,14 @@ export function DesktopMenus({
             >
               <BookA className="h-4 w-4 text-amber-500" />
               <span>Dicionário (Português)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('cad')}
+              className={itemClass}
+            >
+              <DraftingCompass className="h-4 w-4 text-sky-500" />
+              <span>CAD Studio (DWG / DXF)</span>
             </button>
             <button
               type="button"

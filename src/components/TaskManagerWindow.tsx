@@ -14,6 +14,7 @@ import {
   Pause,
   Play,
   BookA,
+  DraftingCompass,
   BookOpen,
   Compass,
   History,
@@ -127,6 +128,7 @@ const WINDOW_KIND_LABELS: Record<WindowKind, string> = {
   sourcegame: 'Source Engine (HL2)',
   alphaPlayerV1: 'Alpha Player V1 (Vídeos)',
   dictionary: 'Dicionário (Português)',
+  cad: 'CAD Studio (DWG / DXF)',
 };
 
 const WINDOW_BASE_WEIGHT_MB: Record<WindowKind, number> = {
@@ -158,6 +160,7 @@ const WINDOW_BASE_WEIGHT_MB: Record<WindowKind, number> = {
   sourcegame: 24.5,
   alphaPlayerV1: 19.5,
   dictionary: 3.6,
+  cad: 21.0,
 };
 
 function renderWindowKindIcon(kind: WindowKind) {
@@ -194,6 +197,8 @@ function renderWindowKindIcon(kind: WindowKind) {
       return <Clapperboard className="h-3.5 w-3.5 text-violet-500" />;
     case 'dictionary':
       return <BookA className="h-3.5 w-3.5 text-amber-500" />;
+    case 'cad':
+      return <DraftingCompass className="h-3.5 w-3.5 text-sky-500" />;
     case 'calculator':
       return <Calculator className="h-3.5 w-3.5 text-sky-500" />;
     case 'news':

@@ -298,7 +298,8 @@ export type WindowKind =
   | 'console'
   | 'sourcegame'
   | 'alphaPlayerV1'
-  | 'dictionary';
+  | 'dictionary'
+  | 'cad';
 
 export interface DesktopWindowState {
   id: string;

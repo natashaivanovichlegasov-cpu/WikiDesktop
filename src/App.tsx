@@ -7,6 +7,7 @@ import {
 } from 'firebase/auth';
 import {
   BookA,
+  DraftingCompass,
   BookOpen,
   Compass,
   Archive,
@@ -182,6 +183,7 @@ const DictionaryWindow = lazy(() =>
     default: m.DictionaryWindow,
   }))
 );
+const CadStudioWindow = lazy(() => import('./components/CadStudioWindow'));
 
 function WindowChunkFallback({ label }: { label: string }) {
   return (
@@ -311,6 +313,8 @@ function windowIcon(kind: WindowKind) {
       return <Clapperboard className="h-3.5 w-3.5 text-violet-400" />;
     case 'dictionary':
       return <BookA className="h-3.5 w-3.5 text-amber-400" />;
+    case 'cad':
+      return <DraftingCompass className="h-3.5 w-3.5 text-sky-400" />;
   }
 }
 
@@ -744,6 +748,7 @@ function DesktopOSApp() {
         'sourcegame',
         'alphaPlayerV1',
         'dictionary',
+        'cad',
       ]);
 
       if (kind === 'dbbrowser') {
@@ -895,6 +900,7 @@ function DesktopOSApp() {
           sourcegame: { title: 'Source Engine — Half-Life 2 Arena', w: Math.min(1260, vw - 36), h: Math.min(780, vh - 32) },
           alphaPlayerV1: { title: 'Alpha Player V1 — Editor de Vídeo', w: Math.min(1280, vw - 36), h: Math.min(800, vh - 32) },
           dictionary: { title: 'Dicionário da Língua Portuguesa', w: Math.min(1040, vw - 64), h: Math.min(680, vh - 48) },
+          cad: { title: 'CAD Studio — DWG / DXF (LibreDWG)', w: Math.min(1280, vw - 36), h: Math.min(780, vh - 36) },
         };
 
         const d = defaults[effectiveKind];
@@ -1657,6 +1663,12 @@ function DesktopOSApp() {
             {win.kind === 'dictionary' && (
               <Suspense fallback={<WindowChunkFallback label="Carregando Dicionário da Língua Portuguesa…" />}>
                 <DictionaryWindow />
+              </Suspense>
+            )}
+
+            {win.kind === 'cad' && (
+              <Suspense fallback={<WindowChunkFallback label="Carregando CAD Studio (DWG / DXF)…" />}>
+                <CadStudioWindow />
               </Suspense>
             )}
 
