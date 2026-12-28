@@ -219,6 +219,20 @@ export function exportToDxf(doc: CadDocument): string {
         );
         break;
       }
+
+      case 'HATCH': {
+        if (ent.points.length < 3) break;
+        push(
+          '0', 'LWPOLYLINE', ...dxfEntityCommon(ent, nextHandle()),
+          '100', 'AcDbPolyline',
+          '90', String(ent.points.length),
+          '70', '1'
+        );
+        for (const p of ent.points) {
+          push('10', fmt(p.x), '20', fmt(p.y));
+        }
+        break;
+      }
     }
   }
 
@@ -276,6 +290,13 @@ export function exportToSvg(doc: CadDocument, isLightCanvas: boolean): string {
         const tag = ent.closed ? 'polygon' : 'polyline';
         els.push(
           `<${tag} points="${d}" fill="none" stroke="${stroke}" stroke-width="${fmt(sw)}"${dash} stroke-linejoin="round" stroke-linecap="round"/>`
+        );
+        break;
+      }
+      case 'HATCH': {
+        const d = ent.points.map((p) => `${fmt(p.x)},${fmt(-p.y)}`).join(' ');
+        els.push(
+          `<polygon points="${d}" fill="${stroke}" fill-opacity="${fmt(ent.opacity ?? 0.25)}" stroke="${stroke}" stroke-width="${fmt(sw)}" stroke-linejoin="round"/>`
         );
         break;
       }
@@ -350,4 +371,110 @@ export function triggerDownload(content: Blob | string, filename: string, mimeTy
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export interface PlotSheetOptions {
+  paper: 'A4' | 'A3' | 'A2' | 'A1';
+  orientation: 'landscape' | 'portrait';
+  monochrome: boolean;
+  showGrid: boolean;
+  title: string;
+  author: string;
+  scale: string;
+  sheet: string;
+  revision: string;
+}
+
+const PAPER_PX: Record<PlotSheetOptions['paper'], { w: number; h: number }> = {
+  A4: { w: 1754, h: 1240 },
+  A3: { w: 2480, h: 1754 },
+  A2: { w: 2900, h: 2050 },
+  A1: { w: 3200, h: 2260 },
+};
+
+export function renderPlotSheetCanvas(
+  canvas: HTMLCanvasElement,
+  doc: CadDocument,
+  opts: PlotSheetOptions,
+  renderFn: (ctx: CanvasRenderingContext2D, width: number, height: number, monochrome: boolean, showGrid: boolean) => void
+): void {
+  const base = PAPER_PX[opts.paper];
+  const W = opts.orientation === 'landscape' ? base.w : base.h;
+  const H = opts.orientation === 'landscape' ? base.h : base.w;
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  // White technical paper
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, W, H);
+
+  // ABNT margins (left binding margin wider)
+  const ml = Math.round(W * 0.042);
+  const mt = Math.round(H * 0.025);
+  const mr = Math.round(W * 0.025);
+  const mb = Math.round(H * 0.025);
+  const innerW = W - ml - mr;
+  const innerH = H - mt - mb;
+
+  // Draw CAD viewport inside clipped inner frame
+  const tbH = Math.round(Math.min(180, innerH * 0.14));
+  const tbW = Math.round(Math.min(680, innerW * 0.42));
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(ml, mt, innerW, innerH);
+  ctx.clip();
+  ctx.translate(ml, mt);
+  renderFn(ctx, innerW, innerH, opts.monochrome, opts.showGrid);
+  ctx.restore();
+
+  // Outer ABNT frame
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(ml, mt, innerW, innerH);
+
+  // ABNT Title Block (bottom-right)
+  const bx = ml + innerW - tbW;
+  const by = mt + innerH - tbH;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(bx, by, tbW, tbH);
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(bx, by, tbW, tbH);
+
+  const row1 = by + Math.round(tbH * 0.44);
+  const row2 = by + Math.round(tbH * 0.72);
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(bx, row1);
+  ctx.lineTo(bx + tbW, row1);
+  ctx.moveTo(bx, row2);
+  ctx.lineTo(bx + tbW, row2);
+  ctx.moveTo(bx + Math.round(tbW * 0.55), row1);
+  ctx.lineTo(bx + Math.round(tbW * 0.55), by + tbH);
+  ctx.moveTo(bx + Math.round(tbW * 0.78), row2);
+  ctx.lineTo(bx + Math.round(tbW * 0.78), by + tbH);
+  ctx.stroke();
+
+  ctx.fillStyle = '#64748b';
+  ctx.font = `600 ${Math.round(tbH * 0.085)}px "JetBrains Mono", monospace`;
+  ctx.fillText('PROJETO / DESENHO', bx + 14, by + Math.round(tbH * 0.14));
+  ctx.fillText('RESPONSÁVEL', bx + 14, row1 + Math.round(tbH * 0.1));
+  ctx.fillText('ESCALA', bx + Math.round(tbW * 0.55) + 12, row1 + Math.round(tbH * 0.1));
+  ctx.fillText('DATA', bx + 14, row2 + Math.round(tbH * 0.1));
+  ctx.fillText('FOLHA', bx + Math.round(tbW * 0.55) + 12, row2 + Math.round(tbH * 0.1));
+  ctx.fillText('REV.', bx + Math.round(tbW * 0.78) + 12, row2 + Math.round(tbH * 0.1));
+
+  ctx.fillStyle = '#0f172a';
+  ctx.font = `700 ${Math.round(tbH * 0.155)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.fillText((opts.title || doc.name).slice(0, 38), bx + 14, by + Math.round(tbH * 0.34));
+  ctx.font = `600 ${Math.round(tbH * 0.11)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.fillText((opts.author || 'WikiDesktop CAD').slice(0, 26), bx + 14, row1 + Math.round(tbH * 0.22));
+  ctx.font = `600 ${Math.round(tbH * 0.11)}px "JetBrains Mono", monospace`;
+  ctx.fillText(opts.scale || 'AUTO', bx + Math.round(tbW * 0.55) + 12, row1 + Math.round(tbH * 0.22));
+  ctx.fillText(new Date().toLocaleDateString('pt-BR'), bx + 14, row2 + Math.round(tbH * 0.22));
+  ctx.fillText(opts.sheet || '01/01', bx + Math.round(tbW * 0.55) + 12, row2 + Math.round(tbH * 0.22));
+  ctx.fillText(opts.revision || 'R00', bx + Math.round(tbW * 0.78) + 12, row2 + Math.round(tbH * 0.22));
 }

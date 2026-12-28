@@ -13,19 +13,50 @@ export type CadTool =
   | 'line'
   | 'polyline'
   | 'rect'
+  | 'polygon'
   | 'circle'
   | 'arc'
+  | 'ellipse'
+  | 'spline'
+  | 'hatch'
+  | 'revcloud'
+  | 'leader'
+  | 'xline'
+  | 'table'
   | 'text'
   | 'dimension'
+  | 'radius_dim'
   | 'point'
   | 'measure'
+  | 'area'
   | 'move'
   | 'copy'
   | 'rotate'
+  | 'scale'
   | 'mirror'
+  | 'align'
+  | 'offset'
+  | 'fillet'
+  | 'chamfer'
+  | 'trim'
+  | 'extend'
+  | 'break'
+  | 'divide'
+  | 'matchprop'
+  | 'block'
+  | 'array'
   | 'erase';
 
-export type SnapKind = 'endpoint' | 'midpoint' | 'center' | 'quadrant' | 'grid' | 'nearest';
+export type SnapKind =
+  | 'endpoint'
+  | 'midpoint'
+  | 'center'
+  | 'quadrant'
+  | 'intersection'
+  | 'grid'
+  | 'nearest';
+
+export type CadHatchPattern = 'SOLID' | 'ANSI31' | 'CROSS' | 'GRID' | 'DOTS';
 
 export interface SnapCandidate {
   point: CadPoint2D;
@@ -142,6 +173,14 @@ export interface CadSplineEntity extends CadEntityBase {
   closed?: boolean;
 }
 
+export interface CadHatchEntity extends CadEntityBase {
+  type: 'HATCH';
+  points: CadPoint2D[];
+  pattern: CadHatchPattern;
+  scale: number;
+  opacity?: number;
+}
+
 export type CadEntity =
   | CadLineEntity
   | CadPolylineEntity
@@ -152,7 +191,8 @@ export type CadEntity =
   | CadPointEntity
   | CadTextEntity
   | CadDimensionEntity
-  | CadSplineEntity;
+  | CadSplineEntity
+  | CadHatchEntity;
 
 export interface CadDocument {
   id: string;

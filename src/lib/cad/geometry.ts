@@ -88,12 +88,14 @@ export function getEntityLength(ent: CadEntity): number {
     case 'LINE':
       return dist2D(ent.start, ent.end);
     case 'POLYLINE':
-    case 'SPLINE': {
+    case 'SPLINE':
+    case 'HATCH': {
       let total = 0;
       for (let i = 0; i < ent.points.length - 1; i += 1) {
         total += dist2D(ent.points[i], ent.points[i + 1]);
       }
-      if (ent.closed && ent.points.length > 2) {
+      const isClosed = ent.type === 'HATCH' ? true : ent.closed;
+      if (isClosed && ent.points.length > 2) {
         total += dist2D(ent.points[ent.points.length - 1], ent.points[0]);
       }
       return total;
@@ -131,6 +133,8 @@ export function getEntityArea(ent: CadEntity): number {
     case 'POLYLINE':
     case 'SPLINE':
       return ent.closed ? getPolygonArea(ent.points) : 0;
+    case 'HATCH':
+      return getPolygonArea(ent.points);
     default:
       return 0;
   }
@@ -146,7 +150,8 @@ export function getEntityBounds(ent: CadEntity): CadBoundingBox | null {
         maxY: Math.max(ent.start.y, ent.end.y),
       };
     case 'POLYLINE':
-    case 'SPLINE': {
+    case 'SPLINE':
+    case 'HATCH': {
       if (ent.points.length === 0) return null;
       let minX = Infinity;
       let minY = Infinity;
@@ -277,14 +282,29 @@ export function hitTestEntity(ent: CadEntity, pt: CadPoint2D, tolWorld: number):
     case 'LINE':
       return distToSegment(pt, ent.start, ent.end) <= tolWorld;
     case 'POLYLINE':
-    case 'SPLINE': {
+    case 'SPLINE':
+    case 'HATCH': {
       for (let i = 0; i < ent.points.length - 1; i += 1) {
         if (distToSegment(pt, ent.points[i], ent.points[i + 1]) <= tolWorld) return true;
       }
-      if (ent.closed && ent.points.length > 2) {
+      const isClosed = ent.type === 'HATCH' ? true : ent.closed;
+      if (isClosed && ent.points.length > 2) {
         if (distToSegment(pt, ent.points[ent.points.length - 1], ent.points[0]) <= tolWorld) {
           return true;
         }
+      }
+      if (ent.type === 'HATCH' && ent.points.length >= 3) {
+        let inside = false;
+        for (let i = 0, j = ent.points.length - 1; i < ent.points.length; j = i, i += 1) {
+          const xi = ent.points[i].x;
+          const yi = ent.points[i].y;
+          const xj = ent.points[j].x;
+          const yj = ent.points[j].y;
+          if (yi > pt.y !== yj > pt.y && pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi + 1e-12) + xi) {
+            inside = !inside;
+          }
+        }
+        return inside;
       }
       return false;
     }
@@ -351,6 +371,7 @@ export function getEntityGrips(ent: CadEntity): CadGrip[] {
       ];
     case 'POLYLINE':
     case 'SPLINE':
+    case 'HATCH':
       return ent.points.map((point, idx) => ({
         key: `v:${idx}`,
         point,
@@ -425,7 +446,8 @@ export function moveEntityGrip(ent: CadEntity, gripKey: string, target: CadPoint
       if (gripKey === 'end') return { ...ent, end: { ...target } };
       return ent;
     case 'POLYLINE':
-    case 'SPLINE': {
+    case 'SPLINE':
+    case 'HATCH': {
       if (!gripKey.startsWith('v:')) return ent;
       const idx = Number(gripKey.slice(2));
       if (!Number.isInteger(idx) || idx < 0 || idx >= ent.points.length) return ent;
@@ -501,6 +523,7 @@ export function translateEntity(ent: CadEntity, dx: number, dy: number): CadEnti
       };
     case 'POLYLINE':
     case 'SPLINE':
+    case 'HATCH':
       return { ...ent, points: ent.points.map((p) => ({ x: p.x + dx, y: p.y + dy })) };
     case 'RECT':
       return { ...ent, x: ent.x + dx, y: ent.y + dy };
@@ -541,6 +564,7 @@ export function rotateEntity(ent: CadEntity, origin: CadPoint2D, angleRad: numbe
       };
     case 'POLYLINE':
     case 'SPLINE':
+    case 'HATCH':
       return { ...ent, points: ent.points.map((p) => rotatePoint(p, origin, angleRad)) };
     case 'RECT': {
       const pts = [
@@ -610,6 +634,7 @@ export function mirrorEntity(ent: CadEntity, a: CadPoint2D, b: CadPoint2D): CadE
       return { ...ent, start: reflect(ent.start), end: reflect(ent.end) };
     case 'POLYLINE':
     case 'SPLINE':
+    case 'HATCH':
       return { ...ent, points: ent.points.map(reflect) };
     case 'RECT': {
       const p1 = reflect({ x: ent.x, y: ent.y });
@@ -636,6 +661,48 @@ export function mirrorEntity(ent: CadEntity, a: CadPoint2D, b: CadPoint2D): CadE
       return { ...ent, position: reflect(ent.position) };
     case 'DIMENSION':
       return { ...ent, p1: reflect(ent.p1), p2: reflect(ent.p2), offset: -ent.offset };
+  }
+}
+
+export function scaleEntity(ent: CadEntity, origin: CadPoint2D, factor: number): CadEntity {
+  const f = Math.max(0.01, Math.min(100, factor));
+  const sp = (p: CadPoint2D): CadPoint2D => ({
+    x: origin.x + (p.x - origin.x) * f,
+    y: origin.y + (p.y - origin.y) * f,
+  });
+  switch (ent.type) {
+    case 'LINE':
+      return { ...ent, start: sp(ent.start), end: sp(ent.end) };
+    case 'POLYLINE':
+    case 'SPLINE':
+    case 'HATCH':
+      return { ...ent, points: ent.points.map(sp) };
+    case 'RECT': {
+      const p0 = sp({ x: ent.x, y: ent.y });
+      return { ...ent, x: p0.x, y: p0.y, width: ent.width * f, height: ent.height * f };
+    }
+    case 'CIRCLE':
+    case 'ARC':
+      return { ...ent, center: sp(ent.center), radius: Math.max(0.005, ent.radius * f) };
+    case 'ELLIPSE':
+      return {
+        ...ent,
+        center: sp(ent.center),
+        radiusX: Math.max(0.005, ent.radiusX * f),
+        radiusY: Math.max(0.005, ent.radiusY * f),
+      };
+    case 'POINT':
+      return { ...ent, position: sp(ent.position) };
+    case 'TEXT':
+      return { ...ent, position: sp(ent.position), height: Math.max(0.05, ent.height * f) };
+    case 'DIMENSION':
+      return {
+        ...ent,
+        p1: sp(ent.p1),
+        p2: sp(ent.p2),
+        offset: ent.offset * f,
+        textHeight: ent.textHeight ? ent.textHeight * f : undefined,
+      };
   }
 }
 
@@ -693,13 +760,14 @@ export function findSnapCandidate(
           break;
         case 'POLYLINE':
         case 'SPLINE':
+        case 'HATCH':
           for (let i = 0; i < ent.points.length; i += 1) {
             test(ent.points[i], 'endpoint', ent.id, tolWorld * 0.15);
             if (i < ent.points.length - 1) {
               test(midpoint2D(ent.points[i], ent.points[i + 1]), 'midpoint', ent.id, tolWorld * 0.08);
             }
           }
-          if (ent.closed && ent.points.length > 2) {
+          if ((ent.type === 'HATCH' || ent.closed) && ent.points.length > 2) {
             test(
               midpoint2D(ent.points[ent.points.length - 1], ent.points[0]),
               'midpoint',
@@ -825,6 +893,8 @@ export function entityTypeLabelPt(type: CadEntity['type']): string {
       return 'Cota';
     case 'SPLINE':
       return 'Spline';
+    case 'HATCH':
+      return 'Hachura';
   }
 }
 
