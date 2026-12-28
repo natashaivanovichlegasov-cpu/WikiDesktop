@@ -2,14 +2,17 @@ import {
   dist2D,
   formatMeasure,
   getEntityArea,
+  getEntityBounds,
   getEntityLength,
   normalizeAngle,
+  translateEntity,
 } from './geometry';
 import {
   type CadDocument,
   type CadEntity,
   type CadLayer,
   type CadLineEntity,
+  type CadLineType,
   type CadPoint2D,
   type CadPointEntity,
   type CadPolylineEntity,
@@ -579,3 +582,644 @@ export function exportTakeoffCsv(rows: TakeoffLayerRow[], units: CadUnits): stri
   );
   return `${header}\r\n${lines.join('\r\n')}\r\n`;
 }
+
+/** Architectural double-line wall (MLINE) with mitered corners and optional hatch fill */
+export function buildMlineWallEntities(
+  centerPoints: CadPoint2D[],
+  thickness: number,
+  layer: string,
+  fillCore = false
+): CadEntity[] {
+  if (centerPoints.length < 2) return [];
+  const half = Math.max(0.01, thickness) / 2;
+  const n = centerPoints.length;
+
+  const intersectInf = (a1: CadPoint2D, a2: CadPoint2D, b1: CadPoint2D, b2: CadPoint2D): CadPoint2D | null => {
+    const rX = a2.x - a1.x;
+    const rY = a2.y - a1.y;
+    const sX = b2.x - b1.x;
+    const sY = b2.y - b1.y;
+    const denom = rX * sY - rY * sX;
+    if (Math.abs(denom) < 1e-8) return null;
+    const t = ((b1.x - a1.x) * sY - (b1.y - a1.y) * sX) / denom;
+    return { x: a1.x + t * rX, y: a1.y + t * rY };
+  };
+
+  const segNorms: Array<{ nx: number; ny: number }> = [];
+  for (let i = 0; i < n - 1; i += 1) {
+    const dx = centerPoints[i + 1].x - centerPoints[i].x;
+    const dy = centerPoints[i + 1].y - centerPoints[i].y;
+    const len = Math.max(1e-9, Math.hypot(dx, dy));
+    segNorms.push({ nx: -dy / len, ny: dx / len });
+  }
+
+  const leftPts: CadPoint2D[] = [];
+  const rightPts: CadPoint2D[] = [];
+
+  for (let i = 0; i < n; i += 1) {
+    const p = centerPoints[i];
+    if (i === 0) {
+      const s = segNorms[0];
+      leftPts.push({ x: p.x + s.nx * half, y: p.y + s.ny * half });
+      rightPts.push({ x: p.x - s.nx * half, y: p.y - s.ny * half });
+    } else if (i === n - 1) {
+      const s = segNorms[n - 2];
+      leftPts.push({ x: p.x + s.nx * half, y: p.y + s.ny * half });
+      rightPts.push({ x: p.x - s.nx * half, y: p.y - s.ny * half });
+    } else {
+      const prev = centerPoints[i - 1];
+      const next = centerPoints[i + 1];
+      const s0 = segNorms[i - 1];
+      const s1 = segNorms[i];
+      const hl = intersectInf(
+        { x: prev.x + s0.nx * half, y: prev.y + s0.ny * half },
+        { x: p.x + s0.nx * half, y: p.y + s0.ny * half },
+        { x: p.x + s1.nx * half, y: p.y + s1.ny * half },
+        { x: next.x + s1.nx * half, y: next.y + s1.ny * half }
+      );
+      const hr = intersectInf(
+        { x: prev.x - s0.nx * half, y: prev.y - s0.ny * half },
+        { x: p.x - s0.nx * half, y: p.y - s0.ny * half },
+        { x: p.x - s1.nx * half, y: p.y - s1.ny * half },
+        { x: next.x - s1.nx * half, y: next.y - s1.ny * half }
+      );
+      leftPts.push(hl && dist2D(p, hl) < thickness * 4 ? hl : { x: p.x + ((s0.nx + s1.nx) / 2) * half, y: p.y + ((s0.ny + s1.ny) / 2) * half });
+      rightPts.push(hr && dist2D(p, hr) < thickness * 4 ? hr : { x: p.x - ((s0.nx + s1.nx) / 2) * half, y: p.y - ((s0.ny + s1.ny) / 2) * half });
+    }
+  }
+
+  const outline: CadPoint2D[] = [...leftPts, ...rightPts.slice().reverse()];
+  const out: CadEntity[] = [
+    {
+      id: makeCadId('ent'),
+      type: 'POLYLINE',
+      layer,
+      points: outline,
+      closed: true,
+    },
+  ];
+  if (fillCore && outline.length >= 3) {
+    out.unshift({
+      id: makeCadId('ent'),
+      type: 'HATCH',
+      layer,
+      pattern: 'ANSI31',
+      scale: 0.7,
+      opacity: 0.28,
+      points: outline.map((p) => ({ ...p })),
+    });
+  }
+  return out;
+}
+
+/** Angular dimension (DAN): vertex -> ray1 -> ray2 */
+export function buildAngularDimensionEntities(
+  vertex: CadPoint2D,
+  ray1Pt: CadPoint2D,
+  ray2Pt: CadPoint2D,
+  units: CadUnits,
+  layer: string
+): CadEntity[] {
+  const a1 = normalizeAngle(Math.atan2(ray1Pt.y - vertex.y, ray1Pt.x - vertex.x));
+  const a2 = normalizeAngle(Math.atan2(ray2Pt.y - vertex.y, ray2Pt.x - vertex.x));
+  const r = Math.max(units === 'm' ? 0.5 : 10, Math.min(dist2D(vertex, ray1Pt), dist2D(vertex, ray2Pt)) * 0.72);
+  let sweep = normalizeAngle(a2 - a1);
+  let sa = a1;
+  let ea = a2;
+  if (sweep > Math.PI) {
+    sa = a2;
+    ea = a1;
+    sweep = normalizeAngle(ea - sa);
+  }
+  const midAngle = sa + sweep / 2;
+  const deg = (sweep * 180) / Math.PI;
+  const textH = Math.max(units === 'm' ? 0.16 : 3, r * 0.18);
+
+  return [
+    {
+      id: makeCadId('ent'),
+      type: 'ARC',
+      layer,
+      center: vertex,
+      radius: r,
+      startAngle: sa,
+      endAngle: ea,
+    },
+    {
+      id: makeCadId('ent'),
+      type: 'LINE',
+      layer,
+      start: vertex,
+      end: { x: vertex.x + Math.cos(sa) * (r + textH * 0.5), y: vertex.y + Math.sin(sa) * (r + textH * 0.5) },
+    },
+    {
+      id: makeCadId('ent'),
+      type: 'LINE',
+      layer,
+      start: vertex,
+      end: { x: vertex.x + Math.cos(ea) * (r + textH * 0.5), y: vertex.y + Math.sin(ea) * (r + textH * 0.5) },
+    },
+    {
+      id: makeCadId('ent'),
+      type: 'TEXT',
+      layer,
+      position: {
+        x: vertex.x + Math.cos(midAngle) * (r + textH * 0.9),
+        y: vertex.y + Math.sin(midAngle) * (r + textH * 0.9),
+      },
+      text: `${deg.toFixed(1)}°`,
+      height: textH,
+      rotation: 0,
+      align: 'center',
+    },
+  ];
+}
+
+export interface StairOptions {
+  width: number;
+  treadDepth: number;
+  steps: number;
+  showNumbers: boolean;
+}
+
+/** Parametric architectural staircase generator (native DXF entities) */
+export function buildStairEntities(origin: CadPoint2D, opts: StairOptions, layer: string): CadEntity[] {
+  const steps = Math.max(2, Math.min(40, Math.round(opts.steps)));
+  const w = Math.max(0.4, opts.width);
+  const d = Math.max(0.15, opts.treadDepth);
+  const totalLen = steps * d;
+
+  const out: CadEntity[] = [
+    {
+      id: makeCadId('ent'),
+      type: 'RECT',
+      layer,
+      x: origin.x,
+      y: origin.y,
+      width: totalLen,
+      height: w,
+    },
+  ];
+
+  // Step risers
+  for (let i = 1; i < steps; i += 1) {
+    const x = origin.x + i * d;
+    out.push({
+      id: makeCadId('ent'),
+      type: 'LINE',
+      layer,
+      start: { x, y: origin.y },
+      end: { x, y: origin.y + w },
+    });
+  }
+
+  // Center walking line + direction arrow
+  const cy = origin.y + w / 2;
+  const endX = origin.x + totalLen - d * 0.35;
+  const arrowSize = Math.min(d * 0.65, w * 0.2);
+  out.push(
+    {
+      id: makeCadId('ent'),
+      type: 'LINE',
+      layer,
+      start: { x: origin.x + d * 0.3, y: cy },
+      end: { x: endX, y: cy },
+      lineType: 'CENTER',
+    },
+    {
+      id: makeCadId('ent'),
+      type: 'LINE',
+      layer,
+      start: { x: endX, y: cy },
+      end: { x: endX - arrowSize, y: cy + arrowSize * 0.65 },
+    },
+    {
+      id: makeCadId('ent'),
+      type: 'LINE',
+      layer,
+      start: { x: endX, y: cy },
+      end: { x: endX - arrowSize, y: cy - arrowSize * 0.65 },
+    },
+    {
+      id: makeCadId('ent'),
+      type: 'CIRCLE',
+      layer,
+      center: { x: origin.x + d * 0.3, y: cy },
+      radius: Math.max(0.03, arrowSize * 0.28),
+    }
+  );
+
+  if (opts.showNumbers) {
+    const textH = Math.min(d * 0.42, w * 0.16);
+    for (let i = 0; i < steps; i += 1) {
+      out.push({
+        id: makeCadId('ent'),
+        type: 'TEXT',
+        layer,
+        position: { x: origin.x + (i + 0.5) * d, y: origin.y + w * 0.16 },
+        text: String(i + 1),
+        height: textH,
+        rotation: 0,
+        align: 'center',
+      });
+    }
+  }
+
+  return out;
+}
+
+export interface StructuralGridOptions {
+  xSpacings: number[];
+  ySpacings: number[];
+  overhang: number;
+  bubbleRadius: number;
+  xLabelStyle: 'letters' | 'numbers';
+  yLabelStyle: 'numbers' | 'letters';
+}
+
+function gridAxisLabel(index: number, style: 'letters' | 'numbers'): string {
+  if (style === 'numbers') return String(index + 1);
+  let n = index;
+  let label = '';
+  do {
+    label = String.fromCharCode(65 + (n % 26)) + label;
+    n = Math.floor(n / 26) - 1;
+  } while (n >= 0);
+  return label;
+}
+
+/** Generate parametric structural column grid lines with labeled bubbles (native DXF entities) */
+export function buildStructuralGridEntities(
+  origin: CadPoint2D,
+  opts: StructuralGridOptions,
+  layer: string
+): CadEntity[] {
+  const xSpacings = opts.xSpacings.filter((v) => Number.isFinite(v) && v > 0);
+  const ySpacings = opts.ySpacings.filter((v) => Number.isFinite(v) && v > 0);
+  const xs: number[] = [0];
+  for (const s of xSpacings) xs.push(xs[xs.length - 1] + s);
+  const ys: number[] = [0];
+  for (const s of ySpacings) ys.push(ys[ys.length - 1] + s);
+
+  const totalW = xs[xs.length - 1];
+  const totalH = ys[ys.length - 1];
+  const over = Math.max(0.2, opts.overhang);
+  const r = Math.max(0.1, opts.bubbleRadius);
+  const textH = r * 0.95;
+
+  const out: CadEntity[] = [];
+
+  // Vertical axes (indexed along X)
+  for (let i = 0; i < xs.length; i += 1) {
+    const x = origin.x + xs[i];
+    const yStart = origin.y - over;
+    const yEnd = origin.y + totalH + over;
+    const label = gridAxisLabel(i, opts.xLabelStyle);
+    out.push(
+      {
+        id: makeCadId('ent'),
+        type: 'LINE',
+        layer,
+        start: { x, y: yStart },
+        end: { x, y: yEnd },
+        lineType: 'CENTER',
+      },
+      {
+        id: makeCadId('ent'),
+        type: 'CIRCLE',
+        layer,
+        center: { x, y: yEnd + r },
+        radius: r,
+      },
+      {
+        id: makeCadId('ent'),
+        type: 'TEXT',
+        layer,
+        position: { x, y: yEnd + r - textH * 0.35 },
+        text: label,
+        height: textH,
+        rotation: 0,
+        align: 'center',
+      }
+    );
+  }
+
+  // Horizontal axes (indexed along Y)
+  for (let j = 0; j < ys.length; j += 1) {
+    const y = origin.y + ys[j];
+    const xStart = origin.x - over;
+    const xEnd = origin.x + totalW + over;
+    const label = gridAxisLabel(j, opts.yLabelStyle);
+    out.push(
+      {
+        id: makeCadId('ent'),
+        type: 'LINE',
+        layer,
+        start: { x: xStart, y },
+        end: { x: xEnd, y },
+        lineType: 'CENTER',
+      },
+      {
+        id: makeCadId('ent'),
+        type: 'CIRCLE',
+        layer,
+        center: { x: xStart - r, y },
+        radius: r,
+      },
+      {
+        id: makeCadId('ent'),
+        type: 'TEXT',
+        layer,
+        position: { x: xStart - r, y: y - textH * 0.35 },
+        text: label,
+        height: textH,
+        rotation: 0,
+        align: 'center',
+      }
+    );
+  }
+
+  return out;
+}
+
+/** Generate ISO/ANSI centerlines extending 20% beyond radius for circles, arcs, and ellipses */
+export function buildCenterMarksForEntities(
+  entities: CadEntity[],
+  layer: string
+): CadEntity[] {
+  const out: CadEntity[] = [];
+  for (const ent of entities) {
+    if (ent.type === 'CIRCLE' || ent.type === 'ARC') {
+      const ext = Math.max(0.05, ent.radius * 1.2);
+      out.push(
+        {
+          id: makeCadId('ent'),
+          type: 'LINE',
+          layer,
+          start: { x: ent.center.x - ext, y: ent.center.y },
+          end: { x: ent.center.x + ext, y: ent.center.y },
+          lineType: 'CENTER',
+        },
+        {
+          id: makeCadId('ent'),
+          type: 'LINE',
+          layer,
+          start: { x: ent.center.x, y: ent.center.y - ext },
+          end: { x: ent.center.x, y: ent.center.y + ext },
+          lineType: 'CENTER',
+        }
+      );
+    } else if (ent.type === 'ELLIPSE') {
+      const ex = Math.max(0.05, ent.radiusX * 1.2);
+      const ey = Math.max(0.05, ent.radiusY * 1.2);
+      const cos = Math.cos(ent.rotation);
+      const sin = Math.sin(ent.rotation);
+      out.push(
+        {
+          id: makeCadId('ent'),
+          type: 'LINE',
+          layer,
+          start: { x: ent.center.x - cos * ex, y: ent.center.y - sin * ex },
+          end: { x: ent.center.x + cos * ex, y: ent.center.y + sin * ex },
+          lineType: 'CENTER',
+        },
+        {
+          id: makeCadId('ent'),
+          type: 'LINE',
+          layer,
+          start: { x: ent.center.x + sin * ey, y: ent.center.y - cos * ey },
+          end: { x: ent.center.x - sin * ey, y: ent.center.y + cos * ey },
+          lineType: 'CENTER',
+        }
+      );
+    }
+  }
+  return out;
+}
+
+/** Auto-dimension selected LINE, RECT, CIRCLE, or POLYLINE entities in one shot */
+export function buildAutoDimensionsForEntities(
+  entities: CadEntity[],
+  units: CadUnits,
+  layer: string
+): CadEntity[] {
+  const out: CadEntity[] = [];
+  const defaultOffset = units === 'm' ? 0.5 : units === 'cm' ? 20 : 12;
+  const textH = units === 'm' ? 0.22 : units === 'cm' ? 8 : 5;
+
+  for (const ent of entities) {
+    if (ent.type === 'LINE') {
+      const len = dist2D(ent.start, ent.end);
+      if (len < 1e-4) continue;
+      out.push({
+        id: makeCadId('ent'),
+        type: 'DIMENSION',
+        layer,
+        p1: { ...ent.start },
+        p2: { ...ent.end },
+        offset: defaultOffset,
+        textHeight: textH,
+      });
+    } else if (ent.type === 'RECT') {
+      const x1 = ent.x;
+      const y1 = ent.y;
+      const x2 = ent.x + ent.width;
+      const y2 = ent.y + ent.height;
+      const minX = Math.min(x1, x2);
+      const maxX = Math.max(x1, x2);
+      const minY = Math.min(y1, y2);
+      const maxY = Math.max(y1, y2);
+      if (maxX - minX > 1e-4) {
+        out.push({
+          id: makeCadId('ent'),
+          type: 'DIMENSION',
+          layer,
+          p1: { x: minX, y: maxY },
+          p2: { x: maxX, y: maxY },
+          offset: defaultOffset,
+          textHeight: textH,
+        });
+      }
+      if (maxY - minY > 1e-4) {
+        out.push({
+          id: makeCadId('ent'),
+          type: 'DIMENSION',
+          layer,
+          p1: { x: maxX, y: minY },
+          p2: { x: maxX, y: maxY },
+          offset: -defaultOffset,
+          textHeight: textH,
+        });
+      }
+    } else if (ent.type === 'CIRCLE') {
+      const ang = Math.PI / 4;
+      const rimPt = {
+        x: ent.center.x + Math.cos(ang) * ent.radius,
+        y: ent.center.y + Math.sin(ang) * ent.radius,
+      };
+      const radDims = buildRadiusDimensionEntities(ent, rimPt, 'diameter', units, layer);
+      if (radDims) out.push(...radDims);
+    } else if (ent.type === 'POLYLINE' && ent.points.length >= 2) {
+      const segs = ent.closed ? ent.points.length : ent.points.length - 1;
+      // Avoid cluttering huge polylines; cap at 24 edges per polyline
+      const limit = Math.min(segs, 24);
+      for (let i = 0; i < limit; i += 1) {
+        const a = ent.points[i];
+        const b = ent.points[(i + 1) % ent.points.length];
+        if (dist2D(a, b) < 1e-4) continue;
+        out.push({
+          id: makeCadId('ent'),
+          type: 'DIMENSION',
+          layer,
+          p1: { ...a },
+          p2: { ...b },
+          offset: defaultOffset * 0.85,
+          textHeight: textH * 0.9,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+export interface QuickSelectFilter {
+  type: CadEntity['type'] | 'ALL';
+  layer: string | 'ALL';
+  color: string | 'ALL' | 'BYLAYER';
+  lineType: CadLineType | 'ALL' | 'BYLAYER';
+  minLength?: number | null;
+  maxLength?: number | null;
+}
+
+/** Filter CAD entities by type, layer, color, linetype, and optional length bounds */
+export function filterEntitiesByCriteria(
+  entities: CadEntity[],
+  filter: QuickSelectFilter,
+  visibleLayers?: Set<string>
+): CadEntity[] {
+  return entities.filter((ent) => {
+    if (visibleLayers && !visibleLayers.has(ent.layer)) return false;
+    if (filter.type !== 'ALL' && ent.type !== filter.type) return false;
+    if (filter.layer !== 'ALL' && ent.layer !== filter.layer) return false;
+    if (filter.color === 'BYLAYER') {
+      if (ent.color) return false;
+    } else if (filter.color !== 'ALL') {
+      if ((ent.color ?? '').toLowerCase() !== filter.color.toLowerCase()) return false;
+    }
+    if (filter.lineType === 'BYLAYER') {
+      if (ent.lineType) return false;
+    } else if (filter.lineType !== 'ALL') {
+      if (ent.lineType !== filter.lineType) return false;
+    }
+    if (filter.minLength != null && Number.isFinite(filter.minLength)) {
+      if (getEntityLength(ent) < filter.minLength) return false;
+    }
+    if (filter.maxLength != null && Number.isFinite(filter.maxLength)) {
+      if (getEntityLength(ent) > filter.maxLength) return false;
+    }
+    return true;
+  });
+}
+
+export type BoundsAlignMode =
+  | 'left'
+  | 'centerX'
+  | 'right'
+  | 'top'
+  | 'centerY'
+  | 'bottom'
+  | 'distH'
+  | 'distV';
+
+/** Align or evenly distribute selected entities using their 2D bounding boxes */
+export function alignEntitiesBounds(
+  entities: CadEntity[],
+  selectedIds: Set<string>,
+  mode: BoundsAlignMode
+): CadEntity[] {
+  const items = entities
+    .filter((e) => selectedIds.has(e.id))
+    .map((e) => ({ ent: e, b: getEntityBounds(e) }))
+    .filter((x): x is { ent: CadEntity; b: NonNullable<ReturnType<typeof getEntityBounds>> } => x.b !== null);
+
+  if (items.length < 2) return entities;
+
+  const shifts = new Map<string, CadPoint2D>();
+
+  if (mode === 'distH' || mode === 'distV') {
+    if (items.length < 3) return entities;
+    const sorted = [...items].sort((a, b) =>
+      mode === 'distH'
+        ? (a.b.minX + a.b.maxX) / 2 - (b.b.minX + b.b.maxX) / 2
+        : (a.b.minY + a.b.maxY) / 2 - (b.b.minY + b.b.maxY) / 2
+    );
+    const firstC =
+      mode === 'distH'
+        ? (sorted[0].b.minX + sorted[0].b.maxX) / 2
+        : (sorted[0].b.minY + sorted[0].b.maxY) / 2;
+    const lastC =
+      mode === 'distH'
+        ? (sorted[sorted.length - 1].b.minX + sorted[sorted.length - 1].b.maxX) / 2
+        : (sorted[sorted.length - 1].b.minY + sorted[sorted.length - 1].b.maxY) / 2;
+    const step = (lastC - firstC) / (sorted.length - 1);
+    for (let i = 1; i < sorted.length - 1; i += 1) {
+      const target = firstC + i * step;
+      const cur =
+        mode === 'distH'
+          ? (sorted[i].b.minX + sorted[i].b.maxX) / 2
+          : (sorted[i].b.minY + sorted[i].b.maxY) / 2;
+      shifts.set(
+        sorted[i].ent.id,
+        mode === 'distH' ? { x: target - cur, y: 0 } : { x: 0, y: target - cur }
+      );
+    }
+  } else {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const { b } of items) {
+      if (b.minX < minX) minX = b.minX;
+      if (b.maxX > maxX) maxX = b.maxX;
+      if (b.minY < minY) minY = b.minY;
+      if (b.maxY > maxY) maxY = b.maxY;
+    }
+    const midX = (minX + maxX) / 2;
+    const midY = (minY + maxY) / 2;
+    for (const { ent, b } of items) {
+      let dx = 0;
+      let dy = 0;
+      if (mode === 'left') dx = minX - b.minX;
+      else if (mode === 'right') dx = maxX - b.maxX;
+      else if (mode === 'centerX') dx = midX - (b.minX + b.maxX) / 2;
+      else if (mode === 'bottom') dy = minY - b.minY;
+      else if (mode === 'top') dy = maxY - b.maxY;
+      else if (mode === 'centerY') dy = midY - (b.minY + b.maxY) / 2;
+      if (Math.abs(dx) > 1e-9 || Math.abs(dy) > 1e-9) {
+        shifts.set(ent.id, { x: dx, y: dy });
+      }
+    }
+  }
+
+  return entities.map((e) => {
+    const s = shifts.get(e.id);
+    return s ? translateEntity(e, s.x, s.y) : e;
+  });
+}
+
+/** Move selected entities to the front (rendered last) or back (rendered first) of the drawing order */
+export function reorderEntities(
+  entities: CadEntity[],
+  selectedIds: Set<string>,
+  mode: 'front' | 'back'
+): CadEntity[] {
+  if (selectedIds.size === 0) return entities;
+  const sel: CadEntity[] = [];
+  const rest: CadEntity[] = [];
+  for (const e of entities) {
+    if (selectedIds.has(e.id)) sel.push(e);
+    else rest.push(e);
+  }
+  return mode === 'front' ? [...rest, ...sel] : [...sel, ...rest];
+}
+

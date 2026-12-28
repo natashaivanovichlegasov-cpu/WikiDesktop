@@ -2,6 +2,8 @@ import React, { useMemo, useState } from 'react';
 import {
   Blocks,
   Download,
+  Filter,
+  Grid3X3,
   Plus,
   Search,
   Sparkles,
@@ -13,14 +15,23 @@ import {
   BUILTIN_CAD_BLOCKS,
   type CadLibraryBlock,
 } from '../lib/cad/blockLibrary';
-import { computeExtents, formatArea, formatMeasure } from '../lib/cad/geometry';
+import { computeExtents, entityTypeLabelPt, formatArea, formatMeasure } from '../lib/cad/geometry';
 import {
+  type QuickSelectFilter,
+  type StairOptions,
+  type StructuralGridOptions,
   type TableOptions,
   computeTakeoffRows,
   exportTakeoffCsv,
+  filterEntitiesByCriteria,
 } from '../lib/cad/powerTools';
 import { triggerDownload } from '../lib/cad/dxfExporter';
-import { type CadDocument, type CadEntity } from '../lib/cad/types';
+import {
+  ACI_PALETTE,
+  type CadDocument,
+  type CadEntity,
+  type CadLineType,
+} from '../lib/cad/types';
 
 function BlockMiniPreview({ entities }: { entities: CadEntity[] }) {
   const ext = useMemo(() => computeExtents(entities), [entities]);
@@ -592,6 +603,563 @@ export function CadTakeoffModal({ doc, onPurge, onClose }: CadTakeoffModalProps)
               Exportar CSV
             </button>
           </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface CadFindReplaceModalProps {
+  entities: CadEntity[];
+  onFocusEntity: (entityId: string) => void;
+  onReplaceAll: (findText: string, replaceText: string, matchCase: boolean) => void;
+  onClose: () => void;
+}
+
+export function CadFindReplaceModal({
+  entities,
+  onFocusEntity,
+  onReplaceAll,
+  onClose,
+}: CadFindReplaceModalProps) {
+  const [findText, setFindText] = useState('');
+  const [replaceText, setReplaceText] = useState('');
+  const [matchCase, setMatchCase] = useState(false);
+
+  const textMatches = useMemo(() => {
+    const q = findText.trim();
+    const allTexts = entities.filter(
+      (e): e is Extract<CadEntity, { type: 'TEXT' }> => e.type === 'TEXT'
+    );
+    if (!q) return allTexts.slice(0, 30);
+    const needle = matchCase ? q : q.toLowerCase();
+    return allTexts.filter((e) => (matchCase ? e.text : e.text.toLowerCase()).includes(needle));
+  }, [entities, findText, matchCase]);
+
+  return (
+    <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4">
+      <div className="flex flex-col w-full max-w-lg max-h-[82%] rounded-lg border border-white/15 bg-[#121822] text-slate-100 shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/10">
+          <div className="flex items-center gap-2 font-semibold text-xs">
+            <Search className="h-4 w-4 text-sky-400" />
+            <span>Buscar e Substituir Textos (FIND)</span>
+          </div>
+          <button type="button" onClick={onClose} className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="p-4 space-y-2.5 text-xs border-b border-white/10">
+          <label className="block space-y-1">
+            <span className="text-[10px] text-slate-400 uppercase tracking-wider">Buscar</span>
+            <input
+              type="text"
+              autoFocus
+              value={findText}
+              onChange={(e) => setFindText(e.target.value)}
+              placeholder="Ex.: SALA, Q1, R00..."
+              className="w-full px-2.5 py-1.5 rounded bg-black/35 border border-white/10 focus:outline-none focus:border-sky-400"
+            />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-[10px] text-slate-400 uppercase tracking-wider">Substituir por</span>
+            <input
+              type="text"
+              value={replaceText}
+              onChange={(e) => setReplaceText(e.target.value)}
+              placeholder="Novo texto..."
+              className="w-full px-2.5 py-1.5 rounded bg-black/35 border border-white/10 focus:outline-none focus:border-sky-400"
+            />
+          </label>
+          <label className="flex items-center gap-2 cursor-pointer pt-0.5">
+            <input
+              type="checkbox"
+              checked={matchCase}
+              onChange={(e) => setMatchCase(e.target.checked)}
+              className="accent-sky-500"
+            />
+            <span className="text-[11px] text-slate-300">Diferenciar maiúsculas/minúsculas</span>
+          </label>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-2 space-y-1">
+          {textMatches.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onFocusEntity(item.id)}
+              className="w-full text-left px-2.5 py-1.5 rounded hover:bg-sky-500/15 flex items-center justify-between gap-2 text-[11px]"
+            >
+              <span className="truncate font-mono">{item.text}</span>
+              <span className="text-[9.5px] font-mono text-slate-500 shrink-0">{item.layer}</span>
+            </button>
+          ))}
+          {textMatches.length === 0 && (
+            <div className="py-6 text-center text-[11px] text-slate-500">
+              Nenhum texto encontrado.
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between px-4 py-2.5 border-t border-white/10 bg-black/20">
+          <span className="text-[10.5px] font-mono text-slate-400 tabular-nums">
+            {textMatches.length} ocorrência(s)
+          </span>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={onClose} className="px-3 py-1.5 rounded border border-white/10 hover:bg-white/5 text-xs">
+              Fechar
+            </button>
+            <button
+              type="button"
+              disabled={!findText.trim() || textMatches.length === 0}
+              onClick={() => onReplaceAll(findText.trim(), replaceText, matchCase)}
+              className="px-3 py-1.5 rounded bg-sky-500 text-slate-950 font-semibold hover:bg-sky-400 disabled:opacity-40 text-xs"
+            >
+              Substituir tudo
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface CadStairModalProps {
+  units: string;
+  onConfirm: (opts: StairOptions) => void;
+  onClose: () => void;
+}
+
+export function CadStairModal({ units, onConfirm, onClose }: CadStairModalProps) {
+  const [width, setWidth] = useState(units === 'm' ? 1.2 : 120);
+  const [treadDepth, setTreadDepth] = useState(units === 'm' ? 0.28 : 28);
+  const [steps, setSteps] = useState(12);
+  const [showNumbers, setShowNumbers] = useState(true);
+
+  const totalLen = width > 0 ? steps * treadDepth : 0;
+
+  return (
+    <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4">
+      <div className="w-full max-w-sm rounded-lg border border-white/15 bg-[#121822] text-slate-100 shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/10">
+          <div className="flex items-center gap-2 font-semibold text-xs">
+            <Table2 className="h-4 w-4 text-sky-400" />
+            <span>Gerador de Escada (STAIR)</span>
+          </div>
+          <button type="button" onClick={onClose} className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="p-4 space-y-3 text-xs">
+          <div className="grid grid-cols-3 gap-2">
+            <label className="space-y-1">
+              <span className="text-[10px] text-slate-400">Largura ({units})</span>
+              <input
+                type="number"
+                min={0.4}
+                step="any"
+                value={width}
+                onChange={(e) => setWidth(Math.max(0.4, Number(e.target.value) || 1))}
+                className="w-full px-2 py-1.5 rounded bg-black/35 border border-white/10 font-mono tabular-nums"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[10px] text-slate-400">Piso ({units})</span>
+              <input
+                type="number"
+                min={0.15}
+                step="any"
+                value={treadDepth}
+                onChange={(e) => setTreadDepth(Math.max(0.15, Number(e.target.value) || 0.28))}
+                className="w-full px-2 py-1.5 rounded bg-black/35 border border-white/10 font-mono tabular-nums"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[10px] text-slate-400">Degraus</span>
+              <input
+                type="number"
+                min={2}
+                max={40}
+                value={steps}
+                onChange={(e) => setSteps(Math.max(2, Math.min(40, Number(e.target.value) || 10)))}
+                className="w-full px-2 py-1.5 rounded bg-black/35 border border-white/10 font-mono tabular-nums"
+              />
+            </label>
+          </div>
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={showNumbers}
+              onChange={(e) => setShowNumbers(e.target.checked)}
+              className="accent-sky-500"
+            />
+            <span className="text-[11px] text-slate-300">Numerar degraus automaticamente</span>
+          </label>
+          <div className="text-[10.5px] font-mono text-slate-400 tabular-nums pt-1 border-t border-white/10">
+            Comprimento total estimado: {totalLen.toFixed(2)} {units}
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={onClose} className="px-3 py-1.5 rounded border border-white/10 hover:bg-white/5">
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={() => onConfirm({ width, treadDepth, steps, showNumbers })}
+              className="px-3 py-1.5 rounded bg-sky-500 text-slate-950 font-semibold hover:bg-sky-400"
+            >
+              Posicionar
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const ENTITY_TYPES_LIST: ReadonlyArray<CadEntity['type']> = [
+  'LINE',
+  'POLYLINE',
+  'RECT',
+  'CIRCLE',
+  'ARC',
+  'ELLIPSE',
+  'SPLINE',
+  'HATCH',
+  'DIMENSION',
+  'TEXT',
+  'POINT',
+];
+
+interface CadQuickSelectModalProps {
+  doc: CadDocument;
+  visibleLayers: Set<string>;
+  onApply: (matchedIds: string[], mode: 'replace' | 'add' | 'remove') => void;
+  onClose: () => void;
+}
+
+export function CadQuickSelectModal({
+  doc,
+  visibleLayers,
+  onApply,
+  onClose,
+}: CadQuickSelectModalProps) {
+  const [type, setType] = useState<QuickSelectFilter['type']>('ALL');
+  const [layer, setLayer] = useState<string>('ALL');
+  const [color, setColor] = useState<string>('ALL');
+  const [lineType, setLineType] = useState<QuickSelectFilter['lineType']>('ALL');
+  const [minLenStr, setMinLenStr] = useState('');
+  const [maxLenStr, setMaxLenStr] = useState('');
+  const [onlyVisible, setOnlyVisible] = useState(true);
+  const [mode, setMode] = useState<'replace' | 'add' | 'remove'>('replace');
+
+  const matches = useMemo(() => {
+    const minLength = minLenStr.trim() !== '' ? Number(minLenStr) : null;
+    const maxLength = maxLenStr.trim() !== '' ? Number(maxLenStr) : null;
+    return filterEntitiesByCriteria(
+      doc.entities,
+      { type, layer, color, lineType, minLength, maxLength },
+      onlyVisible ? visibleLayers : undefined
+    );
+  }, [doc.entities, type, layer, color, lineType, minLenStr, maxLenStr, onlyVisible, visibleLayers]);
+
+  return (
+    <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4">
+      <div className="w-full max-w-md rounded-lg border border-white/15 bg-[#121822] text-slate-100 shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/10">
+          <div className="flex items-center gap-2 font-semibold text-xs">
+            <Filter className="h-4 w-4 text-sky-400" />
+            <span>Seleção Rápida (QSELECT)</span>
+          </div>
+          <button type="button" onClick={onClose} className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="p-4 space-y-3 text-xs">
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="space-y-1">
+              <span className="text-[10px] text-slate-400 uppercase tracking-wider">Tipo de entidade</span>
+              <select
+                value={type}
+                onChange={(e) => setType(e.target.value as QuickSelectFilter['type'])}
+                className="w-full px-2 py-1.5 rounded bg-black/40 border border-white/10 font-mono text-[11px]"
+              >
+                <option value="ALL">Todos os tipos</option>
+                {ENTITY_TYPES_LIST.map((t) => (
+                  <option key={t} value={t}>
+                    {entityTypeLabelPt(t)} ({t})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span className="text-[10px] text-slate-400 uppercase tracking-wider">Camada</span>
+              <select
+                value={layer}
+                onChange={(e) => setLayer(e.target.value)}
+                className="w-full px-2 py-1.5 rounded bg-black/40 border border-white/10 font-mono text-[11px]"
+              >
+                <option value="ALL">Todas as camadas</option>
+                {doc.layers.map((l) => (
+                  <option key={l.id} value={l.name}>
+                    {l.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span className="text-[10px] text-slate-400 uppercase tracking-wider">Cor</span>
+              <select
+                value={color}
+                onChange={(e) => setColor(e.target.value)}
+                className="w-full px-2 py-1.5 rounded bg-black/40 border border-white/10 font-mono text-[11px]"
+              >
+                <option value="ALL">Qualquer cor</option>
+                <option value="BYLAYER">BYLAYER</option>
+                {ACI_PALETTE.slice(0, 12).map((c) => (
+                  <option key={c.index} value={c.hex}>
+                    {c.name} ({c.hex})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span className="text-[10px] text-slate-400 uppercase tracking-wider">Tipo de linha</span>
+              <select
+                value={lineType}
+                onChange={(e) => setLineType(e.target.value as CadLineType | 'ALL' | 'BYLAYER')}
+                className="w-full px-2 py-1.5 rounded bg-black/40 border border-white/10 font-mono text-[11px]"
+              >
+                <option value="ALL">Qualquer tipo</option>
+                <option value="BYLAYER">BYLAYER</option>
+                <option value="CONTINUOUS">CONTINUOUS</option>
+                <option value="DASHED">DASHED</option>
+                <option value="CENTER">CENTER</option>
+                <option value="DOT">DOT</option>
+              </select>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="space-y-1">
+              <span className="text-[10px] text-slate-400 uppercase tracking-wider">
+                Compr. mín. ({doc.units})
+              </span>
+              <input
+                type="number"
+                step="any"
+                value={minLenStr}
+                onChange={(e) => setMinLenStr(e.target.value)}
+                placeholder="Sem mínimo"
+                className="w-full px-2 py-1.5 rounded bg-black/35 border border-white/10 font-mono tabular-nums text-[11px]"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[10px] text-slate-400 uppercase tracking-wider">
+                Compr. máx. ({doc.units})
+              </span>
+              <input
+                type="number"
+                step="any"
+                value={maxLenStr}
+                onChange={(e) => setMaxLenStr(e.target.value)}
+                placeholder="Sem máximo"
+                className="w-full px-2 py-1.5 rounded bg-black/35 border border-white/10 font-mono tabular-nums text-[11px]"
+              />
+            </label>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1.5 pt-1">
+            {(
+              [
+                { id: 'replace', label: 'Substituir' },
+                { id: 'add', label: 'Adicionar' },
+                { id: 'remove', label: 'Subtrair' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setMode(opt.id)}
+                className={`py-1.5 rounded border text-[11px] font-medium transition-colors ${
+                  mode === opt.id
+                    ? 'bg-sky-500/20 border-sky-400 text-sky-300'
+                    : 'border-white/10 text-slate-400 hover:bg-white/5'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={onlyVisible}
+              onChange={(e) => setOnlyVisible(e.target.checked)}
+              className="accent-sky-500"
+            />
+            <span className="text-[11px] text-slate-300">Considerar apenas camadas visíveis</span>
+          </label>
+        </div>
+
+        <div className="flex items-center justify-between px-4 py-2.5 border-t border-white/10 bg-black/20">
+          <span className="text-[11px] font-mono text-sky-300 tabular-nums">
+            {matches.length} correspondência(s)
+          </span>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={onClose} className="px-3 py-1.5 rounded border border-white/10 hover:bg-white/5 text-xs">
+              Fechar
+            </button>
+            <button
+              type="button"
+              disabled={matches.length === 0}
+              onClick={() => onApply(matches.map((m) => m.id), mode)}
+              className="px-3 py-1.5 rounded bg-sky-500 text-slate-950 font-semibold hover:bg-sky-400 disabled:opacity-40 text-xs"
+            >
+              Aplicar seleção
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface CadStructuralGridModalProps {
+  units: string;
+  onConfirm: (opts: StructuralGridOptions) => void;
+  onClose: () => void;
+}
+
+export function CadStructuralGridModal({
+  units,
+  onConfirm,
+  onClose,
+}: CadStructuralGridModalProps) {
+  const isMeters = units === 'm';
+  const [xInput, setXInput] = useState(isMeters ? '4, 4, 3.5, 4' : '400, 400, 350, 400');
+  const [yInput, setYInput] = useState(isMeters ? '5, 4, 5' : '500, 400, 500');
+  const [overhang, setOverhang] = useState(isMeters ? 1.2 : 120);
+  const [bubbleRadius, setBubbleRadius] = useState(isMeters ? 0.35 : 35);
+  const [xLabelStyle, setXLabelStyle] = useState<'letters' | 'numbers'>('letters');
+  const [yLabelStyle, setYLabelStyle] = useState<'numbers' | 'letters'>('numbers');
+
+  const parseSpacings = (raw: string) =>
+    raw
+      .split(/[\s,;]+/)
+      .map((s) => Number(s.replace(',', '.')))
+      .filter((v) => Number.isFinite(v) && v > 0);
+
+  const xSpacings = useMemo(() => parseSpacings(xInput), [xInput]);
+  const ySpacings = useMemo(() => parseSpacings(yInput), [yInput]);
+  const totalX = xSpacings.reduce((a, b) => a + b, 0);
+  const totalY = ySpacings.reduce((a, b) => a + b, 0);
+
+  return (
+    <div className="absolute inset-0 z-40 flex items-center justify-center bg-black/60 backdrop-blur-[2px] p-4">
+      <div className="w-full max-w-md rounded-lg border border-white/15 bg-[#121822] text-slate-100 shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-2.5 border-b border-white/10">
+          <div className="flex items-center gap-2 font-semibold text-xs">
+            <Grid3X3 className="h-4 w-4 text-rose-400" />
+            <span>Gerador de Eixos Estruturais (EIXOS)</span>
+          </div>
+          <button type="button" onClick={onClose} className="p-1 rounded hover:bg-white/10 text-slate-400 hover:text-white">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="p-4 space-y-3 text-xs">
+          <label className="block space-y-1">
+            <span className="text-[10px] text-slate-400 uppercase tracking-wider">
+              Vãos em X separados por vírgula ({units})
+            </span>
+            <input
+              type="text"
+              value={xInput}
+              onChange={(e) => setXInput(e.target.value)}
+              placeholder="Ex.: 4, 4, 3.5"
+              className="w-full px-2.5 py-1.5 rounded bg-black/35 border border-white/10 font-mono text-[11px]"
+            />
+          </label>
+          <label className="block space-y-1">
+            <span className="text-[10px] text-slate-400 uppercase tracking-wider">
+              Vãos em Y separados por vírgula ({units})
+            </span>
+            <input
+              type="text"
+              value={yInput}
+              onChange={(e) => setYInput(e.target.value)}
+              placeholder="Ex.: 5, 4, 5"
+              className="w-full px-2.5 py-1.5 rounded bg-black/35 border border-white/10 font-mono text-[11px]"
+            />
+          </label>
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="space-y-1">
+              <span className="text-[10px] text-slate-400">Prolongamento ({units})</span>
+              <input
+                type="number"
+                step="any"
+                min={0.2}
+                value={overhang}
+                onChange={(e) => setOverhang(Math.max(0.2, Number(e.target.value) || 1))}
+                className="w-full px-2 py-1.5 rounded bg-black/35 border border-white/10 font-mono tabular-nums"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[10px] text-slate-400">Raio da bolha ({units})</span>
+              <input
+                type="number"
+                step="any"
+                min={0.1}
+                value={bubbleRadius}
+                onChange={(e) => setBubbleRadius(Math.max(0.1, Number(e.target.value) || 0.35))}
+                className="w-full px-2 py-1.5 rounded bg-black/35 border border-white/10 font-mono tabular-nums"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-[10px] text-slate-400">Rótulos X</span>
+              <select
+                value={xLabelStyle}
+                onChange={(e) => setXLabelStyle(e.target.value as 'letters' | 'numbers')}
+                className="w-full px-2 py-1.5 rounded bg-black/40 border border-white/10 text-[11px]"
+              >
+                <option value="letters">Letras (A, B, C...)</option>
+                <option value="numbers">Números (1, 2, 3...)</option>
+              </select>
+            </label>
+            <label className="space-y-1">
+              <span className="text-[10px] text-slate-400">Rótulos Y</span>
+              <select
+                value={yLabelStyle}
+                onChange={(e) => setYLabelStyle(e.target.value as 'numbers' | 'letters')}
+                className="w-full px-2 py-1.5 rounded bg-black/40 border border-white/10 text-[11px]"
+              >
+                <option value="numbers">Números (1, 2, 3...)</option>
+                <option value="letters">Letras (A, B, C...)</option>
+              </select>
+            </label>
+          </div>
+          <div className="text-[10.5px] font-mono text-slate-400 tabular-nums pt-1 border-t border-white/10">
+            {xSpacings.length + 1} eixos X ({totalX.toFixed(2)} {units}) · {ySpacings.length + 1} eixos Y ({totalY.toFixed(2)} {units})
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2 px-4 py-2.5 border-t border-white/10 bg-black/20">
+          <button type="button" onClick={onClose} className="px-3 py-1.5 rounded border border-white/10 hover:bg-white/5 text-xs">
+            Cancelar
+          </button>
+          <button
+            type="button"
+            disabled={xSpacings.length === 0 || ySpacings.length === 0}
+            onClick={() =>
+              onConfirm({ xSpacings, ySpacings, overhang, bubbleRadius, xLabelStyle, yLabelStyle })
+            }
+            className="px-3 py-1.5 rounded bg-rose-500 text-slate-950 font-semibold hover:bg-rose-400 disabled:opacity-40 text-xs"
+          >
+            Gerar na origem
+          </button>
         </div>
       </div>
     </div>

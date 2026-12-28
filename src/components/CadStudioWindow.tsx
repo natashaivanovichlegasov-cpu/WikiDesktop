@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpRight,
   Blocks,
+  Bookmark,
   BoxSelect,
   ChevronDown,
   ChevronUp,
@@ -17,6 +18,7 @@ import {
   EyeOff,
   FileCode2,
   FilePlus2,
+  Filter,
   FlipHorizontal2,
   FolderOpen,
   Grid2X2,
@@ -51,6 +53,7 @@ import {
   Square,
   SunMoon,
   Table2,
+  Target,
   Terminal,
   Trash2,
   Type,
@@ -134,6 +137,10 @@ import {
 } from './CadModals';
 import {
   CadBlockLibraryModal,
+  CadFindReplaceModal,
+  CadQuickSelectModal,
+  CadStairModal,
+  CadStructuralGridModal,
   CadTableModal,
   CadTakeoffModal,
 } from './CadPowerModals';
@@ -145,20 +152,36 @@ import {
   saveCustomBlocks,
 } from '../lib/cad/blockLibrary';
 import {
+  type BoundsAlignMode,
+  type StairOptions,
   type TableOptions,
+  alignEntitiesBounds,
   alignEntity,
   breakEntityAtPoint,
+  buildAngularDimensionEntities,
+  buildAutoDimensionsForEntities,
+  buildCenterMarksForEntities,
   buildLeaderEntities,
+  buildMlineWallEntities,
   buildRadiusDimensionEntities,
   buildRevcloudEntity,
+  buildStairEntities,
+  buildStructuralGridEntities,
   buildTableEntities,
   buildXLineEntity,
   divideEntity,
   purgeAndAuditDocument,
+  reorderEntities,
 } from '../lib/cad/powerTools';
 
 interface CadStudioWindowProps {
   onClose?: () => void;
+}
+
+interface CadSavedView {
+  id: string;
+  name: string;
+  viewport: CadViewport;
 }
 
 interface CadTabState {
@@ -170,6 +193,8 @@ interface CadTabState {
   viewport: CadViewport;
   activeLayer: string;
   selectedIds: string[];
+  savedViews?: CadSavedView[];
+  layerVisibilitySnapshot?: Record<string, boolean> | null;
 }
 
 const MAX_UNDO = 60;
@@ -197,9 +222,12 @@ const TOOL_ITEMS: ReadonlyArray<{
   { id: 'leader', label: 'Chamada / Seta (Leader)', shortcut: 'LE', icon: ArrowUpRight, group: 'draw' },
   { id: 'xline', label: 'Linha auxiliar (XLine)', shortcut: 'XL', icon: Compass, group: 'draw' },
   { id: 'table', label: 'Tabela técnica', shortcut: 'TB', icon: Table2, group: 'draw' },
+  { id: 'stair', label: 'Escada paramétrica', shortcut: 'ST', icon: Table2, group: 'draw' },
+  { id: 'mline', label: 'Parede dupla (MLine)', shortcut: 'ML', icon: Square, group: 'draw' },
   { id: 'text', label: 'Texto', shortcut: 'T', icon: Type, group: 'draw' },
   { id: 'dimension', label: 'Cota Linear', shortcut: 'DIM', icon: Ruler, group: 'draw' },
   { id: 'radius_dim', label: 'Cota de Raio / Diâmetro', shortcut: 'DRA', icon: Circle, group: 'draw' },
+  { id: 'angle_dim', label: 'Cota Angular', shortcut: 'DAN', icon: Compass, group: 'draw' },
   { id: 'point', label: 'Ponto', shortcut: 'PT', icon: Crosshair, group: 'draw' },
   { id: 'block', label: 'Inserir Bloco', shortcut: 'I', icon: Blocks, group: 'draw' },
   { id: 'measure', label: 'Medir distância', shortcut: 'M', icon: Ruler, group: 'measure' },
@@ -238,9 +266,12 @@ const COMMAND_PROMPTS: Record<CadTool, string> = {
   leader: 'Clique na ponta da seta e depois no ponto do texto da chamada.',
   xline: 'Clique para posicionar a linha auxiliar de construção.',
   table: 'Clique no canto superior esquerdo para posicionar a tabela técnica.',
+  stair: 'Clique no desenho para posicionar a escada paramétrica.',
+  mline: 'Clique os pontos do eixo da parede dupla (Enter/Duplo clique finaliza).',
   text: 'Clique no ponto de inserção do texto.',
   dimension: 'Especifique 1º ponto, 2º ponto e a posição da linha de cota.',
   radius_dim: 'Clique em um círculo ou arco para cotar o raio ou diâmetro.',
+  angle_dim: 'Clique no vértice, depois no 1º raio e no 2º raio do ângulo.',
   point: 'Clique para inserir um ponto de referência.',
   block: 'Clique no desenho para posicionar o bloco selecionado.',
   measure: 'Clique dois pontos para medir distância, ΔX, ΔY e ângulo.',
@@ -347,6 +378,7 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
   const [gridSnap, setGridSnap] = useState(false);
   const [showRulers, setShowRulers] = useState(true);
   const [showMinimap, setShowMinimap] = useState(true);
+  const [dynMode, setDynMode] = useState(true);
   const [monochrome, setMonochrome] = useState(false);
   const [isLightCanvas, setIsLightCanvas] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<'props' | 'layers' | 'info'>('layers');
@@ -398,6 +430,14 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
   const [showBlockModal, setShowBlockModal] = useState(false);
   const [showTableModal, setShowTableModal] = useState(false);
   const [showTakeoffModal, setShowTakeoffModal] = useState(false);
+  const [showFindModal, setShowFindModal] = useState(false);
+  const [showStairModal, setShowStairModal] = useState(false);
+  const [showQuickSelectModal, setShowQuickSelectModal] = useState(false);
+  const [showGridModal, setShowGridModal] = useState(false);
+  const [newViewName, setNewViewName] = useState('');
+  const [mlineThickness, setMlineThickness] = useState(0.15);
+  const [mlineFillCore, setMlineFillCore] = useState(true);
+  const [pendingStair, setPendingStair] = useState<StairOptions | null>(null);
   const [textModal, setTextModal] = useState<{ pos: CadPoint2D; value: string; height: number } | null>(null);
   const [leaderModal, setLeaderModal] = useState<{ arrow: CadPoint2D; bend: CadPoint2D; value: string; height: number } | null>(null);
 
@@ -779,6 +819,97 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
     return [...draftPoints, effectiveCursor];
   }, [activeTool, draftPoints, effectiveCursor]);
 
+  const ghostEntities = useMemo<CadEntity[]>(() => {
+    if (draftPoints.length === 0) return [];
+    if (activeTool === 'mline') {
+      return buildMlineWallEntities([...draftPoints, effectiveCursor], mlineThickness, activeLayer, mlineFillCore);
+    }
+    if (selectedEntities.length === 0 || selectedEntities.length > 80) return [];
+    const p0 = draftPoints[0];
+    const p1 = effectiveCursor;
+    if (activeTool === 'move' || activeTool === 'copy') {
+      const dx = p1.x - p0.x;
+      const dy = p1.y - p0.y;
+      return selectedEntities.map((e) => translateEntity(e, dx, dy));
+    }
+    if (activeTool === 'rotate') {
+      const ang = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+      return selectedEntities.map((e) => rotateEntity(e, p0, ang));
+    }
+    if (activeTool === 'mirror') {
+      return selectedEntities.map((e) => mirrorEntity(e, p0, p1));
+    }
+    if (activeTool === 'align' && draftPoints.length === 3) {
+      return selectedEntities.map((e) =>
+        alignEntity(e, draftPoints[0], draftPoints[1], draftPoints[2], p1, translateEntity, rotateEntity)
+      );
+    }
+    return [];
+  }, [activeTool, draftPoints, effectiveCursor, selectedEntities, mlineThickness, mlineFillCore, activeLayer]);
+
+  const dynamicHud = useMemo<string[] | null>(() => {
+    if (!dynMode || activeTool === 'pan' || panStateRef.current) return null;
+    if (draftPoints.length === 0) {
+      if (activeTool === 'scale' && selectedEntities.length > 0) {
+        return [`Escala: ×${scaleFactor}`, `${selectedEntities.length} sel.`];
+      }
+      if (activeTool === 'offset' && pendingOffsetId) {
+        return [`Offset: ${formatMeasure(offsetDist, doc.units)}`, 'Clique no lado'];
+      }
+      return null;
+    }
+    const base = draftPoints[draftPoints.length - 1];
+    const dx = effectiveCursor.x - base.x;
+    const dy = effectiveCursor.y - base.y;
+    const dist = Math.hypot(dx, dy);
+    const ang = ((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360;
+    if (activeTool === 'circle' || activeTool === 'polygon') {
+      return [`R = ${formatMeasure(dist, doc.units)}`, `∠ ${ang.toFixed(1)}°`];
+    }
+    if (activeTool === 'rect' || activeTool === 'revcloud') {
+      const w = Math.abs(dx);
+      const h = Math.abs(dy);
+      return [
+        `${formatMeasure(w, doc.units)} × ${formatMeasure(h, doc.units)}`,
+        `Área ${formatArea(w * h, doc.units)}`,
+      ];
+    }
+    if (activeTool === 'ellipse') {
+      return [`Rx = ${formatMeasure(Math.abs(dx), doc.units)}`, `Ry = ${formatMeasure(Math.abs(dy), doc.units)}`];
+    }
+    if (activeTool === 'move' || activeTool === 'copy') {
+      return [
+        `ΔX ${formatCoord(dx, doc.units)}  ΔY ${formatCoord(dy, doc.units)}`,
+        `D = ${formatMeasure(dist, doc.units)}`,
+      ];
+    }
+    if (activeTool === 'rotate') {
+      return [`∠ ${ang.toFixed(1)}°`, `${selectedEntities.length} entidade(s)`];
+    }
+    if (activeTool === 'angle_dim' && draftPoints.length === 2) {
+      const v = draftPoints[0];
+      const a1 = Math.atan2(draftPoints[1].y - v.y, draftPoints[1].x - v.x);
+      const a2 = Math.atan2(effectiveCursor.y - v.y, effectiveCursor.x - v.x);
+      let sw = Math.abs(((a2 - a1) * 180) / Math.PI) % 360;
+      if (sw > 180) sw = 360 - sw;
+      return [`∠ ${sw.toFixed(1)}°`];
+    }
+    if (['line', 'polyline', 'spline', 'mline', 'dimension', 'leader'].includes(activeTool)) {
+      return [`L = ${formatMeasure(dist, doc.units)}`, `∠ ${ang.toFixed(1)}°`];
+    }
+    return null;
+  }, [
+    dynMode,
+    activeTool,
+    draftPoints,
+    effectiveCursor,
+    doc.units,
+    selectedEntities.length,
+    scaleFactor,
+    pendingOffsetId,
+    offsetDist,
+  ]);
+
   // Render loop
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -808,6 +939,8 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
       showCrosshair: activeTool !== 'pan' && !panStateRef.current,
       selectionBox,
       previewEntity,
+      ghostEntities,
+      dynamicHud,
       measureSegment,
       areaPoints,
       polarGuide,
@@ -830,6 +963,8 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
     activeTool,
     selectionBox,
     previewEntity,
+    ghostEntities,
+    dynamicHud,
     measureSegment,
     areaPoints,
     polarGuide,
@@ -854,6 +989,10 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
       }
       if (tool === 'table') {
         setShowTableModal(true);
+        return;
+      }
+      if (tool === 'stair') {
+        setShowStairModal(true);
         return;
       }
       setActiveTool(tool);
@@ -894,6 +1033,10 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
           },
         ]);
         logCmd(`Hachura ${hatchPattern} aplicada (${draftPoints.length} vértices).`);
+      } else if (activeTool === 'mline' && draftPoints.length >= 2) {
+        const wallEnts = buildMlineWallEntities(draftPoints, mlineThickness, activeLayer, mlineFillCore);
+        commitEntities((prev) => [...prev, ...wallEnts]);
+        logCmd(`Parede dupla criada (${draftPoints.length} vértices, e=${mlineThickness} ${doc.units}).`);
       } else if (activeTool === 'area' && draftPoints.length >= 3) {
         const area = getPolygonArea(draftPoints);
         let perim = 0;
@@ -906,7 +1049,7 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
       }
       setDraftPoints([]);
     },
-    [activeTool, draftPoints, activeLayer, hatchPattern, hatchScale, doc.units, commitEntities, logCmd]
+    [activeTool, draftPoints, activeLayer, hatchPattern, hatchScale, mlineThickness, mlineFillCore, doc.units, commitEntities, logCmd]
   );
 
   const deleteSelected = useCallback(() => {
@@ -974,6 +1117,178 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
     setSelectedIds(new Set([poly.id]));
     logCmd(`${lines.length} linhas unidas em polilinha (${poly.closed ? 'fechada' : 'aberta'}).`);
   }, [commitEntities, setSelectedIds, logCmd, flashStatus]);
+
+  const handleCenterMark = useCallback(() => {
+    const ids = new Set(currentTabRef.current.selectedIds);
+    const pool =
+      ids.size > 0
+        ? currentTabRef.current.doc.entities.filter((e) => ids.has(e.id))
+        : currentTabRef.current.doc.entities;
+    const marks = buildCenterMarksForEntities(pool, currentTabRef.current.activeLayer);
+    if (marks.length === 0) {
+      flashStatus('Nenhum círculo, arco ou elipse encontrado para marcar o centro.');
+      return;
+    }
+    commitEntities((prev) => [...prev, ...marks]);
+    const msg = `Marca de centro: ${marks.length / 2} eixo(s) inserido(s).`;
+    logCmd(msg);
+    flashStatus(msg);
+  }, [commitEntities, logCmd, flashStatus]);
+
+  const handleAutoDim = useCallback(() => {
+    const ids = new Set(currentTabRef.current.selectedIds);
+    if (ids.size === 0) {
+      flashStatus('Selecione linhas, retângulos, círculos ou polilinhas para cotar (QDIM).');
+      return;
+    }
+    const sel = currentTabRef.current.doc.entities.filter((e) => ids.has(e.id));
+    const dims = buildAutoDimensionsForEntities(
+      sel,
+      currentTabRef.current.doc.units,
+      currentTabRef.current.activeLayer
+    );
+    if (dims.length === 0) {
+      flashStatus('As entidades selecionadas não suportam cota automática.');
+      return;
+    }
+    commitEntities((prev) => [...prev, ...dims]);
+    const msg = `Cota rápida: ${dims.length} anotação(ões) gerada(s).`;
+    logCmd(msg);
+    flashStatus(msg);
+  }, [commitEntities, logCmd, flashStatus]);
+
+  const handleAlignBounds = useCallback(
+    (mode: BoundsAlignMode) => {
+      const ids = new Set(currentTabRef.current.selectedIds);
+      const minNeed = mode === 'distH' || mode === 'distV' ? 3 : 2;
+      if (ids.size < minNeed) {
+        flashStatus(`Selecione ao menos ${minNeed} entidades para esta operação.`);
+        return;
+      }
+      commitEntities((prev) => alignEntitiesBounds(prev, ids, mode));
+      logCmd(`Alinhamento/distribuição aplicado (${mode}).`);
+    },
+    [commitEntities, logCmd, flashStatus]
+  );
+
+  const handleReorder = useCallback(
+    (mode: 'front' | 'back') => {
+      const ids = new Set(currentTabRef.current.selectedIds);
+      if (ids.size === 0) {
+        flashStatus('Selecione ao menos 1 entidade para alterar a ordem de desenho.');
+        return;
+      }
+      commitEntities((prev) => reorderEntities(prev, ids, mode));
+      logCmd(mode === 'front' ? 'Entidade(s) trazida(s) para frente.' : 'Entidade(s) enviada(s) para trás.');
+    },
+    [commitEntities, logCmd, flashStatus]
+  );
+
+  const handleLayerIsolate = useCallback(() => {
+    const ids = new Set(currentTabRef.current.selectedIds);
+    if (ids.size === 0) {
+      flashStatus('Selecione ao menos 1 entidade para isolar sua camada (LAYISO).');
+      return;
+    }
+    const keepLayers = new Set(
+      currentTabRef.current.doc.entities.filter((e) => ids.has(e.id)).map((e) => e.layer)
+    );
+    updateCurrentTab((t) => {
+      const snapshot = t.layerVisibilitySnapshot ?? Object.fromEntries(t.doc.layers.map((l) => [l.name, l.visible]));
+      return {
+        ...t,
+        layerVisibilitySnapshot: snapshot,
+        doc: {
+          ...t.doc,
+          layers: t.doc.layers.map((l) => ({ ...l, visible: keepLayers.has(l.name) })),
+        },
+      };
+    });
+    const msg = `Camada(s) isolada(s): ${Array.from(keepLayers).join(', ')}.`;
+    logCmd(msg);
+    flashStatus(msg);
+  }, [updateCurrentTab, logCmd, flashStatus]);
+
+  const handleLayerUnisolate = useCallback(() => {
+    updateCurrentTab((t) => {
+      const snap = t.layerVisibilitySnapshot;
+      return {
+        ...t,
+        layerVisibilitySnapshot: null,
+        doc: {
+          ...t.doc,
+          layers: t.doc.layers.map((l) => ({ ...l, visible: snap ? (snap[l.name] ?? true) : true })),
+        },
+      };
+    });
+    logCmd('Visibilidade das camadas restaurada (LAYUNISO).');
+    flashStatus('Visibilidade das camadas restaurada.');
+  }, [updateCurrentTab, logCmd, flashStatus]);
+
+  const handleWblockExport = useCallback(() => {
+    const ids = new Set(currentTabRef.current.selectedIds);
+    if (ids.size === 0) {
+      flashStatus('Selecione entidades para exportar como DXF isolado (WBLOCK).');
+      return;
+    }
+    const curDoc = currentTabRef.current.doc;
+    const subset = curDoc.entities.filter((e) => ids.has(e.id));
+    const usedLayerNames = new Set(subset.map((e) => e.layer));
+    const subsetLayers = curDoc.layers.filter((l) => usedLayerNames.has(l.name));
+    const blockDoc: CadDocument = {
+      ...curDoc,
+      id: makeCadId('wblk'),
+      name: `${curDoc.name}-bloco`,
+      entities: subset,
+      layers: subsetLayers.length > 0 ? subsetLayers : curDoc.layers.slice(0, 1),
+    };
+    const dxf = exportToDxf(blockDoc);
+    const safeName = curDoc.name.replace(/[^a-zA-Z0-9_-]+/g, '_');
+    triggerDownload(dxf, `${safeName}_selecao.dxf`, 'application/dxf');
+    const msg = `WBLOCK: ${subset.length} entidade(s) exportada(s) em DXF.`;
+    logCmd(msg);
+    flashStatus(msg);
+  }, [logCmd, flashStatus]);
+
+  const saveNamedView = useCallback(
+    (nameRaw?: string) => {
+      const tab = currentTabRef.current;
+      const existing = tab.savedViews ?? [];
+      const name = (nameRaw ?? newViewName).trim() || `Vista ${existing.length + 1}`;
+      const view: CadSavedView = {
+        id: makeCadId('view'),
+        name,
+        viewport: { ...tab.viewport },
+      };
+      updateCurrentTab((t) => ({
+        ...t,
+        savedViews: [...(t.savedViews ?? []), view],
+      }));
+      setNewViewName('');
+      const msg = `Vista salva: "${name}".`;
+      logCmd(msg);
+      flashStatus(msg);
+    },
+    [newViewName, updateCurrentTab, logCmd, flashStatus]
+  );
+
+  const jumpToView = useCallback(
+    (view: CadSavedView) => {
+      setViewport({ ...view.viewport });
+      logCmd(`Vista restaurada: "${view.name}".`);
+    },
+    [setViewport, logCmd]
+  );
+
+  const deleteSavedView = useCallback(
+    (viewId: string) => {
+      updateCurrentTab((t) => ({
+        ...t,
+        savedViews: (t.savedViews ?? []).filter((v) => v.id !== viewId),
+      }));
+    },
+    [updateCurrentTab]
+  );
 
   const handleHatchFromSelection = useCallback(() => {
     const sel = currentTabRef.current.doc.entities.filter((e) =>
@@ -1545,6 +1860,37 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
           break;
         }
 
+        case 'stair': {
+          if (!pendingStair) {
+            setShowStairModal(true);
+            return;
+          }
+          const created = buildStairEntities(pt, pendingStair, tab.activeLayer);
+          commitEntities((prev) => [...prev, ...created]);
+          logCmd(`Escada paramétrica inserida (${pendingStair.steps} degraus).`);
+          setPendingStair(null);
+          setActiveTool('select');
+          break;
+        }
+
+        case 'mline': {
+          setDraftPoints((prev) => [...prev, pt]);
+          break;
+        }
+
+        case 'angle_dim': {
+          if (draftPoints.length < 2) {
+            setDraftPoints((prev) => [...prev, pt]);
+          } else {
+            const [v, r1] = draftPoints;
+            const created = buildAngularDimensionEntities(v, r1, pt, tab.doc.units, tab.activeLayer);
+            commitEntities((prev) => [...prev, ...created]);
+            logCmd('Cota angular inserida.');
+            setDraftPoints([]);
+          }
+          break;
+        }
+
         default:
           break;
       }
@@ -1560,6 +1906,7 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
       revcloudChord,
       pendingBlock,
       pendingTable,
+      pendingStair,
       commitEntities,
       setSelectedIds,
       logCmd,
@@ -1661,11 +2008,21 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
         setPolarTracking((v) => !v);
         return;
       }
+      if (e.key === 'F12') {
+        e.preventDefault();
+        setDynMode((v) => !v);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        setShowFindModal(true);
+        return;
+      }
 
       if (inInput) return;
 
       if (e.key === 'Escape') {
-        if (['polyline', 'spline', 'hatch', 'area'].includes(activeTool) && draftPoints.length >= 2) {
+        if (['polyline', 'spline', 'hatch', 'area', 'mline'].includes(activeTool) && draftPoints.length >= 2) {
           finishMultiPoint(false);
         } else {
           setDraftPoints([]);
@@ -1676,7 +2033,7 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
         }
         return;
       }
-      if (e.key === 'Enter' && ['polyline', 'spline', 'hatch', 'area'].includes(activeTool)) {
+      if (e.key === 'Enter' && ['polyline', 'spline', 'hatch', 'area', 'mline'].includes(activeTool)) {
         finishMultiPoint(activeTool === 'hatch');
         return;
       }
@@ -2129,18 +2486,7 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
     }));
   };
 
-  const handleCommandSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const raw = cmdInput.trim();
-    if (!raw) {
-      if (['polyline', 'spline', 'hatch', 'area'].includes(activeTool) && draftPoints.length >= 2) {
-        finishMultiPoint(activeTool === 'hatch');
-      }
-      return;
-    }
-    setCmdInput('');
-    logCmd(`> ${raw}`);
-
+  const executeSingleCommand = (raw: string) => {
     const coordMatch = raw.match(/^(@)?\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)$/);
     if (coordMatch) {
       const isRel = Boolean(coordMatch[1]);
@@ -2191,6 +2537,8 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
       case 'T': case 'TEXT': case 'TEXTO': switchTool('text'); break;
       case 'DIM': case 'COTA': switchTool('dimension'); break;
       case 'DRA': case 'RAD': case 'RAIO': switchTool('radius_dim'); break;
+      case 'QDIM': case 'ADIM': handleAutoDim(); break;
+      case 'CM': case 'CENTERMARK': case 'CENTRO': handleCenterMark(); break;
       case 'PT': case 'POINT': switchTool('point'); break;
       case 'I': case 'BLOCK': case 'BLOCO': switchTool('block'); break;
       case 'M': case 'DIST': case 'MEDIR': switchTool('measure'); break;
@@ -2212,6 +2560,14 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
       case 'AR': case 'ARRAY': case 'MATRIZ': switchTool('array'); break;
       case 'X': case 'EXPLODE': case 'EXPLODIR': handleExplode(); break;
       case 'J': case 'JOIN': case 'UNIR': handleJoin(); break;
+      case 'FRONT': case 'FRENTE': handleReorder('front'); break;
+      case 'BACK': case 'TRAS': handleReorder('back'); break;
+      case 'WB': case 'WBLOCK': handleWblockExport(); break;
+      case 'QS': case 'QSELECT': case 'FILTRO': setShowQuickSelectModal(true); break;
+      case 'EIXOS': case 'GRIDGEN': setShowGridModal(true); break;
+      case 'LAYISO': case 'ISOLAR': handleLayerIsolate(); break;
+      case 'LAYUNISO': case 'LAYON': handleLayerUnisolate(); break;
+      case 'VIEW': case 'VISTA': saveNamedView(); break;
       case 'SS': case 'SELECTSIMILAR': {
         if (selectedEntities.length === 0) {
           logCmd('Selecione ao menos 1 entidade para usar Select Similar.');
@@ -2239,6 +2595,29 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
         break;
       }
       case 'BOM': case 'QUANTITATIVO': setShowTakeoffModal(true); break;
+      case 'ML': case 'MLINE': case 'PAREDE': switchTool('mline'); break;
+      case 'DAN': case 'ANGULO': switchTool('angle_dim'); break;
+      case 'ST': case 'STAIR': case 'ESCADA': switchTool('stair'); break;
+      case 'FIND': case 'BUSCAR': setShowFindModal(true); break;
+      case 'DYN': setDynMode((v) => !v); break;
+      case 'ZS': {
+        const ext = computeExtents(selectedEntities);
+        if (ext) {
+          setViewport(fitViewportToBounds(ext, Math.max(canvasSizeRef.current.width, 200), Math.max(canvasSizeRef.current.height, 200), doc.units));
+          logCmd('Zoom enquadrado na seleção.');
+        } else {
+          logCmd('Nenhuma entidade selecionada para ZS.');
+        }
+        break;
+      }
+      case 'CLRXL': {
+        const removed = doc.entities.filter((ent) => ent.lineType === 'DASHED' && ent.color === '#38bdf8' && ent.lineWeight === 0.13).length;
+        commitEntities((prev) =>
+          prev.filter((ent) => !(ent.lineType === 'DASHED' && ent.color === '#38bdf8' && ent.lineWeight === 0.13))
+        );
+        logCmd(`${removed} linha(s) auxiliar(es) XLine removida(s).`);
+        break;
+      }
       case 'E': case 'ERASE': case 'APAGAR':
         if (selectedIds.size > 0) deleteSelected();
         else switchTool('erase');
@@ -2265,10 +2644,27 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
       case 'REDO': handleRedo(); break;
       case 'CLEAR': case 'LIMPAR': setCmdHistory([]); break;
       case 'HELP': case 'AJUDA':
-        logCmd('Desenho: L, PL, REC, POL, C, A, EL, SPL, H, REV, LE, XL, TB, T, DIM, DRA, PT, I | Medida: M, AREA | Modificar: MV, CO, RO, SC, MI, AL, O, F, CHA, TR, EX, BR, DIV, MA, AR, X, J, E | Gestão: SS, BOM, PURGE, LIST, PLOT, Z, GRID, ORTHO, POLAR, OSNAP, RULERS, MINIMAP, CTB');
+        logCmd('Desenho: L, PL, REC, POL, C, A, EL, SPL, H, REV, LE, XL, TB, ST, ML, EIXOS, T, DIM, DRA, DAN, QDIM, CM, PT, I | Medida: M, AREA | Modificar: MV, CO, RO, SC, MI, AL, O, F, CHA, TR, EX, BR, DIV, MA, AR, X, J, FRONT, BACK, E | Gestão: QS, SS, FIND, LAYISO, LAYUNISO, VIEW, WB, BOM, PURGE, LIST, PLOT, Z, ZS, CLRXL, DYN, GRID, ORTHO, POLAR, OSNAP, CTB | Lote: separe com ";"');
         break;
       default:
         logCmd(`Comando desconhecido: "${raw}". Digite HELP para listar.`);
+    }
+  };
+
+  const handleCommandSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = cmdInput.trim();
+    if (!raw) {
+      if (['polyline', 'spline', 'hatch', 'area', 'mline'].includes(activeTool) && draftPoints.length >= 2) {
+        finishMultiPoint(activeTool === 'hatch');
+      }
+      return;
+    }
+    setCmdInput('');
+    logCmd(`> ${raw}`);
+    const parts = raw.split(';').map((s) => s.trim()).filter(Boolean);
+    for (const part of parts) {
+      executeSingleCommand(part);
     }
   };
 
@@ -2431,6 +2827,8 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
     'align',
     'block',
     'table',
+    'stair',
+    'mline',
   ].includes(activeTool);
 
   const zoomPercent = useMemo(() => {
@@ -2629,6 +3027,61 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
         >
           <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
           BOM
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowFindModal(true)}
+          className={`inline-flex items-center gap-1 px-2 py-1 rounded border whitespace-nowrap shrink-0 ${
+            isLightCanvas ? 'border-slate-300 hover:bg-slate-200' : 'border-white/10 hover:bg-white/10'
+          }`}
+          title="Buscar e substituir textos (Ctrl+F / FIND)"
+        >
+          <Search className="h-3.5 w-3.5" />
+          Localizar
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowQuickSelectModal(true)}
+          className={`inline-flex items-center gap-1 px-2 py-1 rounded border whitespace-nowrap shrink-0 ${
+            isLightCanvas ? 'border-slate-300 hover:bg-slate-200' : 'border-white/10 hover:bg-white/10'
+          }`}
+          title="Seleção rápida por tipo, camada, cor e comprimento (QS / QSELECT)"
+        >
+          <Filter className="h-3.5 w-3.5 text-sky-400" />
+          Filtro
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowGridModal(true)}
+          className={`inline-flex items-center gap-1 px-2 py-1 rounded border whitespace-nowrap shrink-0 ${
+            isLightCanvas ? 'border-slate-300 hover:bg-slate-200' : 'border-white/10 hover:bg-white/10'
+          }`}
+          title="Gerador de eixos estruturais com bolhas (EIXOS / GRIDGEN)"
+        >
+          <Grid3X3 className="h-3.5 w-3.5 text-rose-400" />
+          Eixos
+        </button>
+        <button
+          type="button"
+          onClick={handleCenterMark}
+          className={`inline-flex items-center gap-1 px-2 py-1 rounded border whitespace-nowrap shrink-0 ${
+            isLightCanvas ? 'border-slate-300 hover:bg-slate-200' : 'border-white/10 hover:bg-white/10'
+          }`}
+          title="Marca de centro automática em círculos/arcos/elipses (CM)"
+        >
+          <Target className="h-3.5 w-3.5 text-amber-400" />
+          Centro
+        </button>
+        <button
+          type="button"
+          onClick={handleAutoDim}
+          className={`inline-flex items-center gap-1 px-2 py-1 rounded border whitespace-nowrap shrink-0 ${
+            isLightCanvas ? 'border-slate-300 hover:bg-slate-200' : 'border-white/10 hover:bg-white/10'
+          }`}
+          title="Cota rápida automática das entidades selecionadas (QDIM)"
+        >
+          <Ruler className="h-3.5 w-3.5 text-cyan-400" />
+          QDim
         </button>
 
         <div className="flex-1 min-w-[8px]" />
@@ -3039,6 +3492,35 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
               Clique no desenho para posicionar &quot;{pendingTable.title || 'Tabela'}&quot;
             </span>
           )}
+          {activeTool === 'stair' && pendingStair && (
+            <span className="shrink-0">
+              Clique no desenho para posicionar escada ({pendingStair.steps} degraus)
+            </span>
+          )}
+          {activeTool === 'mline' && (
+            <div className="flex items-center gap-3 shrink-0">
+              <label className="flex items-center gap-1.5">
+                <span>Espessura ({doc.units}):</span>
+                <input
+                  type="number"
+                  min={0.02}
+                  step="any"
+                  value={mlineThickness}
+                  onChange={(e) => setMlineThickness(Math.max(0.02, Number(e.target.value) || 0.15))}
+                  className="w-16 px-1.5 py-0.5 rounded bg-black/30 border border-white/15 font-mono tabular-nums"
+                />
+              </label>
+              <label className="flex items-center gap-1.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={mlineFillCore}
+                  onChange={(e) => setMlineFillCore(e.target.checked)}
+                  className="accent-sky-500"
+                />
+                <span>Preencher núcleo (ANSI31)</span>
+              </label>
+            </div>
+          )}
         </div>
       )}
 
@@ -3093,7 +3575,7 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
               setHoveredId(null);
             }}
             onDoubleClick={() => {
-              if (['polyline', 'spline', 'hatch', 'area'].includes(activeTool) && draftPoints.length >= 2) {
+              if (['polyline', 'spline', 'hatch', 'area', 'mline'].includes(activeTool) && draftPoints.length >= 2) {
                 finishMultiPoint(activeTool === 'hatch');
               }
             }}
@@ -3210,6 +3692,36 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
                       }`}
                     />
                   </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      currentTab.layerVisibilitySnapshot ? handleLayerUnisolate() : handleLayerIsolate()
+                    }
+                    className={`px-1.5 py-1 rounded border text-[10px] whitespace-nowrap shrink-0 ${
+                      currentTab.layerVisibilitySnapshot
+                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                        : isLightCanvas
+                        ? 'border-slate-300 hover:bg-slate-100'
+                        : 'border-white/10 hover:bg-white/10'
+                    }`}
+                    title={
+                      currentTab.layerVisibilitySnapshot
+                        ? 'Restaurar visibilidade anterior (LAYUNISO)'
+                        : 'Isolar camada(s) da seleção (LAYISO)'
+                    }
+                  >
+                    {currentTab.layerVisibilitySnapshot ? 'Restaurar' : 'Iso'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateLayers((ls) => ls.map((l) => ({ ...l, visible: true })))}
+                    className={`px-1.5 py-1 rounded border text-[10px] whitespace-nowrap shrink-0 ${
+                      isLightCanvas ? 'border-slate-300 hover:bg-slate-100' : 'border-white/10 hover:bg-white/10'
+                    }`}
+                    title="Exibir todas as camadas"
+                  >
+                    <Eye className="h-3 w-3" />
+                  </button>
                   <button
                     type="button"
                     onClick={toggleLockAllLayers}
@@ -3673,7 +4185,79 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
                         <BoxSelect className="h-3 w-3" />
                         Selecionar similares
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => handleReorder('front')}
+                        className="flex items-center justify-center gap-1 py-1.5 rounded border border-white/10 hover:bg-white/10"
+                        title="Trazer seleção para frente (FRONT)"
+                      >
+                        <ChevronUp className="h-3 w-3" />
+                        Frente
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleReorder('back')}
+                        className="flex items-center justify-center gap-1 py-1.5 rounded border border-white/10 hover:bg-white/10"
+                        title="Enviar seleção para trás (BACK)"
+                      >
+                        <ChevronDown className="h-3 w-3" />
+                        Trás
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleAutoDim}
+                        className="flex items-center justify-center gap-1 py-1.5 rounded border border-white/10 hover:bg-white/10"
+                        title="Cota rápida automática (QDIM)"
+                      >
+                        <Ruler className="h-3 w-3" />
+                        QDim
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleWblockExport}
+                        className="flex items-center justify-center gap-1 py-1.5 rounded border border-white/10 hover:bg-white/10"
+                        title="Exportar somente a seleção como DXF (WBLOCK)"
+                      >
+                        <Download className="h-3 w-3" />
+                        WBlock
+                      </button>
                     </div>
+
+                    {selectedEntities.length >= 2 && (
+                      <div className="space-y-1.5 pt-2 border-t border-white/10">
+                        <div className={`text-[10px] uppercase tracking-wider ${uiMuted}`}>
+                          Alinhar & Distribuir
+                        </div>
+                        <div className="grid grid-cols-4 gap-1 text-[10px] font-mono">
+                          {(
+                            [
+                              { mode: 'left', label: 'Esq', title: 'Alinhar à esquerda' },
+                              { mode: 'centerX', label: 'CenH', title: 'Centralizar horizontalmente' },
+                              { mode: 'right', label: 'Dir', title: 'Alinhar à direita' },
+                              { mode: 'distH', label: 'DistH', title: 'Distribuir horizontalmente (3+)' },
+                              { mode: 'top', label: 'Topo', title: 'Alinhar ao topo' },
+                              { mode: 'centerY', label: 'CenV', title: 'Centralizar verticalmente' },
+                              { mode: 'bottom', label: 'Base', title: 'Alinhar à base' },
+                              { mode: 'distV', label: 'DistV', title: 'Distribuir verticalmente (3+)' },
+                            ] as const
+                          ).map((btn) => (
+                            <button
+                              key={btn.mode}
+                              type="button"
+                              onClick={() => handleAlignBounds(btn.mode)}
+                              title={btn.title}
+                              disabled={
+                                (btn.mode === 'distH' || btn.mode === 'distV') &&
+                                selectedEntities.length < 3
+                              }
+                              className="py-1 rounded border border-white/10 hover:bg-sky-500/15 hover:border-sky-400/50 disabled:opacity-30"
+                            >
+                              {btn.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </>
@@ -3704,13 +4288,72 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
                   ))}
                 </div>
 
+                <div className="space-y-1.5 pt-2 border-t border-white/10">
+                  <div className={`flex items-center justify-between text-[10px] uppercase tracking-wider ${uiMuted}`}>
+                    <span className="inline-flex items-center gap-1">
+                      <Bookmark className="h-3 w-3 text-sky-400" />
+                      Vistas salvas
+                    </span>
+                    <span className="font-mono tabular-nums">{(currentTab.savedViews ?? []).length}</span>
+                  </div>
+                  <div className="flex gap-1">
+                    <input
+                      type="text"
+                      value={newViewName}
+                      onChange={(e) => setNewViewName(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && saveNamedView()}
+                      placeholder="Nome da vista..."
+                      className={`flex-1 min-w-0 px-2 py-1 rounded border text-[10.5px] ${
+                        isLightCanvas ? 'bg-slate-50 border-slate-300' : 'bg-black/30 border-white/10'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => saveNamedView()}
+                      className="px-2 rounded bg-sky-500 text-slate-950 font-bold hover:bg-sky-400 shrink-0"
+                      title="Salvar vista atual (VIEW)"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  {(currentTab.savedViews ?? []).length > 0 && (
+                    <div className="space-y-1">
+                      {(currentTab.savedViews ?? []).map((v) => (
+                        <div
+                          key={v.id}
+                          className="flex items-center justify-between gap-1 rounded border border-white/10 px-2 py-1 hover:bg-white/5"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => jumpToView(v)}
+                            className="flex-1 text-left truncate text-[10.5px] hover:text-sky-300"
+                            title="Ir para esta vista"
+                          >
+                            {v.name}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteSavedView(v.id)}
+                            className="p-0.5 rounded opacity-50 hover:opacity-100 hover:text-rose-400"
+                            title="Remover vista"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
                 <div className="space-y-1 pt-2 border-t border-white/10">
                   <div className={`text-[10px] uppercase tracking-wider ${uiMuted}`}>Atalhos</div>
                   <div className={`text-[10px] font-mono space-y-0.5 ${uiMuted}`}>
                     <div>Ctrl+A / C / V / D — Seleção/Cópia</div>
+                    <div>Ctrl+F — Localizar / Substituir texto</div>
                     <div>O / F / X / J — Offset / Fillet / Explode / Join</div>
-                    <div>F3 OSNAP · F7 Grade · F8 Orto · F10 Polar</div>
-                    <div>Espaço — Pan · Roda — Zoom · Z — Enquadrar</div>
+                    <div>F3 OSNAP · F7 Grade · F8 Orto · F10 Polar · F12 HUD</div>
+                    <div>CLI ";" — Executar vários comandos em lote</div>
+                    <div>Espaço — Pan · Roda — Zoom · Z / ZS — Enquadrar</div>
                   </div>
                 </div>
               </div>
@@ -3780,6 +4423,7 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
             { label: 'POLAR', active: polarTracking, onClick: () => setPolarTracking((v) => !v) },
             { label: 'OSNAP', active: osnap, onClick: () => setOsnap((v) => !v), icon: Magnet },
             { label: 'SNAP', active: gridSnap, onClick: () => setGridSnap((v) => !v) },
+            { label: 'DYN', active: dynMode, onClick: () => setDynMode((v) => !v) },
             { label: 'RÉGUAS', active: showRulers, onClick: () => setShowRulers((v) => !v), icon: Ruler },
             { label: 'MAPA', active: showMinimap, onClick: () => setShowMinimap((v) => !v), icon: MapIcon },
             { label: 'CTB', active: monochrome, onClick: () => setMonochrome((v) => !v) },
@@ -3968,6 +4612,111 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
             flashStatus(msg);
           }}
           onClose={() => setShowTakeoffModal(false)}
+        />
+      )}
+
+      {showFindModal && (
+        <CadFindReplaceModal
+          entities={doc.entities}
+          onFocusEntity={(entityId) => {
+            const ent = doc.entities.find((e) => e.id === entityId);
+            if (!ent) return;
+            setSelectedIds(new Set([entityId]));
+            const ext = computeExtents([ent]);
+            if (ext) {
+              setViewport((vp) => ({
+                ...vp,
+                centerX: (ext.minX + ext.maxX) / 2,
+                centerY: (ext.minY + ext.maxY) / 2,
+              }));
+            }
+          }}
+          onReplaceAll={(findStr, replaceStr, matchCase) => {
+            let count = 0;
+            const esc = findStr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const re = new RegExp(esc, matchCase ? 'g' : 'gi');
+            commitEntities((prev) =>
+              prev.map((ent) => {
+                if (ent.type === 'TEXT' && re.test(ent.text)) {
+                  re.lastIndex = 0;
+                  count += 1;
+                  return { ...ent, text: ent.text.replace(re, replaceStr) };
+                }
+                return ent;
+              })
+            );
+            const msg = `${count} texto(s) substituído(s).`;
+            logCmd(msg);
+            flashStatus(msg);
+            setShowFindModal(false);
+          }}
+          onClose={() => setShowFindModal(false)}
+        />
+      )}
+
+      {showStairModal && (
+        <CadStairModal
+          units={doc.units}
+          onConfirm={(opts) => {
+            setPendingStair(opts);
+            setShowStairModal(false);
+            setActiveTool('stair');
+            setDraftPoints([]);
+            logCmd('Clique no desenho para posicionar a escada paramétrica.');
+          }}
+          onClose={() => setShowStairModal(false)}
+        />
+      )}
+
+      {showQuickSelectModal && (
+        <CadQuickSelectModal
+          doc={doc}
+          visibleLayers={visibleLayerNames}
+          onApply={(matchedIds, mode) => {
+            setSelectedIds((prev) => {
+              const next = new Set(mode === 'replace' ? [] : prev);
+              if (mode === 'remove') {
+                for (const id of matchedIds) next.delete(id);
+              } else {
+                for (const id of matchedIds) next.add(id);
+              }
+              return next;
+            });
+            const msg = `QSELECT (${mode}): ${matchedIds.length} entidade(s) filtrada(s).`;
+            logCmd(msg);
+            flashStatus(msg);
+            setShowQuickSelectModal(false);
+          }}
+          onClose={() => setShowQuickSelectModal(false)}
+        />
+      )}
+
+      {showGridModal && (
+        <CadStructuralGridModal
+          units={doc.units}
+          onConfirm={(opts) => {
+            const origin = { x: 0, y: 0 };
+            const axisLayer = doc.layers.find((l) => l.name === 'EIXOS')?.name ?? activeLayer;
+            const created = buildStructuralGridEntities(origin, opts, axisLayer);
+            commitEntities((prev) => [...prev, ...created]);
+            setSelectedIds(new Set(created.map((e) => e.id)));
+            setShowGridModal(false);
+            const ext = computeExtents(created);
+            if (ext) {
+              setViewport(
+                fitViewportToBounds(
+                  ext,
+                  Math.max(canvasSizeRef.current.width, 200),
+                  Math.max(canvasSizeRef.current.height, 200),
+                  doc.units
+                )
+              );
+            }
+            const msg = `Eixos estruturais gerados (${opts.xSpacings.length + 1}×${opts.ySpacings.length + 1}).`;
+            logCmd(msg);
+            flashStatus(msg);
+          }}
+          onClose={() => setShowGridModal(false)}
         />
       )}
     </div>

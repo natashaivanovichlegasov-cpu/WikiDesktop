@@ -34,6 +34,8 @@ export interface RenderOptions {
   showCrosshair: boolean;
   selectionBox: { start: CadPoint2D; end: CadPoint2D; crossing: boolean } | null;
   previewEntity: CadEntity | null;
+  ghostEntities?: CadEntity[];
+  dynamicHud?: string[] | null;
   measureSegment: { p1: CadPoint2D; p2: CadPoint2D } | null;
   areaPoints?: CadPoint2D[];
   polarGuide?: { base: CadPoint2D; angleDeg: number } | null;
@@ -538,6 +540,16 @@ export function renderCadCanvas(
     ctx.restore();
   }
 
+  // Multi-entity translucent ghost preview (Move / Copy / Rotate / Scale / Mirror / Align / MLine)
+  if (opts.ghostEntities && opts.ghostEntities.length > 0) {
+    ctx.save();
+    ctx.globalAlpha = 0.72;
+    for (const g of opts.ghostEntities.slice(0, 120)) {
+      drawEntity(ctx, g, viewport, width, height, '#38bdf8', 1.25, 'DASHED', opts.units, isLightCanvas, true);
+    }
+    ctx.restore();
+  }
+
   // Live drawing preview entity
   if (opts.previewEntity) {
     drawEntity(
@@ -772,6 +784,37 @@ export function renderCadCanvas(
     ctx.lineTo(cp.x + 0.5, height);
     ctx.stroke();
     ctx.strokeRect(cp.x - 4, cp.y - 4, 8, 8);
+    ctx.restore();
+  }
+
+  // Dynamic Input HUD near cursor (AutoCAD F12 DYNMODE)
+  if (opts.dynamicHud && opts.dynamicHud.length > 0 && opts.cursorWorld) {
+    const cp = worldToScreen(opts.cursorWorld, viewport, width, height);
+    ctx.save();
+    ctx.setLineDash([]);
+    ctx.font = '600 10px "JetBrains Mono", ui-monospace, monospace';
+    const maxW = Math.max(...opts.dynamicHud.map((ln) => ctx.measureText(ln).width));
+    const padX = 7;
+    const lineH = 14;
+    const bw = maxW + padX * 2;
+    const bh = opts.dynamicHud.length * lineH + 6;
+    let bx = cp.x + 16;
+    let by = cp.y + 18;
+    if (bx + bw > width - 8) bx = cp.x - bw - 14;
+    if (by + bh > height - 8) by = cp.y - bh - 12;
+    bx = Math.max(6, bx);
+    by = Math.max(6, by);
+
+    ctx.fillStyle = isLightCanvas ? 'rgba(255,255,255,0.94)' : 'rgba(11,16,24,0.92)';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1;
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.strokeRect(bx, by, bw, bh);
+
+    ctx.fillStyle = isLightCanvas ? '#0f172a' : '#e0f2fe';
+    opts.dynamicHud.forEach((ln, idx) => {
+      ctx.fillText(ln, bx + padX, by + 13 + idx * lineH);
+    });
     ctx.restore();
   }
 
