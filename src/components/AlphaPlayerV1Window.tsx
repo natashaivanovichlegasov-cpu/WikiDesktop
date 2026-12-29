@@ -105,6 +105,7 @@ import {
   type TransitionId,
 } from '../lib/alphaPlayerV1/types';
 import {
+  sanitizeVideoFileName,
   VegasAudioPanel,
   VegasFxPanel,
   VegasKeyframesPanel,
@@ -222,6 +223,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
 
   // Sony Vegas Pro "Render As..." Export dialog state (MP4 H.264/AAC & WebM)
   const [exportOpen, setExportOpen] = useState(false);
+  const [exportTitle, setExportTitle] = useState('');
   const [exportFormat, setExportFormat] = useState<ExportFormat>('mp4');
   const [exportRes, setExportRes] = useState<ExportResolution>('720p');
   const [exportFps, setExportFps] = useState<24 | 30 | 60>(30);
@@ -1634,7 +1636,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
         videos: videoCacheRef.current,
         trackSettings: cur.trackSettings ?? DEFAULT_TRACK_SETTINGS,
         streamToDisk: exportStreamToDisk,
-        suggestedFileName: `${(cur.name || 'video').replace(/[^a-zA-Z0-9_-]+/g, '_')}.mp4`,
+        suggestedFileName: sanitizeVideoFileName(exportTitle || cur.name, exportFormat),
         onProgress: ({ percent, stage }) => {
           setExportProgress(percent);
           setExportStage(stage);
@@ -1667,6 +1669,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
     exportLoopOnly,
     exportRes,
     exportStreamToDisk,
+    exportTitle,
     notifyStatus,
     totalDuration,
   ]);
@@ -1721,8 +1724,10 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
               setProject((p) => ({ ...p, name: e.target.value }));
               onDirtyChange?.(true);
             }}
-            aria-label="Nome do projeto"
-            className="w-44 truncate rounded border border-transparent bg-transparent px-1.5 py-0.5 text-sm font-semibold text-[#f1f2f6] focus:border-[#7c5cff] focus:bg-[#232530] focus:outline-none sm:w-56"
+            aria-label="Título do vídeo / nome do projeto"
+            title="Título do vídeo (usado como nome padrão do arquivo exportado)"
+            placeholder="Título do vídeo…"
+            className="w-44 truncate rounded border border-transparent bg-transparent px-1.5 py-0.5 text-sm font-semibold text-[#f1f2f6] placeholder-[#6b7085] focus:border-[#7c5cff] focus:bg-[#232530] focus:outline-none sm:w-56"
           />
           <button
             type="button"
@@ -1794,6 +1799,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
             onClick={() => {
               setExportResult(null);
               setExportError(null);
+              setExportTitle(project.name || '');
               setExportOpen(true);
             }}
             className="flex items-center gap-1.5 rounded-md bg-[#7c5cff] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#6a48f5] whitespace-nowrap shrink-0"
@@ -3554,6 +3560,8 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
       {exportOpen && (
         <VegasRenderModal
           projectName={project.name}
+          exportTitle={exportTitle}
+          onChangeExportTitle={setExportTitle}
           aspectRatio={project.aspectRatio}
           totalDuration={totalDuration}
           hasLoopRegion={hasLoopRegion}

@@ -524,9 +524,28 @@ export const VegasAudioPanel: React.FC<{
   );
 };
 
+/**
+ * Sanitizes a user-provided video title into a safe cross-platform filename
+ * while keeping accents, spaces, hyphens, underscores, and parentheses.
+ */
+export function sanitizeVideoFileName(rawTitle: string, ext: string): string {
+  const cleanExt = ext.replace(/^\.+/, '').toLowerCase() || 'mp4';
+  const withoutExt = rawTitle.trim().replace(/\.(mp4|webm|mov|mkv|avi)$/i, '');
+  const safeBase = withoutExt
+    .replace(/[<>:"/\\|?*\u0000-\u001F]/g, '-')
+    .replace(/\s+/g, ' ')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[\s.-]+|[\s.-]+$/g, '')
+    .slice(0, 120)
+    .trim();
+  return `${safeBase || 'video'}.${cleanExt}`;
+}
+
 /* ── Sony Vegas Pro "Renderizar como…" Export Modal (MP4 H.264/AAC & WebM) ── */
 export const VegasRenderModal: React.FC<{
   projectName: string;
+  exportTitle: string;
+  onChangeExportTitle: (title: string) => void;
   aspectRatio: AspectRatioId;
   totalDuration: number;
   hasLoopRegion: boolean;
@@ -599,6 +618,52 @@ export const VegasRenderModal: React.FC<{
         </div>
 
         <div className="mb-4 flex flex-col gap-3 text-xs">
+          {/* Output Video Title / Filename */}
+          <div>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label
+                htmlFor="alpha-export-title"
+                className="text-[11px] font-medium text-[#9ea3b5]"
+              >
+                Título do vídeo (nome do arquivo exportado)
+              </label>
+              {props.exportTitle.trim() !== props.projectName.trim() && props.projectName.trim() && (
+                <button
+                  type="button"
+                  disabled={props.exporting}
+                  onClick={() => props.onChangeExportTitle(props.projectName)}
+                  className="text-[10px] font-medium text-[#a5b4fc] hover:text-white disabled:opacity-40"
+                >
+                  Usar nome do projeto
+                </button>
+              )}
+            </div>
+            <div className="flex overflow-hidden rounded-md border border-[#343748] bg-[#14151c] focus-within:border-[#7c5cff]">
+              <input
+                id="alpha-export-title"
+                type="text"
+                disabled={props.exporting}
+                value={props.exportTitle}
+                onChange={(e) => props.onChangeExportTitle(e.target.value)}
+                placeholder={props.projectName || 'Meu vídeo'}
+                maxLength={120}
+                className="min-w-0 flex-1 bg-transparent px-2.5 py-2 text-xs text-white placeholder-[#6b7085] focus:outline-none disabled:opacity-50"
+              />
+              <span className="flex shrink-0 items-center border-l border-[#2a2c38] bg-[#1f212d] px-2.5 font-mono text-[11px] text-[#a5b4fc]">
+                .{props.exportFormat}
+              </span>
+            </div>
+            <p className="mt-1 truncate text-[10px] text-[#8e92a6]">
+              Arquivo final:{' '}
+              <span className="font-mono text-[#d5d7e0]">
+                {sanitizeVideoFileName(
+                  props.exportTitle || props.projectName,
+                  props.result?.ext ?? props.exportFormat
+                )}
+              </span>
+            </p>
+          </div>
+
           {/* Format Selector */}
           <div>
             <p className="mb-1.5 text-[11px] font-medium text-[#9ea3b5]">Formato do arquivo</p>
@@ -790,16 +855,26 @@ export const VegasRenderModal: React.FC<{
               <p className="text-[10px] text-[#bbf7d0]/80">{props.result.encoderLabel}</p>
               {props.result.savedToDisk ? (
                 <p className="rounded-md bg-[#166534]/50 px-3 py-2 text-center text-xs font-medium text-[#dcfce7]">
-                  Arquivo MP4 gravado diretamente no disco ({formatBytes(props.result.sizeBytes)}).
+                  Arquivo{' '}
+                  <span className="font-mono">
+                    {sanitizeVideoFileName(props.exportTitle || props.projectName, props.result.ext)}
+                  </span>{' '}
+                  gravado diretamente no disco ({formatBytes(props.result.sizeBytes)}).
                 </p>
               ) : (
                 <a
                   href={props.result.url}
-                  download={`${props.projectName.replace(/\s+/g, '_') || 'video'}.${props.result.ext}`}
+                  download={sanitizeVideoFileName(
+                    props.exportTitle || props.projectName,
+                    props.result.ext
+                  )}
                   className="flex items-center justify-center gap-2 rounded-md bg-[#16a34a] py-2 text-xs font-semibold text-white hover:bg-[#15803d]"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  <span>Baixar arquivo .{props.result.ext.toUpperCase()}</span>
+                  <span>
+                    Baixar{' '}
+                    {sanitizeVideoFileName(props.exportTitle || props.projectName, props.result.ext)}
+                  </span>
                 </a>
               )}
             </div>
