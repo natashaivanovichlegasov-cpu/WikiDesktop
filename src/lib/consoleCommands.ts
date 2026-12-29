@@ -60,6 +60,18 @@ import {
   setRecentChangePatrolled,
   VERIFICATION_STATE_LABELS,
 } from '../services/verificationService';
+import {
+  clearPromptwLogs,
+  getPromptwLogCount,
+  getPromptwLogs,
+  getPromptwUptimeMs,
+  isPromptwTarget,
+  logPromptwAction,
+  PROMPTW_DISPLAY_NAME,
+  PROMPTW_PID,
+  triggerPromptwBsod,
+  type PromptwLogLevel,
+} from './promptwLogger';
 
 export type ConsoleLineKind =
   | 'input'
@@ -2033,6 +2045,14 @@ export const CONSOLE_COMMANDS: CommandDefinition[] = [
     examples: ['close wiki'],
     run: (ctx, { args }) => {
       const q = args.join(' ').toLowerCase();
+      if (isPromptwTarget(q) || q === 'console' || q === 'prompt') {
+        logPromptwAction('promptw', `Tentativa de encerramento bloqueada via comando close/kill ("${q}").`, 'warn');
+        ctx.print({
+          kind: 'warning',
+          text: `Acesso negado: ${PROMPTW_DISPLAY_NAME} (PID ${PROMPTW_PID}) é um processo crítico oculto e não pode ser fechado por aqui. Ele permanecerá coletando logs em segundo plano.`,
+        });
+        return;
+      }
       const win = ctx.windows.find(
         (w) => w.id.toLowerCase() === q || w.kind.toLowerCase() === q || w.title.toLowerCase().includes(q)
       );
@@ -2040,8 +2060,162 @@ export const CONSOLE_COMMANDS: CommandDefinition[] = [
         ctx.print({ kind: 'error', text: 'Janela não encontrada.' });
         return;
       }
+      if (win.kind === 'console') {
+        logPromptwAction('promptw', `Tentativa de encerramento bloqueada em "${win.title}" (PID ${PROMPTW_PID}).`, 'warn');
+        ctx.print({
+          kind: 'warning',
+          text: `Acesso negado: "${win.title}" está vinculado ao daemon protegido ${PROMPTW_DISPLAY_NAME}. A janela apenas pode ser ocultada em segundo plano.`,
+        });
+        return;
+      }
       ctx.onCloseWindow(win.id);
       ctx.print({ kind: 'success', text: `Solicitado fechamento de "${win.title}".` });
+    },
+  },
+  {
+    name: 'tasklist',
+    aliases: ['ps', 'procs'],
+    category: 'sistema',
+    summary: 'Lista processos ativos do sistema, incluindo o daemon protegido promptw.',
+    usage: 'tasklist',
+    examples: ['tasklist'],
+    run: (ctx) => {
+      const uptimeSec = Math.floor(getPromptwUptimeMs() / 1000);
+      const rows: string[][] = [
+        [
+          PROMPTW_DISPLAY_NAME,
+          String(PROMPTW_PID),
+          'Oculto / Ativo',
+          `${getPromptwLogCount()} logs · ${uptimeSec}s`,
+          'PROTEGIDO',
+        ],
+        ...ctx.windows.map((w, i) => [
+          w.kind,
+          String(100 + i),
+          w.minimized ? 'Minimizado' : 'Visível',
+          w.title.slice(0, 32),
+          w.kind === 'console' ? 'PROTEGIDO' : 'Usuário',
+        ]),
+      ];
+      ctx.print({
+        kind: 'table',
+        text: `Processos em execução (${rows.length})`,
+        table: {
+          headers: ['Imagem', 'PID', 'Estado', 'Detalhes', 'Proteção'],
+          rows,
+        },
+      });
+    },
+  },
+  {
+    name: 'taskkill',
+    category: 'sistema',
+    summary: 'Encerra um processo do sistema por nome ou PID (aviso: encerrar promptw causa Tela Azul).',
+    usage: 'taskkill <processo|PID> | taskkill /IM <processo>',
+    examples: ['taskkill wiki', 'taskkill /IM calc', 'taskkill promptw'],
+    flags: ['/IM', '/PID', '/F'],
+    run: (ctx, { raw, args }) => {
+      const cleanedRaw = raw.replace(/^taskkill\s*/i, '').trim();
+      if (!cleanedRaw) {
+        ctx.print({
+          kind: 'info',
+          text: `Uso: taskkill <nome|PID> (ex.: taskkill wiki). Processo crítico do sistema: ${PROMPTW_DISPLAY_NAME} (PID ${PROMPTW_PID}).`,
+        });
+        return;
+      }
+
+      // Extract target ignoring Windows-style flags like /F, /IM, /PID
+      const tokens = cleanedRaw
+        .split(/\s+/)
+        .filter((t) => !/^\/(f|t|im|pid)$/i.test(t) && !/^--?(force|im|pid)$/i.test(t));
+      const target = (tokens.join(' ') || args.join(' ')).trim();
+
+      if (isPromptwTarget(target)) {
+        ctx.print({
+          kind: 'error',
+          text: `Encerrando processo crítico ${PROMPTW_DISPLAY_NAME} (PID ${PROMPTW_PID})…`,
+        });
+        window.setTimeout(() => {
+          triggerPromptwBsod(`taskkill ${target}`);
+        }, 120);
+        return;
+      }
+
+      const lower = target.toLowerCase();
+      const win = ctx.windows.find(
+        (w) =>
+          w.id.toLowerCase() === lower ||
+          w.kind.toLowerCase() === lower ||
+          w.title.toLowerCase().includes(lower)
+      );
+      if (!win) {
+        ctx.print({
+          kind: 'error',
+          text: `Processo "${target}" não encontrado. Use "tasklist" para ver os processos ativos.`,
+        });
+        return;
+      }
+      if (win.kind === 'console') {
+        logPromptwAction('promptw', `taskkill recusado para janela console ("${target}"); daemon exige "taskkill promptw".`, 'warn');
+        ctx.print({
+          kind: 'warning',
+          text: `Não é possível encerrar "${win.title}" diretamente. O daemon oculto chama-se "${PROMPTW_DISPLAY_NAME}".`,
+        });
+        return;
+      }
+      ctx.onCloseWindow(win.id);
+      ctx.print({ kind: 'success', text: `ÊXITO: o processo "${win.title}" (${win.kind}) foi encerrado.` });
+    },
+  },
+  {
+    name: 'logs',
+    aliases: ['promptw', 'syslog', 'audit-log'],
+    category: 'sistema',
+    summary: 'Exibe ou filtra os registros coletados pelo daemon oculto promptw.',
+    usage: 'logs [--tail=30] [--level=ts|action|net|dom|warn|error|sys] [--filter=texto] [--clear]',
+    examples: ['logs', 'logs --tail=25', 'logs --level=ts', 'logs --level=error', 'logs --clear'],
+    flags: ['--tail=', '--level=', '--filter=', '--clear'],
+    run: (ctx, { flags }) => {
+      if (flags.clear) {
+        clearPromptwLogs();
+        ctx.print({
+          kind: 'info',
+          text: 'Buffer de logs reiniciado. A coleta oculta de promptw continua ativa.',
+        });
+        return;
+      }
+      const tailRaw = Number(flagStr(flags, 'tail') || '30');
+      const tail = Number.isFinite(tailRaw) ? Math.max(1, Math.min(200, Math.floor(tailRaw))) : 30;
+      const levelFilter = (flagStr(flags, 'level') || '').toLowerCase() as PromptwLogLevel | '';
+      const q = (flagStr(flags, 'filter') || '').toLowerCase();
+
+      const all = getPromptwLogs();
+      const filtered = all.filter((entry) => {
+        if (levelFilter && entry.level !== levelFilter) return false;
+        if (
+          q &&
+          !entry.message.toLowerCase().includes(q) &&
+          !entry.source.toLowerCase().includes(q)
+        ) {
+          return false;
+        }
+        return true;
+      });
+      const slice = filtered.slice(-tail);
+      if (slice.length === 0) {
+        ctx.print({ kind: 'info', text: 'Nenhum log encontrado com os filtros informados.' });
+        return;
+      }
+      ctx.print({
+        kind: 'code',
+        text: slice
+          .map((e) => `[${e.timestamp}] [${e.level.toUpperCase()}] ${e.source}: ${e.message}`)
+          .join('\n'),
+      });
+      ctx.print({
+        kind: 'info',
+        text: `Exibindo ${slice.length} de ${filtered.length} logs filtrados (total coletado desde o boot: ${getPromptwLogCount()}).`,
+      });
     },
   },
   {
@@ -2669,6 +2843,7 @@ export async function executeConsoleCommand(
   const parsed = parseConsoleInput(trimmed);
   const cmd = findCommand(parsed.name);
   if (!cmd) {
+    logPromptwAction('prompt', `Comando desconhecido: "${parsed.name}"`, 'warn');
     ctx.print({
       kind: 'error',
       text: `Comando desconhecido: "${parsed.name}". Digite "help" para ver todos os ${CONSOLE_COMMANDS.length} comandos.`,
@@ -2676,9 +2851,15 @@ export async function executeConsoleCommand(
     });
     return;
   }
+  logPromptwAction('prompt', `Executar comando: ${trimmed}`, 'action');
   try {
     await cmd.run(ctx, parsed);
   } catch (err) {
+    logPromptwAction(
+      'prompt',
+      `Erro em "${cmd.name}": ${err instanceof Error ? err.message : String(err)}`,
+      'error'
+    );
     ctx.print({
       kind: 'error',
       text: `Erro ao executar "${cmd.name}": ${
@@ -2690,7 +2871,9 @@ export async function executeConsoleCommand(
 
 export function getConsoleCompletions(
   input: string,
-  ctx: Pick<ConsoleContext, 'pages' | 'drafts' | 'extensions' | 'bots' | 'templates'>
+  ctx: Pick<ConsoleContext, 'pages' | 'drafts' | 'extensions' | 'bots' | 'templates'> & {
+    windows?: ConsoleContext['windows'];
+  }
 ): string[] {
   const trimmedStart = input.trimStart();
   if (!trimmedStart) return CONSOLE_COMMANDS.map((c) => c.name).slice(0, 12);
@@ -2741,6 +2924,10 @@ export function getConsoleCompletions(
     pool = [...ctx.pages, ...ctx.drafts].map((p) => p.slug);
   } else if (cmdName === 'ls' || cmdName === 'pages') {
     pool = [...VALID_NAMESPACES, ...VALID_STATUSES];
+  } else if (cmdName === 'taskkill') {
+    pool = ['promptw', ...(ctx.windows ?? []).map((w) => w.kind)];
+  } else if (cmdName === 'logs' || cmdName === 'promptw') {
+    pool = ['--tail=30', '--level=ts', '--level=action', '--level=net', '--level=dom', '--level=error', '--clear'];
   }
 
   return Array.from(new Set(pool))

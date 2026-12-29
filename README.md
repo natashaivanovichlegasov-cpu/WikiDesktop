@@ -29,7 +29,7 @@ Plataforma colaborativa de wiki em formato de sistema operacional desktop (**Med
 - Sistema completo de revisões, comentários, favoritos, verificação de páginas, patrulhamento de mudanças recentes, lixeira e restauração.
 - **Resiliência de conexão com Firestore**: long polling forçado com cache persistente multi-abas (fallback automático para memória), retentativas automáticas em erros transitórios de rede e botão de reconexão na inicialização.
 
-### 2. Suíte de Aplicativos Integrados (19 apps em `/aplicativos`)
+### 2. Suíte de Aplicativos Integrados (20 apps em `/aplicativos`)
 Todos os aplicativos abrem dentro do **Navegador de Arquivos Unificado** (`/aplicativos/<app>`) e também podem ser executados em janela independente:
 
 - **Alpha Player V1 (Editor de Vídeo + recursos Sony Vegas Pro)** (`/aplicativos/alphaPlayerV1`): editor multipista completo com linha do tempo interativa, prévias animadas em tempo real e exportação real em **MP4 (H.264/AAC via WebCodecs + `mp4-muxer`, com fallback MediaRecorder)** e **WebM**.
@@ -38,8 +38,8 @@ Todos os aplicativos abrem dentro do **Navegador de Arquivos Unificado** (`/apli
   - **108 filtros e LUTs de cor (`FILTER_PRESETS`)** em 6 categorias (`todos`, `cinema`, `vintage`, `cor`, `pb`, `criativo`) com busca e botão **Aplicar em todos** em 1 clique.
   - **Biblioteca de músicas MP3 do repositório**: leitura automática ao abrir o projeto de arquivos `.mp3` em `public/music/` (subpastas `lofi`, `eletronica`, `cinema`, `ambiente`), prévia ao vivo, filtro por pasta, inserção persistente por `sourceUrl` na linha do tempo e mixagem offline na exportação.
   - **Recursos avançados estilo Sony Vegas Pro**: marcadores (`M`), região de loop (`I`/`O`), *Auto-Ripple* (`Ctrl+L`), divisão total (`Shift+S`), controle de faixa (*Mute*, *Solo*, *Lock*, volume e modo de mesclagem), *crossfades* (`X`), curvas de *fade*, *keyframes* de *Pan/Crop*, rack de efeitos FX (*Chroma Keyer*, *Glow*, temperatura, *RGB Split*, *Scanlines*, pixelização), áudio (*Pan*, EQ de 3 bandas, *Pitch*), medidor VU estéreo ao vivo, timecode SMPTE e *shuttle* `J`/`K`/`L`.
-- **Console da Wiki (CLI)** (`Ctrl+\``): terminal interativo com **73 comandos** em 7 categorias, ajuda contextual (`help` / `help <comando>`), catálogo lateral pesquisável, autocompletar (`Tab`), histórico persistente (`↑`/`↓`), links clicáveis nas saídas, execução em lote (`batch`), avaliador matemático seguro (`calc`, sem `eval`/`new Function`), ajuste de tamanho de fonte e exportação de logs (`.txt` / `.json`). Ações destrutivas (`delete`, `db-del`, `reset-consent`, `logout`) exigem `--confirm`.
-  - **Sistema & Ajuda (12)**: `help`, `clear`, `echo`, `history`, `whoami`, `status`, `time`, `version`, `calc`, `export`, `shortcuts`, `batch`
+- **Console da Wiki / Prompt (`promptw.exe`)** (`Ctrl+\``): terminal interativo com **76 comandos** em 7 categorias, ajuda contextual (`help` / `help <comando>`), catálogo lateral pesquisável, autocompletar (`Tab`), histórico persistente (`↑`/`↓`), links clicáveis nas saídas, execução em lote (`batch`), avaliador matemático seguro (`calc`, sem `eval`/`new Function`), ajuste de tamanho de fonte e exportação de logs (`.txt` / `.json`). Opera em conjunto com o **daemon oculto `promptw.exe` (PID 4)**, que inicia antes da interface e coleta continuamente em segundo plano logs de ações TypeScript (`console.*`, `localStorage`, erros globais e promessas rejeitadas), chamadas `fetch`/API (com ocultação automática de chaves/tokens), abertura/fechamento de janelas, cliques de interface e atalhos globais — exibidos ao vivo no Prompt com botão **Logs ao vivo** e filtro por nível. O processo é **protegido e não pode ser encerrado** pelo botão fechar (apenas se oculta em segundo plano), pelo Gerenciador de Tarefas ou por `close console`; encerrá-lo via **`taskkill promptw`** dispara uma **Tela Azul da Morte (`CRITICAL_PROCESS_DIED · 0x000000EF`)** em *softlock* que exige atualizar o navegador (`F5` / `Ctrl+R`). Ações destrutivas (`delete`, `db-del`, `reset-consent`, `logout`) exigem `--confirm`.
+  - **Sistema & Ajuda (15)**: `help`, `clear`, `echo`, `history`, `whoami`, `status`, `time`, `version`, `calc`, `export`, `shortcuts`, `batch`, `tasklist`, `taskkill`, `logs`
   - **Páginas & Artigos (23)**: `ls`, `search`, `read`, `cat`, `info`, `revisions`, `create`, `edit`, `delete`, `comment`, `vote`, `watch`, `unwatch`, `watchlist`, `drafts`, `recent`, `popular`, `backlinks`, `wanted`, `orphans`, `verify`, `unverify`, `patrol`
   - **Categorias & Tags (7)**: `categories`, `cat-add`, `cat-rm`, `tags`, `tag-add`, `tag-rm`, `namespaces`
   - **Navegação & Janelas (12)**: `open`, `cd`, `windows`, `focus`, `minimize`, `maximize`, `close`, `cascade`, `restore`, `theme`, `wallpaper`, `reset-icons`
@@ -58,7 +58,7 @@ Todos os aplicativos abrem dentro do **Navegador de Arquivos Unificado** (`/apli
 - **Calculadora** (`/aplicativos/calculator`): inspirada na Calculadora do Windows, com modos Padrão, Científica, Programador (64-bit), Cálculo de Data e conversores de unidades (`calculatorEngine`).
 - **Dicionário da Língua Portuguesa** (`/aplicativos/dictionary`): acervo editorial curado com **194 verbetes em português**, definições, divisão e contagem silábica/letras, tonicidade (com filtro), transcrição IPA, pronúncia em áudio (`pt-BR`), sinônimos/antônimos e **família lexical** clicáveis, **expressões comuns**, **traduções de referência (EN/ES)**, **regência**, dicas do **Acordo Ortográfico**, etimologia, **Palavra do Dia**, **Guia da Língua Portuguesa** (Acentuação, Uso do Hífen, Dúvidas Frequentes e Figuras de Linguagem), favoritos/histórico locais, cópia em **Wikitext** e consulta online ao **Dicionário Aberto** (`/api/dictionary`).
 - **CAD Studio Pro (DWG / DXF)** (`/aplicativos/cad`): visualizador e modelador CAD estilo AutoCAD com **múltiplas abas (MDI)** e autosave local, alimentado por **`@mlightcad/libredwg-web` (LibreDWG WASM)** em `/wasm/` para abertura nativa de `.dwg` e `.dxf`, **Visualizador Multi-Ângulo 3D** (`Ângulos 3D` / CLI `3D`, `ORBIT`, `QUAD`, `ISO`) com **Órbita 360°**, **4 Vistas simultâneas** (*Topo, Frontal, Lateral, Órbita 3D*), **comparação 4 ISO** (*NE/NO/SE/SO*), **10 ângulos predefinidos**, **Extrusão Z automática por camada** (paredes, portas, janelas), projeção **Perspectiva/Ortográfica**, rotação 360° automática e exportação PNG, ferramentas de desenho (**Linha, Polilinha, Parede dupla/MLine com cantos chanfrados e hachura opcional, Retângulo, Polígono regular, Círculo, Arco, Elipse, Spline, Hachura ANSI31/Cruzado/Grade/Pontos/Sólido, Nuvem de revisão, Chamada/Seta Leader, Linha auxiliar XLine, Tabela técnica, Escada paramétrica, Gerador de Eixos Estruturais com bolhas, Texto, Cota Linear, Cota de Raio/Diâmetro, Cota Angular/DAN, Cota Rápida/QDIM, Marca de Centro/CM, Ponto**), **Biblioteca de Blocos CAD** (12 símbolos arquitetônicos/mobiliário/elétricos/mecânicos + criação de blocos personalizados), **Dynamic Input HUD perto do cursor (`F12`)**, **prévia fantasma multi-entidades** (Mover, Copiar, Rotacionar, Espelhar, Alinhar e MLine), **Localizar e Substituir texto (`Ctrl+F` / `FIND`)**, **Seleção Rápida (`QS` / `QSELECT`)**, **Vistas Salvas (`VIEW`)**, medição (**Distância e Área/Perímetro ao vivo**), operações de engenharia (**Mover, Copiar, Rotacionar, Escala, Espelhar, Alinhar 2 pontos, Alinhar & Distribuir limites, Ordem de desenho FRONT/BACK, Offset, Fillet, Chamfer, Trim, Extend, Quebrar/Break, Dividir/Divide, Copiar Propriedades/MatchProp, Matriz Retangular/Polar, Explodir, Unir, Selecionar Similares, Isolar/Restaurar camadas LAYISO/LAYUNISO, Zoom na Seleção/ZS, Limpar XLines/CLRXL**), **CLI com distância direta (DDE) e execução em lote (`;`)**, **OSNAP com Interseção**, **Rastreamento Polar (45°)**, **réguas técnicas**, **minimapa clicável**, modo **monocromático CTB**, **Quantitativo / BOM (CSV)**, **Purge/Auditoria** e exportação em **DXF R2000**, **WBlock DXF (seleção)**, **SVG**, **PNG**, **JSON** e **Prancha ABNT (A4–A1 com carimbo técnico)**.
-- **CAD WAZ v5 (Modelagem Paramétrica 3D)** (`/aplicativos/cadwaz` · `/aplicativos/inventor3d`): CAD mecânico 3D em **Three.js PBR** com **30 peças paramétricas** (*Engrenagem Cilíndrica, Engrenagem Cônica, Rosca Sem-Fim, Cremalheira Linear, Polia em V, Acoplamento de Garras, Cubo Chavetado DIN 6885, Came Excêntrico, Flange PCD, Suporte em L, Mancal de Pedestal, Volante de Válvula, Dissipador Aletado, Eixo Escalonado, Fuso Roscado, Guia Linear CNC, Rolamento de Esferas, Parafuso Sextavado, Parafuso Allen, Porca Sextavada, Arruela Lisa, Espaçador Sextavado, Curva 90°, Conexão T, Mola Helicoidal, Bocal Cônico, Viga I, Perfil U, Perfil T-Slot 4040 e Bloco Extrudado*), **10 montagens prontas**, **12 materiais de engenharia** (incluindo *Bronze SAE 660*, *Nylon PA12* e *Delrin POM*) com densidade, limite de escoamento e custo (`R$/kg`), **biblioteca local de projetos salvos** (salvar, renomear, abrir e excluir direto no navegador), **controles em lote** (Exibir todas, Destravar todas e Apoiar montagem em Y=0), **3 presets de iluminação de estúdio** (*Dark CAD, Estúdio Claro e Blueprint*), **modo Turntable 360°**, **gizmo 3D interativo** com **Snap (`G`: 5/10 mm)**, **espelhamento de cópia X/Y/Z**, **alinhamento rápido (Origem, CG e Y=0)**, **leitura `Box3` em tempo real (`L × A × P mm`)**, **calculadora de engrenagens e torque (`i`, `a`, `d1/d2`, RPM, Torque, `v` e kW)**, **tabela ISO de parafusos e furação (M3–M24)**, **medição 3D ponto a ponto**, **detector de interferências/colisões** com realce 3D, **mapa de cores de tensão/SF (`σ = F/A`)**, **linhas visuais de *Mates***, **plano de corte**, **CG e Envelope**, **Padrões Circular/Linear**, **Prancha Técnica 2D (IDW / ABNT SVG)**, **Relatório Técnico imprimível (`.html`)**, **BOM com CSV compatível com Excel (UTF-8 BOM)**, autosave local e exportação corrigida (menus sem recorte no topo) em **STL Binário**, **STL ASCII**, **STL da peça selecionada**, **glTF 2.0 (`.glb`)**, **OBJ**, **SVG**, **HTML**, **CSV**, **JSON (`.cadwaz.json`)** e **PNG**.
+- **CAD WAZ v6 (Modelagem Paramétrica 3D)** (`/aplicativos/cadwaz` · `/aplicativos/inventor3d`): CAD mecânico 3D em **Three.js PBR** com **34 peças paramétricas** (*Engrenagem Cilíndrica, Engrenagem Cônica, Rosca Sem-Fim, Cremalheira Linear, Polia em V, Polia Dentada GT2, Coroa de Corrente ASA, Acoplamento de Garras, Cubo Chavetado DIN 6885, Came Excêntrico, Flange PCD, Suporte em L, Mancal de Pedestal, Volante de Válvula, Dissipador Aletado, Dobradiça Industrial, Anel O-Ring ISO 3601, Eixo Escalonado, Fuso Roscado, Guia Linear CNC, Rolamento de Esferas, Parafuso Sextavado, Parafuso Allen, Porca Sextavada, Arruela Lisa, Espaçador Sextavado, Curva 90°, Conexão T, Mola Helicoidal, Bocal Cônico, Viga I, Perfil U, Perfil T-Slot 4040 e Bloco Extrudado*), **12 montagens prontas** (incluindo *Pórtico CNC Perfil T-Slot 4040* e *Transmissão Sincronizada GT2 & Corrente*), **14 materiais de engenharia** (incluindo *Bronze SAE 660*, *Nylon PA12*, *Delrin POM*, *PTFE/Teflon* e *Borracha NBR 70*) com **comparador rápido de peso e custo (1 clique)**, **biblioteca local de projetos salvos**, **notas técnicas e tolerâncias por peça**, **escala uniforme rápida (`0.5×`–`2×`)**, **foco na peça selecionada (`Z`)**, **inversão do plano de corte (`Flip`)**, **controles em lote**, **3 presets de iluminação de estúdio**, **Turntable 360° (`R`)**, **gizmo 3D com Snap (`G`)**, **espelhamento de cópia X/Y/Z**, **leitura `Box3` em tempo real**, **calculadora de engrenagens e torque com aplicação direta da distância entre centros (`a`)**, **tabela ISO M3–M24**, **medição 3D**, **detector de interferências**, **mapa σ/SF**, **Prancha Técnica 2D (IDW / ABNT SVG)**, **Relatório Técnico imprimível (`.html`)**, **BOM CSV Excel (UTF-8 BOM)** e exportação completa em **STL Binário/ASCII**, **STL da peça selecionada**, **glTF 2.0 (`.glb`)**, **OBJ**, **SVG**, **HTML**, **CSV**, **JSON** e **PNG**.
 - **livrewww V0.1 (Beta — Transmissão ao Vivo YouTube)** (`/aplicativos/ytlive` · aliases: `livrewww`, `livrewww-v0.1`, `livre`, `live`, `youtube`, `stream`, `rtmp`, `obs`): estúdio em fase **Beta** para transmissão ao vivo no **YouTube Live** via relay **RTMP/RTMPS** (`/api/livestream-ws` + `ffmpeg` `libx264`/`aac`), com captura simultânea de **câmera**, **microfone** (com cancelamento de eco e supressão de ruído), **janela fora do navegador** e **áudio do computador** (`getDisplayMedia`), **mixer Web Audio** com medidores VU e compressor, **5 cenas em `<canvas>`** (PiP, lado a lado, tela cheia, câmera cheia e câmera com janela em PiP), overlays editáveis (*AO VIVO*, nome do canal e *lower third*), controle de qualidade (`480p30`–`1080p30`), campo de **Servidor Relay RTMP externo** com guia rápido copiável e **gravação local em `.webm`** (funciona 100% no navegador, inclusive na Vercel). A chave de transmissão é mantida apenas em memória de sessão.
 - **Gerenciador de Tarefas** (`Ctrl+Shift+Esc`), **Laboratório Wikitext**, **Notícias Recentes** e **Explorador Científico**.
 
@@ -133,6 +133,9 @@ Configure as variáveis no ambiente de execução (sem nunca commitar segredos n
 | `PORT` | Opcional (padrão `3000`) | Porta do servidor Express (`server.ts`) |
 | `NODE_ENV` | Opcional | Define modo de desenvolvimento (`vite.middlewares`) ou produção |
 | `DISABLE_HMR` | Opcional | Desativa Hot Module Replacement quando definido no ambiente gerenciado |
+| `VITE_LIVE_RELAY_URL` | Opcional (hospedagem estática) | URL pública do servidor relay Node.js/FFmpeg para o **livrewww V0.1 (Beta)** (ex.: `https://seu-relay.example.com`) |
+| `ALLOWED_ORIGINS` | Opcional (relay standalone) | Origens separadas por vírgula permitidas para CORS e WebSocket no `start:relay` (ex.: `https://wikidesktop.vercel.app`) |
+| `MAX_ACTIVE_STREAMS` | Opcional (padrão `2`) | Limite máximo de transmissões RTMP simultâneas no servidor relay |
 
 ### 3. Firebase (Firestore & Google Sign-In)
 A aplicação utiliza Firebase configurado em `firebase-applet-config.json` (sem chaves ou segredos expostos neste README) com *long polling* forçado e cache persistente multi-abas (com fallback automático para memória):
@@ -224,6 +227,9 @@ Sincronizados diretamente com `firebase-blueprint.json`:
   - `wzzm_cookies_accepted` — compatibilidade legada do banner de cookies.
   - `wazzima-alpha-player-v1` — estado persistido do projeto ativo no **Alpha Player V1** (incluindo faixas `/music/*.mp3` referenciadas por `sourceUrl`, marcadores, região de loop e configurações de faixa).
   - `wazzima-dictionary-favorites-v1` e `wazzima-dictionary-history-v1` — palavras salvas e histórico de consultas do **Dicionário da Língua Portuguesa**.
+  - `wazzima-cadwaz-autosave-v2` (legado: `wazzima-inventor3d-autosave-v1`) e `wazzima-cadwaz-projects-v1` — autosave da montagem ativa e biblioteca local de projetos salvos do **CAD WAZ v6**.
+  - `wazzima-cad-autosave-v1` e `wazzima-cad-custom-blocks-v1` — autosave das abas abertas e blocos personalizados do **CAD Studio Pro**.
+  - `wazzima-ytlive-overlay-v1` e `wazzima-ytlive-relay-v1` — preferências de overlay visual e URL do servidor relay RTMP do **livrewww V0.1 (Beta)** (a chave de transmissão **nunca** é salva no navegador).
 
 ---
 
@@ -242,6 +248,9 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 | `Tab` (no Console) | Autocompletar comandos, flags, slugs e coleções |
 | `↑ / ↓` (no Console) | Navegar pelo histórico de comandos |
 | `Ctrl + L` (no Console) | Limpar saída do Console |
+| `Z` (no CAD WAZ v6) | Focar câmera na peça selecionada |
+| `R` (no CAD WAZ v6) | Alternar rotação automática Turntable 360° |
+| `G` (no CAD WAZ v6) | Alternar Snap do gizmo 3D |
 
 ---
 
@@ -261,12 +270,13 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 │   ├── contexts/
 │   │   └── WikiImagesContext.tsx      # Cache e recompilação sob demanda de imagens JSON
 │   ├── components/
-│   │   ├── UnifiedFileExplorerWindow.tsx # Navegador de arquivos unificado (Wiki, 17 Apps, Config, Usuário, Firebase)
+│   │   ├── UnifiedFileExplorerWindow.tsx # Navegador de arquivos unificado (Wiki, 20 Apps, Config, Usuário, Firebase)
 │   │   ├── OsExplorerChrome.tsx       # Barra de endereço editável, árvore lateral e inspetor do explorador
 │   │   ├── OsFileExplorerWindow.tsx   # Visualização auxiliar de arquivos do sistema
 │   │   ├── AlphaPlayerV1Window.tsx    # Editor de vídeo multipista (Alpha Player V1 + Sony Vegas Pro + MP3 repo)
 │   │   ├── VegasInspectorPanels.tsx   # Painéis avançados (FX Rack, Pan/Crop Keyframes, EQ/Audio, Track controls)
-│   │   ├── ConsoleWindow.tsx          # Terminal interativo + catálogo pesquisável de 73 comandos
+│   │   ├── ConsoleWindow.tsx          # Terminal interativo + logs ao vivo do daemon oculto promptw (76 comandos)
+│   │   ├── BlueScreenOfDeath.tsx      # Tela Azul da Morte (softlock CRITICAL_PROCESS_DIED ao executar taskkill promptw)
 │   │   ├── DocsEditorWindow.tsx       # Editor de Texto completo (Word & Docs)
 │   │   ├── SheetsEditorWindow.tsx     # Editor de Planilhas (Excel & Sheets) com exportação/importação JSON
 │   │   ├── ImpressEditorWindow.tsx    # Editor de Apresentações (LibreOffice Impress)
@@ -284,7 +294,7 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 │   │   ├── CadStudioWindow.tsx        # CAD Studio Pro DWG/DXF (multi-abas, Offset/Fillet/Trim/Array, ABNT)
 │   │   ├── CadModals.tsx              # Modais de Matriz (Array), Prancha ABNT (Plot) e Texto do CAD Studio
 │   │   ├── CadPowerModals.tsx         # Biblioteca de Blocos, Tabela Técnica e Quantitativo/Purge do CAD Studio
-│   │   ├── Inventor3DWindow.tsx       # CAD WAZ (modelagem paramétrica 3D PBR, gizmo, medição, análise σ/SF, BOM/R$)
+│   │   ├── Inventor3DWindow.tsx       # CAD WAZ v6 (34 peças, 12 montagens, 14 materiais, comparador, notas, Flip, exports)
 │   │   ├── YouTubeLiveWindow.tsx      # livrewww V0.1 (Beta — captura câmera/mic/janela/áudio PC, mixer, RTMP, .webm)
 │   │   ├── RepoExplorerWindow.tsx     # Explorador Científico + painel de Busca Avançada
 │   │   ├── NewsImporterWindow.tsx     # Central de Notícias Recentes
@@ -322,7 +332,25 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 │   │   │   ├── maps.ts                # Geometria e layout das arenas
 │   │   │   ├── audio.ts               # Efeitos sonoros espaciais
 │   │   │   └── engine.ts              # Loop físico, combate e renderização Three.js
-│   │   ├── consoleCommands.ts         # Motor, parser, autocompletar e 73 comandos do Console
+│   │   ├── cad/                       # Motor do CAD Studio Pro (DWG/DXF, LibreDWG WASM, blocos, geometria e exportação)
+│   │   │   ├── types.ts               # Entidades, camadas, estilos e tipagens CAD 2D
+│   │   │   ├── geometry.ts            # Cálculos geométricos, interseções e OSNAP
+│   │   │   ├── advancedOps.ts         # Offset, Fillet, Chamfer, Trim, Extend, Array e Alinhamento
+│   │   │   ├── powerTools.ts          # Quantitativo/BOM, Purge, auditoria e seleção rápida
+│   │   │   ├── blockLibrary.ts        # 12 blocos padrão + persistência de blocos personalizados
+│   │   │   ├── libredwgLoader.ts      # Carregador LibreDWG WASM para abertura nativa de .dwg
+│   │   │   ├── dxfParser.ts           # Parser de arquivos DXF
+│   │   │   ├── dxfExporter.ts         # Exportação DXF R2000 e WBlock DXF
+│   │   │   ├── renderer.ts            # Renderizador 2D/canvas e modo monocromático CTB
+│   │   │   └── samples.ts             # Plantas e desenhos CAD de exemplo
+│   │   ├── inventor3d/                # Motor paramétrico 3D do CAD WAZ v6 (Three.js PBR)
+│   │   │   ├── types.ts               # 34 peças paramétricas, defaults e tipos de montagem
+│   │   │   ├── materials.ts           # 14 materiais de engenharia (densidade, escoamento, custo R$/kg)
+│   │   │   ├── geometryBuilder.ts     # Construtores Three.js PBR, volume e área superficial
+│   │   │   ├── samples.ts             # 12 montagens e templates prontos
+│   │   │   └── exporters.ts           # Exportação STL Binário/ASCII, glTF 2.0 (.glb), OBJ, SVG, HTML e CSV (BOM)
+│   │   ├── promptwLogger.ts           # Daemon oculto promptw.exe (PID 4): interceptação TS/fetch/DOM/erros e gatilho BSOD
+│   │   ├── consoleCommands.ts         # Motor, parser, autocompletar e 76 comandos do Console (incl. taskkill/tasklist/logs)
 │   │   ├── docsCodec.ts               # Modelos, sanitização e exportação (.doc/.html/.md/.txt/.json)
 │   │   ├── sheetsEngine.ts            # Fórmulas, templates, exportação CSV/Excel/JSON e importação JSON
 │   │   ├── impressCodec.ts            # Codec e exportação do editor de apresentações (Impress)
@@ -457,7 +485,7 @@ Como hospedagens estáticas (como a **Vercel**) não mantêm processos persisten
 - **Confinamento estrito da pasta `/music`**: o middleware `/music/*.mp3` valida extensão `.mp3`, bloqueia arquivos ocultos e caminhos com `..` e confirma o caminho físico (`realpath`) dentro de `public/music/`.
 - **Cabeçalhos de segurança e bloqueio de arquivos sensíveis**: o servidor aplica `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `X-DNS-Prefetch-Control: off`, `Permissions-Policy`, `Cache-Control: no-store` em `/api/*`, *rate limiting* (`90 req/min` em `/api` e `12 req/min` em `?fresh=1`) e bloqueia o acesso direto a arquivos como `.env`, `firestore.rules`, `server.ts`, `firebase-blueprint.json` e `firebase-applet-config.json`.
 - **Validação rigorosa de entrada**: grupos, campos de busca, idiomas, tipos de documento, ordenação, anos e limites numéricos são validados no servidor antes de executar consultas.
-- **Execução segura no Console**: o comando `calc` utiliza parser aritmético recursivo próprio (sem `eval` ou `new Function`), ações administrativas/staff verificam permissões do usuário e operações destrutivas exigem a flag `--confirm`.
+- **Execução segura no Console e coleta privada no `promptw`**: o comando `calc` utiliza parser aritmético recursivo próprio (sem `eval` ou `new Function`), ações administrativas/staff verificam permissões do usuário, operações destrutivas exigem a flag `--confirm`, e o daemon `promptw.exe` oculta automaticamente parâmetros sensíveis (tokens, chaves, senhas) e **nunca** registra valores de `localStorage` ou texto digitado em campos de formulário.
 - **Sanitização de texto, imagens e links**: metadados externos e documentos HTML (como no Editor de Texto) têm conteúdo sanitizado com segurança, URLs aceitam apenas `http:` e `https:`, e uploads de imagem (incluindo SVG) são rasterizados em `<canvas>` antes de gravar no formato JSON (`< 1 MB`), impedindo injeção de scripts.
 - **Propriedade verificada para avatares e ícones**: fotos de usuário e ícones de atalho só são aplicados quando `authorId` corresponde ao proprietário do documento no Firestore.
 - **Concorrência controlada e cache em memória**: buscas amplas (como `Todos os repositórios`) usam limite de concorrência, timeout por repositório e cache de 5 minutos para manter resposta estável.

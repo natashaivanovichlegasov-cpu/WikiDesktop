@@ -415,13 +415,13 @@ const UNIFIED_APPS: UnifiedAppDef[] = [
   },
   {
     id: 'inventor3d',
-    name: 'CAD WAZ v5 (Paramétrico 3D)',
+    name: 'CAD WAZ v6 (Paramétrico 3D)',
     shortName: 'CAD WAZ',
     group: 'editores',
     groupLabel: 'Editores & Criação',
     sizeLabel: 'Three.js PBR · STL/GLB/IDW',
     description:
-      'Modelador CAD 3D mecânico com 30 peças paramétricas, 10 montagens, 12 materiais, biblioteca local de projetos, tabela ISO M3–M24, Turntable 360°, calculadora de engrenagens/torque, relatório HTML e exportação STL Binário/ASCII, GLB, OBJ, CSV, SVG e PNG.',
+      'Modelador CAD 3D mecânico com 34 peças paramétricas, 12 montagens, 14 materiais, comparador rápido de peso/custo, escala uniforme, notas técnicas, inversão de corte, foco por peça, ISO M3–M24 e exportação STL/GLB/OBJ/CSV/SVG/HTML/PNG.',
     icon: <Box className="h-4 w-4 text-amber-500" />,
   },
   {

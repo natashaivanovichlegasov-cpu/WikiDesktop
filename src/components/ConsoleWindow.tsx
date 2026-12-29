@@ -47,6 +47,15 @@ import {
   type ConsoleContext,
   type ConsoleOutputLine,
 } from '../lib/consoleCommands';
+import {
+  getPromptwLogCount,
+  getPromptwLogs,
+  PROMPTW_DISPLAY_NAME,
+  PROMPTW_PID,
+  subscribePromptwLogs,
+  type PromptwLogEntry,
+  type PromptwLogLevel,
+} from '../lib/promptwLogger';
 
 const HISTORY_STORAGE_KEY = 'wazzima-console-history-v1';
 const MAX_HISTORY_ITEMS = 150;
@@ -54,6 +63,8 @@ const MAX_OUTPUT_LINES = 800;
 
 const QUICK_COMMANDS = [
   'help',
+  'logs --tail=25',
+  'tasklist',
   'status',
   'ls',
   'recent 8',
@@ -63,6 +74,32 @@ const QUICK_COMMANDS = [
   'templates',
   'db-ls',
 ];
+
+function promptwLevelToConsoleKind(level: PromptwLogLevel): ConsoleOutputLine['kind'] {
+  switch (level) {
+    case 'error':
+      return 'error';
+    case 'warn':
+      return 'warning';
+    case 'net':
+    case 'sys':
+      return 'info';
+    case 'ts':
+    case 'action':
+    case 'dom':
+    default:
+      return 'output';
+  }
+}
+
+function formatPromptwEntryLine(entry: PromptwLogEntry): ConsoleOutputLine {
+  return {
+    id: `pw-line-${entry.id}`,
+    kind: promptwLevelToConsoleKind(entry.level),
+    timestamp: entry.timestamp,
+    text: `[${PROMPTW_DISPLAY_NAME}:${entry.level.toUpperCase()}] ${entry.source} → ${entry.message}`,
+  };
+}
 
 export interface ConsoleWindowProps {
   user: User;
@@ -148,7 +185,11 @@ function createWelcomeLines(commandCount: number): ConsoleOutputLine[] {
     ),
     makeConsoleLine(
       'output',
-      'Atalhos: ↑/↓ histórico · Tab autocompletar · Ctrl+L limpar · Ctrl+` abrir console.'
+      `Daemon oculto ${PROMPTW_DISPLAY_NAME} (PID ${PROMPTW_PID}) ativo em segundo plano coletando logs de ações TypeScript, rede, DOM e erros.`
+    ),
+    makeConsoleLine(
+      'output',
+      'Atalhos: ↑/↓ histórico · Tab autocompletar · Ctrl+L limpar tela · Ctrl+` abrir prompt.'
     ),
   ];
 }
@@ -226,9 +267,14 @@ export function ConsoleWindow({
   onRevokeConsent,
   onLogout,
 }: ConsoleWindowProps) {
-  const [lines, setLines] = useState<ConsoleOutputLine[]>(() =>
-    createWelcomeLines(CONSOLE_COMMANDS.length)
-  );
+  const [lines, setLines] = useState<ConsoleOutputLine[]>(() => {
+    const welcome = createWelcomeLines(CONSOLE_COMMANDS.length);
+    const buffered = getPromptwLogs().slice(-40).map(formatPromptwEntryLine);
+    return [...welcome, ...buffered].slice(-MAX_OUTPUT_LINES);
+  });
+  const [liveLogs, setLiveLogs] = useState(true);
+  const [logLevelFilter, setLogLevelFilter] = useState<PromptwLogLevel | 'todos'>('todos');
+  const [promptwCount, setPromptwCount] = useState(() => getPromptwLogCount());
   const [input, setInput] = useState('');
   const [history, setHistory] = useState<string[]>(() => loadSavedHistory());
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
@@ -241,6 +287,11 @@ export function ConsoleWindow({
   const [catalogCategory, setCatalogCategory] = useState<ConsoleCategory | 'todos'>('todos');
   const [completions, setCompletions] = useState<string[]>([]);
   const [selectedCompletionIdx, setSelectedCompletionIdx] = useState(0);
+
+  const liveLogsRef = useRef(liveLogs);
+  liveLogsRef.current = liveLogs;
+  const logLevelFilterRef = useRef(logLevelFilter);
+  logLevelFilterRef.current = logLevelFilter;
 
   const outputEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -286,6 +337,22 @@ export function ConsoleWindow({
 
   useEffect(() => {
     inputRef.current?.focus();
+  }, []);
+
+  // Stream live background actions collected by promptw daemon
+  useEffect(() => {
+    const unsubscribe = subscribePromptwLogs((entry) => {
+      setPromptwCount(entry.seq);
+      if (!liveLogsRef.current) return;
+      const filt = logLevelFilterRef.current;
+      if (filt !== 'todos' && entry.level !== filt) return;
+      const line = formatPromptwEntryLine(entry);
+      setLines((prev) => {
+        const next = [...prev, line];
+        return next.length > MAX_OUTPUT_LINES ? next.slice(-MAX_OUTPUT_LINES) : next;
+      });
+    });
+    return unsubscribe;
   }, []);
 
   const buildContext = useCallback(
@@ -451,6 +518,7 @@ export function ConsoleWindow({
               extensions,
               bots,
               templates,
+              windows,
             });
       if (matches.length === 0) return;
       if (matches.length === 1) {
@@ -615,6 +683,13 @@ export function ConsoleWindow({
               <span className="hidden rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono-wiki text-[10px] text-emerald-300 sm:inline">
                 {CONSOLE_COMMANDS.length} comandos
               </span>
+              <span
+                title="Processo crítico oculto em execução contínua"
+                className="hidden items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 font-mono-wiki text-[10px] text-amber-300 sm:inline-flex"
+              >
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-400" />
+                {PROMPTW_DISPLAY_NAME} · {promptwCount} logs
+              </span>
               {isAdmin && (
                 <span className="hidden items-center gap-1 rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300 md:inline-flex">
                   <ShieldAlert className="h-2.5 w-2.5" />
@@ -632,6 +707,35 @@ export function ConsoleWindow({
         </div>
 
         <div className="flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setLiveLogs((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+              liveLogs
+                ? 'border-amber-500/60 bg-amber-500/15 text-amber-200'
+                : 'border-slate-700 bg-slate-800/70 text-slate-300 hover:bg-slate-800'
+            }`}
+            title="Alternar exibição em tempo real dos logs de ações coletados pelo promptw"
+          >
+            <span>{liveLogs ? 'Logs ao vivo: ON' : 'Logs ao vivo: OFF'}</span>
+          </button>
+
+          <select
+            aria-label="Filtrar nível de logs do promptw"
+            value={logLevelFilter}
+            onChange={(e) => setLogLevelFilter(e.target.value as PromptwLogLevel | 'todos')}
+            className="hidden rounded-md border border-slate-700 bg-slate-800/80 px-1.5 py-1 text-[10.5px] text-slate-200 outline-none focus:border-emerald-500 sm:block"
+          >
+            <option value="todos">Todos os níveis</option>
+            <option value="ts">TypeScript / JS</option>
+            <option value="action">Ações do Sistema</option>
+            <option value="net">Rede / Fetch</option>
+            <option value="dom">Cliques / Atalhos</option>
+            <option value="warn">Avisos</option>
+            <option value="error">Erros</option>
+            <option value="sys">Kernel</option>
+          </select>
+
           <button
             type="button"
             onClick={() => setCatalogOpen((o) => !o)}

@@ -28,7 +28,11 @@ export type InventorFeatureKind =
   | 'cam_lobe'
   | 'hex_socket_cap'
   | 'keyway_hub'
-  | 't_slot_profile';
+  | 't_slot_profile'
+  | 'timing_pulley'
+  | 'o_ring_seal'
+  | 'chain_sprocket'
+  | 'hinge_leaf';
 
 export type InventorMaterialId =
   | 'steel_1020'
@@ -42,6 +46,8 @@ export type InventorMaterialId =
   | 'abs_polymer'
   | 'nylon_pa12'
   | 'pom_delrin'
+  | 'ptfe_teflon'
+  | 'rubber_nbr'
   | 'carbon_fiber';
 
 export interface InventorMaterialDef {
@@ -198,6 +204,10 @@ export const INVENTOR_FEATURE_LABELS: Record<InventorFeatureKind, string> = {
   hex_socket_cap: 'Parafuso Allen',
   keyway_hub: 'Cubo Chavetado (DIN 6885)',
   t_slot_profile: 'Perfil T-Slot 4040',
+  timing_pulley: 'Polia Dentada GT2',
+  o_ring_seal: 'Anel O-Ring (ISO 3601)',
+  chain_sprocket: 'Coroa de Corrente ASA',
+  hinge_leaf: 'Dobradiça Industrial',
 };
 
 export function makeInventorId(prefix = 'waz'): string {
@@ -280,6 +290,14 @@ export function defaultParamsForKind(kind: InventorFeatureKind): InventorPartPar
       return { ...base, radius: 26, innerRadius: 11, height: 34, thickness: 6, bevel: 0.8 };
     case 't_slot_profile':
       return { ...base, width: 40, depth: 160, innerRadius: 4.2, thickness: 6, bevel: 0.6 };
+    case 'timing_pulley':
+      return { ...base, teeth: 24, module: 2, thickness: 18, innerRadius: 8, radius: 24, bevel: 0.6 };
+    case 'o_ring_seal':
+      return { ...base, radius: 24, thickness: 3.5, segments: 48 };
+    case 'chain_sprocket':
+      return { ...base, teeth: 18, module: 3, thickness: 8, innerRadius: 11, boltCount: 6, bevel: 0.6 };
+    case 'hinge_leaf':
+      return { ...base, width: 48, height: 64, thickness: 5, radius: 8, innerRadius: 4, boltCount: 3, bevel: 0.6 };
     case 'extrude_box':
     default:
       return { ...base, width: 70, height: 22, depth: 50, innerRadius: 12, bevel: 2 };

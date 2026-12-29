@@ -135,6 +135,8 @@ const FEATURE_KINDS: InventorFeatureKind[] = [
   'worm_screw',
   'rack_gear',
   'pulley_belt',
+  'timing_pulley',
+  'chain_sprocket',
   'coupling_jaw',
   'keyway_hub',
   'cam_lobe',
@@ -143,6 +145,8 @@ const FEATURE_KINDS: InventorFeatureKind[] = [
   'pillow_block',
   'valve_wheel',
   'heat_sink',
+  'hinge_leaf',
+  'o_ring_seal',
   'cylinder_shaft',
   'threaded_rod',
   'linear_rail',
@@ -275,6 +279,7 @@ export default function Inventor3DWindow() {
   const [explodeFactor, setExplodeFactor] = useState(0);
   const [sectionAxis, setSectionAxis] = useState<InventorSectionAxis>('none');
   const [sectionOffset, setSectionOffset] = useState(0);
+  const [sectionFlip, setSectionFlip] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [autoRotate, setAutoRotate] = useState(false);
   const [isoFastenerIdx, setIsoFastenerIdx] = useState(3); // M6 default
@@ -919,12 +924,13 @@ export default function Inventor3DWindow() {
       st.gridHelper.position.y = Math.min(-21, box.min.y - 2);
 
       if (clippingActive) {
+        const sign = sectionFlip ? 1 : -1;
         const normal =
           sectionAxis === 'x'
-            ? new THREE.Vector3(-1, 0, 0)
+            ? new THREE.Vector3(sign, 0, 0)
             : sectionAxis === 'y'
-            ? new THREE.Vector3(0, -1, 0)
-            : new THREE.Vector3(0, 0, -1);
+            ? new THREE.Vector3(0, sign, 0)
+            : new THREE.Vector3(0, 0, sign);
         const minC =
           sectionAxis === 'x' ? box.min.x : sectionAxis === 'y' ? box.min.y : box.min.z;
         const maxC =
@@ -932,7 +938,7 @@ export default function Inventor3DWindow() {
         const mid = (minC + maxC) / 2;
         const span = Math.max(10, (maxC - minC) / 2 + 5);
         cutCoord = mid + sectionOffset * span;
-        st.clipPlane.set(normal, cutCoord);
+        st.clipPlane.set(normal, sectionFlip ? -cutCoord : cutCoord);
       } else {
         st.clipPlane.set(new THREE.Vector3(-1, 0, 0), 10000);
       }
@@ -1093,6 +1099,7 @@ export default function Inventor3DWindow() {
     explodeFactor,
     sectionAxis,
     sectionOffset,
+    sectionFlip,
     showBounds,
     showCG,
     showMates,
@@ -1176,6 +1183,25 @@ export default function Inventor3DWindow() {
         );
       } else if (k === 'f') {
         fitCamera('iso');
+      } else if (k === 'z' && selectedPartIdRef.current) {
+        const st = threeRef.current;
+        const grp = st?.partGroups.get(selectedPartIdRef.current);
+        if (st && grp) {
+          const b = new THREE.Box3().setFromObject(grp);
+          if (!b.isEmpty()) {
+            const c = new THREE.Vector3();
+            const sz = new THREE.Vector3();
+            b.getCenter(c);
+            b.getSize(sz);
+            const dist = Math.max(sz.x, sz.y, sz.z, 24) * 2.4;
+            st.controls.target.copy(c);
+            st.camera.position.copy(c).add(new THREE.Vector3(dist * 0.72, dist * 0.56, dist * 0.78));
+            st.controls.update();
+            st.requestRender();
+          }
+        }
+      } else if (k === 'r') {
+        setAutoRotate((v) => !v);
       } else if (k === ' ') {
         e.preventDefault();
         setIsPlaying((v) => !v);
@@ -1623,7 +1649,7 @@ export default function Inventor3DWindow() {
             <Box className="h-3.5 w-3.5" />
           </div>
           <div className="leading-tight">
-            <div className="font-bold text-[11.5px] tracking-tight">CAD WAZ v5</div>
+            <div className="font-bold text-[11.5px] tracking-tight">CAD WAZ v6</div>
             <div className={`text-[9px] font-mono ${uiMuted}`}>Paramétrico 3D · IPT/IAM</div>
           </div>
         </div>
@@ -2245,6 +2271,31 @@ export default function Inventor3DWindow() {
             ))}
             <button
               type="button"
+              onClick={() => {
+                if (!selectedPartId) return;
+                const st = threeRef.current;
+                const grp = st?.partGroups.get(selectedPartId);
+                if (!st || !grp) return;
+                const b = new THREE.Box3().setFromObject(grp);
+                if (b.isEmpty()) return;
+                const c = new THREE.Vector3();
+                const sz = new THREE.Vector3();
+                b.getCenter(c);
+                b.getSize(sz);
+                const dist = Math.max(sz.x, sz.y, sz.z, 24) * 2.4;
+                st.controls.target.copy(c);
+                st.camera.position.copy(c).add(new THREE.Vector3(dist * 0.72, dist * 0.56, dist * 0.78));
+                st.controls.update();
+                st.requestRender();
+              }}
+              disabled={!selectedPartId}
+              className="p-0.5 rounded hover:bg-amber-500/25 text-amber-400 disabled:opacity-35"
+              title="Focar peça selecionada (Z)"
+            >
+              <Target className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
               onClick={() => fitCamera('iso')}
               className="p-0.5 rounded hover:bg-sky-500/25 text-sky-400"
               title="Enquadrar (F)"
@@ -2447,6 +2498,46 @@ export default function Inventor3DWindow() {
                         <span>σy: {INVENTOR_MATERIALS[selectedPart.materialId].yieldMPa} MPa</span>
                         <span>R$ {INVENTOR_MATERIALS[selectedPart.materialId].costPerKgBRL}/kg</span>
                       </div>
+                      {/* Live Material Comparator */}
+                      <div className="rounded border border-white/10 bg-black/20 p-1.5 space-y-1">
+                        <div className={`text-[9px] font-mono uppercase tracking-wider ${uiMuted}`}>
+                          Comparar peso / custo (clique p/ aplicar)
+                        </div>
+                        <div className="max-h-24 overflow-y-auto space-y-0.5 font-mono text-[9px] tabular-nums">
+                          {(
+                            ['steel_1020', 'aluminum_6061', 'brass_c360', 'pom_delrin', 'nylon_pa12', 'ptfe_teflon', 'carbon_fiber'] as const
+                          ).map((mid) => {
+                            const m = INVENTOR_MATERIALS[mid];
+                            const vol = computePartVolumeCm3(selectedPart);
+                            const mass = (vol * m.densityGCm3) / 1000;
+                            const cost = mass * m.costPerKgBRL;
+                            const active = selectedPart.materialId === mid;
+                            return (
+                              <button
+                                key={mid}
+                                type="button"
+                                onClick={() =>
+                                  updatePart(selectedPart.id, (p) => ({
+                                    ...p,
+                                    materialId: mid,
+                                    colorOverride: undefined,
+                                  }))
+                                }
+                                className={`w-full flex items-center justify-between px-1.5 py-0.5 rounded text-left ${
+                                  active
+                                    ? 'bg-amber-500/20 text-amber-300 border border-amber-400/35'
+                                    : 'hover:bg-white/10'
+                                }`}
+                              >
+                                <span className="truncate pr-1">{m.shortName}</span>
+                                <span className="shrink-0">
+                                  {mass.toFixed(2)}kg · R${cost.toFixed(0)}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
 
                     {/* Parametric Dimensions */}
@@ -2455,19 +2546,25 @@ export default function Inventor3DWindow() {
                         Dimensões Paramétricas (mm)
                       </div>
                       <div className="grid grid-cols-2 gap-2">
-                        {(['extrude_box', 'bracket_l', 'u_channel', 'i_beam', 'linear_rail'].includes(selectedPart.kind)
+                        {(['extrude_box', 'bracket_l', 'u_channel', 'i_beam', 'linear_rail', 't_slot_profile', 'hinge_leaf'].includes(selectedPart.kind)
                           ? [
                               { k: 'width', label: 'Largura', min: 10, max: 320 },
                               { k: 'height', label: 'Altura', min: 4, max: 240 },
                               { k: 'depth', label: 'Comprim.', min: 8, max: 400 },
                               { k: 'thickness', label: 'Espessura', min: 2, max: 50 },
                             ]
-                          : selectedPart.kind === 'spur_gear' || selectedPart.kind === 'bevel_gear'
+                          : ['spur_gear', 'bevel_gear', 'timing_pulley', 'chain_sprocket'].includes(selectedPart.kind)
                           ? [
-                              { k: 'teeth', label: 'Dentes (Z)', min: 8, max: 64 },
+                              { k: 'teeth', label: 'Dentes (Z)', min: 8, max: 80 },
                               { k: 'module', label: 'Módulo (m)', min: 1, max: 8 },
                               { k: 'thickness', label: 'Largura', min: 4, max: 60 },
                               { k: 'innerRadius', label: 'Furo (r)', min: 2, max: 40 },
+                            ]
+                          : selectedPart.kind === 'o_ring_seal'
+                          ? [
+                              { k: 'radius', label: 'Raio Médio', min: 6, max: 140 },
+                              { k: 'thickness', label: 'Seção Ø', min: 1.2, max: 18 },
+                              { k: 'segments', label: 'Segmentos', min: 24, max: 96 },
                             ]
                           : selectedPart.kind === 'worm_screw'
                           ? [
@@ -2696,6 +2793,56 @@ export default function Inventor3DWindow() {
                         ))}
                       </div>
                     </div>
+                    {/* Uniform Scale Quick Actions */}
+                    <div className="space-y-1 pt-2 border-t border-white/10">
+                      <div className={`text-[9.5px] uppercase tracking-wider ${uiMuted}`}>
+                        Escala Uniforme (Dimensões)
+                      </div>
+                      <div className="grid grid-cols-4 gap-1 font-mono text-[9.5px]">
+                        {[0.5, 1.25, 1.5, 2].map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            onClick={() => {
+                              updatePart(selectedPart.id, (p) => ({
+                                ...p,
+                                params: {
+                                  ...p.params,
+                                  width: Math.max(4, Math.round(p.params.width * f * 10) / 10),
+                                  height: Math.max(2, Math.round(p.params.height * f * 10) / 10),
+                                  depth: Math.max(4, Math.round(p.params.depth * f * 10) / 10),
+                                  radius: Math.max(2, Math.round(p.params.radius * f * 10) / 10),
+                                  innerRadius: Math.max(0, Math.round(p.params.innerRadius * f * 10) / 10),
+                                  thickness: Math.max(1, Math.round(p.params.thickness * f * 10) / 10),
+                                  boltCircle: Math.max(4, Math.round(p.params.boltCircle * f * 10) / 10),
+                                },
+                              }));
+                              flashStatus(`Peça escalada em ${f}×.`);
+                            }}
+                            className="py-1 rounded border border-sky-400/35 text-sky-300 hover:bg-sky-500/15"
+                          >
+                            {f}×
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Engineering Notes */}
+                    <div className="space-y-1 pt-2 border-t border-white/10">
+                      <label className={`text-[9.5px] uppercase tracking-wider ${uiMuted}`}>
+                        Notas Técnicas / Tolerâncias
+                      </label>
+                      <textarea
+                        rows={2}
+                        value={selectedPart.notes ?? ''}
+                        onChange={(e) =>
+                          updatePart(selectedPart.id, (p) => ({ ...p, notes: e.target.value }))
+                        }
+                        placeholder="Ex.: Ajuste H7/g6, têmpera 52 HRC, furo escareado…"
+                        className="w-full px-2 py-1 rounded bg-black/30 border border-white/10 text-[10px] resize-none outline-none focus:border-amber-400/50"
+                      />
+                    </div>
+
                     <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
@@ -2944,6 +3091,22 @@ export default function Inventor3DWindow() {
                         {gearMetrics.pitchVelocityMs.toFixed(2)} m/s · {gearMetrics.powerKw.toFixed(2)} kW
                       </span>
                     </div>
+                    {selectedPart && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const dist = Math.round(gearMetrics.centerDistanceMm * 10) / 10;
+                          updatePart(selectedPart.id, (p) => ({
+                            ...p,
+                            position: [dist, p.position[1], p.position[2]],
+                          }));
+                          flashStatus(`Peça posicionada em X = ${dist.toFixed(1)} mm (distância entre centros).`);
+                        }}
+                        className="w-full mt-1 py-1 rounded border border-cyan-400/40 text-cyan-200 hover:bg-cyan-500/20 text-[9.5px]"
+                      >
+                        Aplicar X = {gearMetrics.centerDistanceMm.toFixed(1)} mm à peça selecionada
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -3160,6 +3323,17 @@ export default function Inventor3DWindow() {
                         onChange={(e) => setSectionOffset(Number(e.target.value))}
                         className="w-full accent-rose-500"
                       />
+                      <button
+                        type="button"
+                        onClick={() => setSectionFlip((v) => !v)}
+                        className={`w-full py-1 rounded border text-[9.5px] font-mono ${
+                          sectionFlip
+                            ? 'bg-rose-500/25 border-rose-400 text-rose-200'
+                            : 'border-white/10 hover:bg-white/10'
+                        }`}
+                      >
+                        Inverter lado do corte (Flip)
+                      </button>
                     </div>
                   )}
                 </div>
@@ -3190,8 +3364,9 @@ export default function Inventor3DWindow() {
                   </label>
                   <div className={`pt-2 border-t border-white/10 text-[9.5px] font-mono space-y-0.5 ${uiMuted}`}>
                     <div>Q Sel · W Mover · E Girar · M Medir</div>
-                    <div>G Snap · I Isolar · F Enquadrar · Del Apagar</div>
-                    <div>Espaço Simular · Ctrl+Z/Y Desfazer · Ctrl+D Dup.</div>
+                    <div>G Snap · I Isolar · Z Focar Peça · F Tudo</div>
+                    <div>R Turntable · Espaço Simular · Del Apagar</div>
+                    <div>Ctrl+Z/Y Desfazer · Ctrl+D Duplicar</div>
                   </div>
                 </div>
               </div>

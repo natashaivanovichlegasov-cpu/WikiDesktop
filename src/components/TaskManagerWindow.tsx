@@ -1,5 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  getPromptwLogCount,
+  logPromptwAction,
+  PROMPTW_DISPLAY_NAME,
+  PROMPTW_PID,
+} from '../lib/promptwLogger';
+import {
   Activity,
   Cpu,
   HardDrive,
@@ -368,6 +374,7 @@ export function TaskManagerWindow({
   const [tab, setTab] = useState<TmTab>('processes');
   const [filter, setFilter] = useState('');
   const [selectedWinId, setSelectedWinId] = useState<string | null>(null);
+  const [protectedNotice, setProtectedNotice] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<SortKey>('memory');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [refreshMs, setRefreshMs] = useState<RefreshMs>(1000);
@@ -448,8 +455,16 @@ export function TaskManagerWindow({
         bytes: estimateJsonBytes(notifications),
         status: 'Ativo',
       },
+      {
+        id: 'bg-promptw',
+        name: `${PROMPTW_DISPLAY_NAME} (PID ${PROMPTW_PID}) — Daemon de Logs`,
+        category: 'Sistema (Protegido)',
+        count: getPromptwLogCount(),
+        bytes: Math.max(4096, getPromptwLogCount() * 240),
+        status: 'Protegido · Oculto',
+      },
     ],
-    [pages, drafts, extensions, templates, wikiImages, recentChanges, notifications]
+    [pages, drafts, extensions, templates, wikiImages, recentChanges, notifications, now]
   );
 
   const totalDataBytes = useMemo(
@@ -973,6 +988,18 @@ export function TaskManagerWindow({
                     disabled={!selectedWin}
                     onClick={() => {
                       if (!selectedWin) return;
+                      if (selectedWin.kind === 'console') {
+                        logPromptwAction(
+                          'taskmgr',
+                          `Finalizar tarefa negado para ${PROMPTW_DISPLAY_NAME} (PID ${PROMPTW_PID}).`,
+                          'warn'
+                        );
+                        setProtectedNotice(
+                          `Acesso negado: ${PROMPTW_DISPLAY_NAME} (PID ${PROMPTW_PID}) é um processo crítico protegido e não pode ser encerrado pelo Gerenciador de Tarefas.`
+                        );
+                        window.setTimeout(() => setProtectedNotice(null), 4500);
+                        return;
+                      }
                       onCloseWindow(selectedWin.id);
                       setSelectedWinId(null);
                     }}
@@ -982,6 +1009,11 @@ export function TaskManagerWindow({
                     Finalizar tarefa
                   </button>
                 </div>
+                {protectedNotice && (
+                  <p className="mt-1.5 text-right text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                    {protectedNotice}
+                  </p>
+                )}
               </footer>
             </div>
           )}

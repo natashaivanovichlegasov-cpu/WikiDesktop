@@ -1174,6 +1174,206 @@ function buildTSlotProfileGeometries(part: InventorPart): THREE.BufferGeometry[]
   return [geo];
 }
 
+function buildTimingPulleyGeometries(part: InventorPart): THREE.BufferGeometry[] {
+  const teeth = Math.max(10, Math.min(80, Math.round(part.params.teeth || 24)));
+  const mod = Math.max(1, part.params.module || 2);
+  const faceW = Math.max(8, part.params.thickness || 18);
+  const boreR = Math.max(3, part.params.innerRadius || 8);
+  const rp = (teeth * mod) / 2;
+  const rRoot = Math.max(boreR + 4, rp - mod * 0.65);
+  const rOut = rp + mod * 0.5;
+  const flangeR = rOut + 3.2;
+
+  const shape = new THREE.Shape();
+  const steps = teeth * 4;
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    const angle = t * Math.PI * 2;
+    const phase = (i % 4);
+    const r = phase === 1 || phase === 2 ? rOut : rRoot;
+    const x = Math.cos(angle) * r;
+    const y = Math.sin(angle) * r;
+    if (i === 0) shape.moveTo(x, y);
+    else shape.lineTo(x, y);
+  }
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, boreR, 0, Math.PI * 2, true);
+  shape.holes.push(hole);
+
+  const beltGeo = new THREE.ExtrudeGeometry(shape, {
+    depth: faceW,
+    bevelEnabled: true,
+    bevelThickness: 0.4,
+    bevelSize: 0.3,
+    bevelSegments: 1,
+    curveSegments: 16,
+  });
+  beltGeo.rotateX(-Math.PI / 2);
+  beltGeo.translate(0, -faceW / 2, 0);
+
+  const mkFlange = (yPos: number) => {
+    const fs = new THREE.Shape();
+    fs.absarc(0, 0, flangeR, 0, Math.PI * 2, false);
+    const fh = new THREE.Path();
+    fh.absarc(0, 0, boreR, 0, Math.PI * 2, true);
+    fs.holes.push(fh);
+    const fg = new THREE.ExtrudeGeometry(fs, { depth: 1.8, bevelEnabled: true, bevelThickness: 0.3, bevelSize: 0.3, bevelSegments: 1, curveSegments: 36 });
+    fg.rotateX(-Math.PI / 2);
+    fg.translate(0, yPos, 0);
+    return fg;
+  };
+
+  const hubShape = new THREE.Shape();
+  hubShape.absarc(0, 0, Math.max(boreR + 5, rRoot * 0.56), 0, Math.PI * 2, false);
+  hubShape.holes.push(hole);
+  const hubGeo = new THREE.ExtrudeGeometry(hubShape, { depth: faceW * 0.48, bevelEnabled: true, bevelThickness: 0.5, bevelSize: 0.4, bevelSegments: 1, curveSegments: 32 });
+  hubGeo.rotateX(-Math.PI / 2);
+  hubGeo.translate(0, -faceW / 2 - faceW * 0.48, 0);
+
+  return [beltGeo, mkFlange(-faceW / 2 - 1.8), mkFlange(faceW / 2), hubGeo];
+}
+
+function buildORingSealGeometries(part: InventorPart): THREE.BufferGeometry[] {
+  const majorR = Math.max(6, part.params.radius || 24);
+  const csDia = Math.max(1.2, Math.min(majorR * 0.6, part.params.thickness || 3.5));
+  const segs = Math.max(24, Math.min(96, Math.round(part.params.segments || 48)));
+  const geo = new THREE.TorusGeometry(majorR, csDia / 2, 20, segs);
+  geo.rotateX(Math.PI / 2);
+  return [geo];
+}
+
+function buildChainSprocketGeometries(part: InventorPart): THREE.BufferGeometry[] {
+  const teeth = Math.max(8, Math.min(60, Math.round(part.params.teeth || 18)));
+  const mod = Math.max(1.2, part.params.module || 3);
+  const faceW = Math.max(4, part.params.thickness || 8);
+  const boreR = Math.max(4, part.params.innerRadius || 11);
+  const holes = Math.max(0, Math.min(10, Math.round(part.params.boltCount || 6)));
+  const rp = (teeth * mod) / 2;
+  const rRoot = Math.max(boreR + 7, rp - mod * 0.72);
+  const rTip = rp + mod * 0.65;
+
+  const shape = new THREE.Shape();
+  const segs = teeth * 10;
+  for (let i = 0; i <= segs; i += 1) {
+    const a = (i / segs) * Math.PI * 2;
+    const wave = Math.sin((i / 10) * Math.PI * 2);
+    // Sharp roller-chain tooth profile with wide circular gullets
+    const r = wave > 0.35 ? rRoot + (rTip - rRoot) * Math.pow((wave - 0.35) / 0.65, 0.7) : rRoot;
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (i === 0) shape.moveTo(x, y);
+    else shape.lineTo(x, y);
+  }
+
+  const bore = new THREE.Path();
+  bore.absarc(0, 0, boreR, 0, Math.PI * 2, true);
+  shape.holes.push(bore);
+
+  const lR = rRoot * 0.62;
+  const holeR = Math.max(3, Math.min((rRoot - boreR) * 0.24, lR * 0.32));
+  if (holes > 0 && rRoot - boreR > 16) {
+    for (let i = 0; i < holes; i += 1) {
+      const a = (i / holes) * Math.PI * 2;
+      const p = new THREE.Path();
+      p.absarc(Math.cos(a) * lR, Math.sin(a) * lR, holeR, 0, Math.PI * 2, true);
+      shape.holes.push(p);
+    }
+  }
+
+  const plateGeo = new THREE.ExtrudeGeometry(shape, {
+    depth: faceW,
+    bevelEnabled: true,
+    bevelThickness: 0.6,
+    bevelSize: 0.4,
+    bevelSegments: 2,
+    curveSegments: 24,
+  });
+  plateGeo.rotateX(-Math.PI / 2);
+  plateGeo.translate(0, -faceW / 2, 0);
+
+  const hubShape = new THREE.Shape();
+  hubShape.absarc(0, 0, boreR + Math.max(5, (rRoot - boreR) * 0.28), 0, Math.PI * 2, false);
+  hubShape.holes.push(bore);
+  const hubGeo = new THREE.ExtrudeGeometry(hubShape, {
+    depth: faceW * 2.1,
+    bevelEnabled: true,
+    bevelThickness: 0.7,
+    bevelSize: 0.5,
+    bevelSegments: 2,
+    curveSegments: 32,
+  });
+  hubGeo.rotateX(-Math.PI / 2);
+  hubGeo.translate(0, -faceW * 1.05, 0);
+
+  return [plateGeo, hubGeo];
+}
+
+function buildHingeLeafGeometries(part: InventorPart): THREE.BufferGeometry[] {
+  const leafW = Math.max(20, part.params.width || 48);
+  const leafH = Math.max(28, part.params.height || 64);
+  const leafT = Math.max(2.5, part.params.thickness || 5);
+  const knuckleR = Math.max(5, part.params.radius || 8);
+  const pinR = Math.max(2, Math.min(knuckleR - 2, part.params.innerRadius || 4));
+  const holeCount = Math.max(2, Math.min(5, Math.round(part.params.boltCount || 3)));
+
+  const plateShape = new THREE.Shape();
+  plateShape.moveTo(0, -leafH / 2);
+  plateShape.lineTo(leafW - 4, -leafH / 2);
+  plateShape.quadraticCurveTo(leafW, -leafH / 2, leafW, -leafH / 2 + 4);
+  plateShape.lineTo(leafW, leafH / 2 - 4);
+  plateShape.quadraticCurveTo(leafW, leafH / 2, leafW - 4, leafH / 2);
+  plateShape.lineTo(0, leafH / 2);
+  plateShape.closePath();
+
+  const holeR = Math.max(2.2, Math.min(5, leafW * 0.085));
+  for (let i = 0; i < holeCount; i += 1) {
+    const t = holeCount === 1 ? 0.5 : i / (holeCount - 1);
+    const y = -leafH * 0.34 + t * leafH * 0.68;
+    const x = leafW * (i % 2 === 0 ? 0.64 : 0.42);
+    const hole = new THREE.Path();
+    hole.absarc(x, y, holeR, 0, Math.PI * 2, true);
+    plateShape.holes.push(hole);
+  }
+
+  const plateGeo = new THREE.ExtrudeGeometry(plateShape, {
+    depth: leafT,
+    bevelEnabled: true,
+    bevelThickness: 0.5,
+    bevelSize: 0.4,
+    bevelSegments: 2,
+    curveSegments: 20,
+  });
+  plateGeo.translate(0, 0, -leafT / 2);
+
+  const geos: THREE.BufferGeometry[] = [plateGeo];
+  const knuckles = 3;
+  const kLen = leafH / 5.2;
+  const kShape = new THREE.Shape();
+  kShape.absarc(0, 0, knuckleR, 0, Math.PI * 2, false);
+  const kHole = new THREE.Path();
+  kHole.absarc(0, 0, pinR, 0, Math.PI * 2, true);
+  kShape.holes.push(kHole);
+
+  for (let i = 0; i < knuckles; i += 1) {
+    const kg = new THREE.ExtrudeGeometry(kShape, {
+      depth: kLen,
+      bevelEnabled: true,
+      bevelThickness: 0.4,
+      bevelSize: 0.3,
+      bevelSegments: 1,
+      curveSegments: 24,
+    });
+    kg.rotateX(-Math.PI / 2);
+    const yCenter = (i - 1) * (leafH * 0.38);
+    kg.translate(0, yCenter - kLen / 2, 0);
+    geos.push(kg);
+  }
+
+  const pinGeo = new THREE.CylinderGeometry(pinR * 0.94, pinR * 0.94, leafH * 1.04, 20);
+  geos.push(pinGeo);
+  return geos;
+}
+
 interface BuildPartOptions {
   wireframe: boolean;
   xray: boolean;
@@ -1290,6 +1490,18 @@ export function buildInventorPartGroup(
       break;
     case 't_slot_profile':
       group = makeMeshedGroup(buildTSlotProfileGeometries(part), mat, opts.showEdges && !opts.wireframe, edgeColor, part.id);
+      break;
+    case 'timing_pulley':
+      group = makeMeshedGroup(buildTimingPulleyGeometries(part), mat, opts.showEdges && !opts.wireframe, edgeColor, part.id);
+      break;
+    case 'o_ring_seal':
+      group = makeMeshedGroup(buildORingSealGeometries(part), mat, opts.showEdges && !opts.wireframe, edgeColor, part.id);
+      break;
+    case 'chain_sprocket':
+      group = makeMeshedGroup(buildChainSprocketGeometries(part), mat, opts.showEdges && !opts.wireframe, edgeColor, part.id);
+      break;
+    case 'hinge_leaf':
+      group = makeMeshedGroup(buildHingeLeafGeometries(part), mat, opts.showEdges && !opts.wireframe, edgeColor, part.id);
       break;
     case 'extrude_box':
     default:
@@ -1454,6 +1666,25 @@ export function computePartVolumeCm3(part: InventorPart): number {
       mm3 = Math.max(100, width * width * 0.46 - Math.PI * innerRadius * innerRadius) * depth;
       break;
     }
+    case 'timing_pulley': {
+      const rp = (teeth * mod) / 2;
+      mm3 = Math.PI * Math.max(15, rp * rp - innerRadius * innerRadius) * thickness * 1.15;
+      break;
+    }
+    case 'o_ring_seal': {
+      const rCs = Math.max(0.6, thickness / 2);
+      mm3 = 2 * Math.PI * Math.PI * Math.max(4, radius) * rCs * rCs;
+      break;
+    }
+    case 'chain_sprocket': {
+      const rp = (teeth * mod) / 2;
+      mm3 = Math.PI * Math.max(20, rp * rp - innerRadius * innerRadius) * thickness * 0.88;
+      break;
+    }
+    case 'hinge_leaf': {
+      mm3 = width * height * thickness + 3 * Math.PI * Math.max(4, radius * radius - innerRadius * innerRadius) * (height / 5.2);
+      break;
+    }
   }
   return Math.max(0.05, mm3 / 1000);
 }
@@ -1474,9 +1705,18 @@ export function computePartSurfaceAreaCm2(part: InventorPart): number {
         part.kind === 'worm_screw' ||
         part.kind === 'rack_gear'
       ? 2.6
-      : part.kind === 'spur_gear' || part.kind === 'bevel_gear' || part.kind === 'flange' || part.kind === 'valve_wheel'
+      : part.kind === 'spur_gear' ||
+        part.kind === 'bevel_gear' ||
+        part.kind === 'flange' ||
+        part.kind === 'valve_wheel' ||
+        part.kind === 'timing_pulley' ||
+        part.kind === 'chain_sprocket'
       ? 1.9
-      : part.kind === 'washer_flat' || part.kind === 'bracket_l' || part.kind === 'pillow_block' || part.kind === 'keyway_hub'
+      : part.kind === 'washer_flat' ||
+        part.kind === 'bracket_l' ||
+        part.kind === 'pillow_block' ||
+        part.kind === 'keyway_hub' ||
+        part.kind === 'hinge_leaf'
       ? 2.2
       : 1.45;
   return Math.max(0.2, equivSphereArea * slimFactor);

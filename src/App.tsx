@@ -119,6 +119,15 @@ import { CalculatorWindow } from './components/CalculatorWindow';
 import { NewsImporterWindow } from './components/NewsImporterWindow';
 import { TaskManagerWindow } from './components/TaskManagerWindow';
 import { ConsoleWindow } from './components/ConsoleWindow';
+import { BlueScreenOfDeath } from './components/BlueScreenOfDeath';
+import {
+  getPromptwCrashInfo,
+  logPromptwAction,
+  PROMPTW_DISPLAY_NAME,
+  PROMPTW_PID,
+  subscribePromptwKilled,
+  type PromptwCrashInfo,
+} from './lib/promptwLogger';
 
 const UnifiedFileExplorerWindow = lazy(() =>
   import('./components/UnifiedFileExplorerWindow').then((m) => ({
@@ -721,6 +730,11 @@ function DesktopOSApp() {
       }
     ) => {
       if (opts?.slugHint !== undefined) setNewPageHint(opts.slugHint);
+      logPromptwAction(
+        'window',
+        `Abrir "${kind}"${opts?.initialPath ? ` (${opts.initialPath})` : opts?.pageId ? ` (page:${opts.pageId})` : ''}`,
+        'action'
+      );
       if (kind === 'newpage') {
         setNewPageTemplate(opts?.template ?? null);
         const safeInitialCat =
@@ -1088,22 +1102,49 @@ function DesktopOSApp() {
 
   const forceCloseWindowIds = (idsToClose: string[]) => {
     const closeSet = new Set(idsToClose);
+    const protectedIds = new Set(
+      windows.filter((w) => w.kind === 'console' && closeSet.has(w.id)).map((w) => w.id)
+    );
     for (const id of idsToClose) {
+      if (protectedIds.has(id)) continue;
       dirtyWindowsRef.current.delete(id);
       delete dirtyCallbacksRef.current[id];
     }
     setDirtyWindowIds(Array.from(dirtyWindowsRef.current));
-    setWindows((prev) => {
-      const next = prev.filter((w) => !closeSet.has(w.id));
-      if (activeWindowId && closeSet.has(activeWindowId)) {
-        const top = next.filter((w) => !w.minimized).sort((a, b) => b.zIndex - a.zIndex)[0];
-        setActiveWindowId(top?.id ?? null);
-      }
-      return next;
-    });
+    if (protectedIds.size > 0) {
+      logPromptwAction(
+        'promptw',
+        `${PROMPTW_DISPLAY_NAME} (PID ${PROMPTW_PID}) ocultado em segundo plano — coleta contínua ativa.`,
+        'sys'
+      );
+    }
+    const nextWindows = windows
+      .filter((w) => !closeSet.has(w.id) || protectedIds.has(w.id))
+      .map((w) => (protectedIds.has(w.id) ? { ...w, minimized: true } : w));
+    setWindows(nextWindows);
+    if (activeWindowId && closeSet.has(activeWindowId)) {
+      const top = nextWindows.filter((w) => !w.minimized).sort((a, b) => b.zIndex - a.zIndex)[0];
+      setActiveWindowId(top?.id ?? null);
+    }
   };
 
   const handleCloseWindow = (id: string) => {
+    const target = windows.find((w) => w.id === id);
+    if (target?.kind === 'console') {
+      logPromptwAction(
+        'promptw',
+        `Tentativa de fechar "${target.title}" convertida em ocultação em segundo plano.`,
+        'warn'
+      );
+      handleMinimizeWindow(id);
+      showCtxToast(
+        `${PROMPTW_DISPLAY_NAME} permanece oculto coletando logs. Apenas "taskkill promptw" no prompt o encerra.`
+      );
+      return;
+    }
+    if (target) {
+      logPromptwAction('window', `Fechar janela "${target.title}" (${target.kind})`, 'action');
+    }
     if (dirtyWindowsRef.current.has(id)) {
       setPendingCloseIds([id]);
       return;
@@ -1200,6 +1241,7 @@ function DesktopOSApp() {
   };
 
   const handleChangeWallpaper = async (wp: WallpaperId) => {
+    logPromptwAction('desktop', `Alterar papel de parede → "${wp}"`, 'action');
     setWallpaper(wp);
     if (user && privateUser) {
       const next = { ...privateUser, wallpaper: wp };
@@ -1209,6 +1251,7 @@ function DesktopOSApp() {
   };
 
   const handleChangeTheme = async (nextTheme: ThemeMode) => {
+    logPromptwAction('desktop', `Alterar tema → "${nextTheme}"`, 'action');
     setTheme(nextTheme);
     if (user && privateUser) {
       const next = { ...privateUser, theme: nextTheme };
@@ -2075,6 +2118,20 @@ function DesktopOSApp() {
 }
 
 export default function App() {
+  const [bsodCrash, setBsodCrash] = useState<PromptwCrashInfo | null>(() =>
+    getPromptwCrashInfo()
+  );
+
+  useEffect(() => {
+    return subscribePromptwKilled((info) => {
+      setBsodCrash(info);
+    });
+  }, []);
+
+  if (bsodCrash) {
+    return <BlueScreenOfDeath crash={bsodCrash} />;
+  }
+
   return (
     <ErrorBoundary>
       <DesktopOSApp />

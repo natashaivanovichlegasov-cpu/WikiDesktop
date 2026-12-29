@@ -184,10 +184,22 @@ export function DesktopWindow({
           </button>
           <button
             type="button"
-            title="Fechar"
-            aria-label="Fechar janela"
+            title={
+              win.kind === 'console'
+                ? 'Ocultar em segundo plano (processo promptw protegido)'
+                : 'Fechar'
+            }
+            aria-label={
+              win.kind === 'console'
+                ? 'Ocultar janela do promptw em segundo plano'
+                : 'Fechar janela'
+            }
             onClick={() => onClose(win.id)}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-slate-600 transition-colors hover:bg-rose-600 hover:text-white dark:text-slate-400 dark:hover:bg-rose-600 dark:hover:text-white"
+            className={`flex h-7 w-7 items-center justify-center rounded-md text-slate-600 transition-colors dark:text-slate-400 ${
+              win.kind === 'console'
+                ? 'hover:bg-amber-500/20 hover:text-amber-600 dark:hover:bg-amber-500/20 dark:hover:text-amber-300'
+                : 'hover:bg-rose-600 hover:text-white dark:hover:bg-rose-600 dark:hover:text-white'
+            }`}
           >
             <X className="h-3.5 w-3.5" />
           </button>
