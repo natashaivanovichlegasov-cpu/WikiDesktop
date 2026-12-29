@@ -800,6 +800,380 @@ function buildLinearRailGeometries(part: InventorPart): THREE.BufferGeometry[] {
   return geos;
 }
 
+/** Parametric linear toothed rack matching spur_gear module */
+function buildRackGearGeometries(part: InventorPart): THREE.BufferGeometry[] {
+  const m = Math.max(0.8, part.params.module || 2.5);
+  const z = Math.max(6, Math.min(48, Math.round(part.params.teeth || 18)));
+  const pitch = Math.PI * m;
+  const length = z * pitch;
+  const backH = Math.max(6, part.params.height || 18);
+  const thick = Math.max(4, part.params.thickness || 14);
+  const addendum = m * 1.0;
+  const dedendum = m * 1.25;
+  const toothH = addendum + dedendum;
+
+  const shape = new THREE.Shape();
+  shape.moveTo(-length / 2, -backH);
+  shape.lineTo(length / 2, -backH);
+  shape.lineTo(length / 2, 0);
+
+  for (let i = z - 1; i >= 0; i -= 1) {
+    const xBase = -length / 2 + i * pitch;
+    const x1 = xBase + pitch * 0.16;
+    const x2 = xBase + pitch * 0.34;
+    const x3 = xBase + pitch * 0.66;
+    const x4 = xBase + pitch * 0.84;
+    shape.lineTo(x4, 0);
+    shape.lineTo(x3, toothH);
+    shape.lineTo(x2, toothH);
+    shape.lineTo(x1, 0);
+  }
+  shape.lineTo(-length / 2, 0);
+  shape.closePath();
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: thick,
+    bevelEnabled: part.params.bevel > 0,
+    bevelThickness: Math.min(part.params.bevel, 0.8),
+    bevelSize: Math.min(part.params.bevel, 0.6),
+    bevelSegments: 2,
+  });
+  geo.translate(0, 0, -thick / 2);
+  return [geo];
+}
+
+/** Pillow block bearing pedestal housing with flanged mounting ears & central bore */
+function buildPillowBlockGeometries(part: InventorPart): THREE.BufferGeometry[] {
+  const w = Math.max(44, part.params.width || 84);
+  const h = Math.max(28, part.params.height || 48);
+  const d = Math.max(12, part.params.depth || 26);
+  const baseT = Math.max(6, Math.min(h * 0.32, part.params.thickness || 10));
+  const outerR = Math.max(12, Math.min(h * 0.56, part.params.radius || 22));
+  const boreR = Math.max(4, Math.min(outerR - 4, part.params.innerRadius || 10));
+  const cy = Math.max(baseT + boreR + 4, h - outerR);
+
+  const shape = new THREE.Shape();
+  shape.moveTo(-w / 2, 0);
+  shape.lineTo(w / 2, 0);
+  shape.lineTo(w / 2, baseT);
+  shape.lineTo(outerR * 1.15, baseT);
+  shape.lineTo(outerR, cy);
+  shape.absarc(0, cy, outerR, 0, Math.PI, false);
+  shape.lineTo(-outerR * 1.15, baseT);
+  shape.lineTo(-w / 2, baseT);
+  shape.closePath();
+
+  const bore = new THREE.Path();
+  bore.absarc(0, cy, boreR, 0, Math.PI * 2, true);
+  shape.holes.push(bore);
+
+  const body = new THREE.ExtrudeGeometry(shape, {
+    depth: d,
+    bevelEnabled: part.params.bevel > 0,
+    bevelThickness: Math.min(part.params.bevel, 1.2),
+    bevelSize: Math.min(part.params.bevel, 0.9),
+    bevelSegments: 2,
+    curveSegments: 28,
+  });
+  body.translate(0, 0, -d / 2);
+
+  // Subtle bearing inner sleeve collar + mounting bolt bosses
+  const collar = new THREE.CylinderGeometry(boreR + 2.8, boreR + 2.8, d + 4, 24, 1, true);
+  collar.rotateX(Math.PI / 2);
+  collar.translate(0, cy, 0);
+  const boltBossL = new THREE.CylinderGeometry(4.2, 4.2, baseT + 1.2, 12);
+  boltBossL.translate(-w * 0.37, baseT / 2, 0);
+  const boltBossR = new THREE.CylinderGeometry(4.2, 4.2, baseT + 1.2, 12);
+  boltBossR.translate(w * 0.37, baseT / 2, 0);
+
+  return [body, collar, boltBossL, boltBossR];
+}
+
+/** Industrial valve handwheel with rim torus, hub, bore, and radial spokes */
+function buildValveWheelGeometries(part: InventorPart): THREE.BufferGeometry[] {
+  const outerR = Math.max(18, part.params.radius || 42);
+  const tubeR = Math.max(2.5, Math.min(outerR * 0.18, part.params.thickness || 6));
+  const spokeCount = Math.max(3, Math.min(8, Math.round(part.params.boltCount || 5)));
+  const hubR = Math.max(part.params.innerRadius + 4, outerR * 0.28);
+  const hubH = Math.max(10, part.params.height || 18);
+
+  const rim = new THREE.TorusGeometry(outerR - tubeR, tubeR, 16, 40);
+  rim.rotateX(Math.PI / 2);
+
+  const hubShape = new THREE.Shape();
+  hubShape.absarc(0, 0, hubR, 0, Math.PI * 2, false);
+  const innerHole = new THREE.Path();
+  innerHole.absarc(0, 0, Math.max(2, Math.min(hubR - 2, part.params.innerRadius || 8)), 0, Math.PI * 2, true);
+  hubShape.holes.push(innerHole);
+  const hub = new THREE.ExtrudeGeometry(hubShape, {
+    depth: hubH,
+    bevelEnabled: true,
+    bevelThickness: 0.9,
+    bevelSize: 0.7,
+    bevelSegments: 2,
+    curveSegments: 24,
+  });
+  hub.rotateX(-Math.PI / 2);
+  hub.translate(0, -hubH / 2, 0);
+
+  const geos: THREE.BufferGeometry[] = [rim, hub];
+  const spokeLen = outerR - tubeR - hubR * 0.65;
+  for (let i = 0; i < spokeCount; i += 1) {
+    const ang = (i / spokeCount) * Math.PI * 2;
+    const spoke = new THREE.CylinderGeometry(tubeR * 0.56, tubeR * 0.68, Math.max(6, spokeLen), 12);
+    spoke.rotateZ(Math.PI / 2);
+    spoke.translate(hubR * 0.65 + spokeLen / 2, 0, 0);
+    spoke.rotateY(ang);
+    geos.push(spoke);
+  }
+  return geos;
+}
+
+/** Parametric extruded finned heat sink */
+function buildHeatSinkGeometries(part: InventorPart): THREE.BufferGeometry[] {
+  const w = Math.max(24, part.params.width || 96);
+  const h = Math.max(12, part.params.height || 34);
+  const d = Math.max(20, part.params.depth || 68);
+  const baseT = Math.max(3, Math.min(h * 0.45, part.params.thickness || 6));
+  const fins = Math.max(3, Math.min(28, Math.round(part.params.teeth || 11)));
+  const finThick = Math.max(1.2, Math.min(w / (fins * 2.1), 3.6));
+  const finH = Math.max(6, h - baseT);
+
+  const base = new THREE.BoxGeometry(w, baseT, d);
+  base.translate(0, baseT / 2, 0);
+  const geos: THREE.BufferGeometry[] = [base];
+  for (let i = 0; i < fins; i += 1) {
+    const t = fins === 1 ? 0.5 : i / (fins - 1);
+    const x = -w / 2 + finThick / 2 + t * (w - finThick);
+    const fin = new THREE.BoxGeometry(finThick, finH, d);
+    fin.translate(x, baseT + finH / 2, 0);
+    geos.push(fin);
+  }
+  return geos;
+}
+
+/** Eccentric cam lobe with bore and boss */
+function buildCamLobeGeometries(part: InventorPart): THREE.BufferGeometry[] {
+  const rBase = Math.max(10, part.params.radius || 24);
+  const rPeak = rBase + Math.max(4, part.params.height || 18) * 0.58;
+  const thick = Math.max(4, part.params.thickness || 14);
+  const boreR = Math.max(2.5, Math.min(rBase - 3, part.params.innerRadius || 9));
+
+  const shape = new THREE.Shape();
+  const steps = 64;
+  for (let i = 0; i <= steps; i += 1) {
+    const a = (i / steps) * Math.PI * 2;
+    const lobe = Math.pow(Math.max(0, Math.cos(a)), 2.2) * (rPeak - rBase);
+    const r = rBase + lobe;
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (i === 0) shape.moveTo(x, y);
+    else shape.lineTo(x, y);
+  }
+  shape.closePath();
+
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, boreR, 0, Math.PI * 2, true);
+  shape.holes.push(hole);
+
+  const body = new THREE.ExtrudeGeometry(shape, {
+    depth: thick,
+    bevelEnabled: part.params.bevel > 0,
+    bevelThickness: Math.min(part.params.bevel, 1.0),
+    bevelSize: Math.min(part.params.bevel, 0.8),
+    bevelSegments: 2,
+  });
+  body.translate(0, 0, -thick / 2);
+
+  const hub = new THREE.CylinderGeometry(boreR + 4.5, boreR + 4.5, thick + 6, 24);
+  hub.rotateX(Math.PI / 2);
+  return [body, hub];
+}
+
+/** Socket head cap screw (Parafuso Allen) with recessed hex head */
+function buildHexSocketCapGeometries(part: InventorPart): THREE.BufferGeometry[] {
+  const shankR = Math.max(2, part.params.radius || 6);
+  const shankH = Math.max(10, part.params.height || 36);
+  const headR = shankR * 1.55;
+  const headH = Math.max(4, part.params.thickness || 10);
+  const sockR = shankR * 0.72;
+
+  const headShape = new THREE.Shape();
+  headShape.absarc(0, 0, headR, 0, Math.PI * 2, false);
+  const hexHole = new THREE.Path();
+  for (let i = 0; i < 6; i += 1) {
+    const a = (i / 6) * Math.PI * 2;
+    const x = Math.cos(a) * sockR;
+    const y = Math.sin(a) * sockR;
+    if (i === 0) hexHole.moveTo(x, y);
+    else hexHole.lineTo(x, y);
+  }
+  hexHole.closePath();
+  headShape.holes.push(hexHole);
+
+  const headOuter = new THREE.ExtrudeGeometry(headShape, {
+    depth: headH,
+    bevelEnabled: true,
+    bevelThickness: 0.7,
+    bevelSize: 0.5,
+    bevelSegments: 2,
+    curveSegments: 24,
+  });
+  headOuter.rotateX(-Math.PI / 2);
+  headOuter.translate(0, shankH / 2, 0);
+
+  const headFloor = new THREE.CylinderGeometry(headR * 0.96, headR * 0.96, headH * 0.45, 24);
+  headFloor.translate(0, shankH / 2 + headH * 0.22, 0);
+
+  const shank = new THREE.CylinderGeometry(shankR, shankR * 0.98, shankH, 24);
+  return [headOuter, headFloor, shank];
+}
+
+function buildKeywayHubGeometries(part: InventorPart): THREE.BufferGeometry[] {
+  const outerR = Math.max(12, part.params.radius || 26);
+  const innerR = Math.max(4, Math.min(outerR - 4, part.params.innerRadius || 11));
+  const len = Math.max(10, part.params.height || 34);
+  const keyW = Math.max(3, Math.min(innerR * 0.85, part.params.thickness || 6));
+  const keyDepth = Math.max(2, keyW * 0.55);
+
+  const shape = new THREE.Shape();
+  shape.absarc(0, 0, outerR, 0, Math.PI * 2, false);
+
+  // Inner bore with DIN 6885 rectangular keyway notch at +Y
+  const halfW = keyW / 2;
+  const sinA = Math.min(0.95, halfW / innerR);
+  const notchAngle = Math.asin(sinA);
+  const startA = Math.PI / 2 + notchAngle;
+  const endA = Math.PI * 2 + Math.PI / 2 - notchAngle;
+
+  const bore = new THREE.Path();
+  bore.absarc(0, 0, innerR, startA, endA, false);
+  const notchTop = innerR + keyDepth;
+  bore.lineTo(halfW, notchTop);
+  bore.lineTo(-halfW, notchTop);
+  bore.closePath();
+  shape.holes.push(bore);
+
+  const hubGeo = new THREE.ExtrudeGeometry(shape, {
+    depth: len,
+    bevelEnabled: true,
+    bevelThickness: Math.min(1.4, part.params.bevel || 0.8),
+    bevelSize: Math.min(1.2, part.params.bevel || 0.7),
+    bevelSegments: 2,
+    curveSegments: 40,
+  });
+  hubGeo.rotateX(-Math.PI / 2);
+  hubGeo.translate(0, -len / 2, 0);
+
+  // Optional radial set-screw boss collar at base
+  const collarShape = new THREE.Shape();
+  collarShape.absarc(0, 0, outerR * 1.24, 0, Math.PI * 2, false);
+  collarShape.holes.push(bore);
+  const collarGeo = new THREE.ExtrudeGeometry(collarShape, {
+    depth: Math.max(5, len * 0.24),
+    bevelEnabled: true,
+    bevelThickness: 0.6,
+    bevelSize: 0.5,
+    bevelSegments: 2,
+    curveSegments: 40,
+  });
+  collarGeo.rotateX(-Math.PI / 2);
+  collarGeo.translate(0, -len / 2, 0);
+
+  return [hubGeo, collarGeo];
+}
+
+function buildTSlotProfileGeometries(part: InventorPart): THREE.BufferGeometry[] {
+  const w = Math.max(20, part.params.width || 40);
+  const h = w;
+  const len = Math.max(40, part.params.depth || 160);
+  const boreR = Math.max(2.5, Math.min(w * 0.14, part.params.innerRadius || 4.2));
+  const half = w / 2;
+  const slotOpen = w * 0.2;
+  const slotLip = w * 0.1;
+  const slotInnerW = w * 0.44;
+  const slotDepth = w * 0.24;
+  const cornerR = Math.min(3, w * 0.075);
+
+  const shape = new THREE.Shape();
+  // Walk perimeter CCW with 4 T-slot notches (bottom, right, top, left)
+  const addNotchPts = (pts: [number, number][]) => {
+    for (const [x, y] of pts) shape.lineTo(x, y);
+  };
+
+  shape.moveTo(-half + cornerR, -half);
+  // Bottom T-slot
+  addNotchPts([
+    [-slotOpen / 2, -half],
+    [-slotOpen / 2, -half + slotLip],
+    [-slotInnerW / 2, -half + slotLip],
+    [-slotInnerW / 2, -half + slotDepth],
+    [slotInnerW / 2, -half + slotDepth],
+    [slotInnerW / 2, -half + slotLip],
+    [slotOpen / 2, -half + slotLip],
+    [slotOpen / 2, -half],
+    [half - cornerR, -half],
+  ]);
+  shape.quadraticCurveTo(half, -half, half, -half + cornerR);
+  // Right T-slot
+  addNotchPts([
+    [half, -slotOpen / 2],
+    [half - slotLip, -slotOpen / 2],
+    [half - slotLip, -slotInnerW / 2],
+    [half - slotDepth, -slotInnerW / 2],
+    [half - slotDepth, slotInnerW / 2],
+    [half - slotLip, slotInnerW / 2],
+    [half - slotLip, slotOpen / 2],
+    [half, slotOpen / 2],
+    [half, half - cornerR],
+  ]);
+  shape.quadraticCurveTo(half, half, half - cornerR, half);
+  // Top T-slot
+  addNotchPts([
+    [slotOpen / 2, half],
+    [slotOpen / 2, half - slotLip],
+    [slotInnerW / 2, half - slotLip],
+    [slotInnerW / 2, half - slotDepth],
+    [-slotInnerW / 2, half - slotDepth],
+    [-slotInnerW / 2, half - slotLip],
+    [-slotOpen / 2, half - slotLip],
+    [-slotOpen / 2, half],
+    [-half + cornerR, half],
+  ]);
+  shape.quadraticCurveTo(-half, half, -half, half - cornerR);
+  // Left T-slot
+  addNotchPts([
+    [-half, slotOpen / 2],
+    [-half + slotLip, slotOpen / 2],
+    [-half + slotLip, slotInnerW / 2],
+    [-half + slotDepth, slotInnerW / 2],
+    [-half + slotDepth, -slotInnerW / 2],
+    [-half + slotLip, -slotInnerW / 2],
+    [-half + slotLip, -slotOpen / 2],
+    [-half, -slotOpen / 2],
+    [-half, -half + cornerR],
+  ]);
+  shape.quadraticCurveTo(-half, -half, -half + cornerR, -half);
+
+  // Center core bore
+  const bore = new THREE.Path();
+  bore.absarc(0, 0, boreR, 0, Math.PI * 2, true);
+  shape.holes.push(bore);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: len,
+    bevelEnabled: true,
+    bevelThickness: Math.min(0.8, part.params.bevel || 0.5),
+    bevelSize: Math.min(0.5, part.params.bevel || 0.4),
+    bevelSegments: 1,
+    curveSegments: 16,
+  });
+  geo.translate(0, 0, -len / 2);
+  // Keep vertical alignment consistent with other extrusions
+  void h;
+  return [geo];
+}
+
 interface BuildPartOptions {
   wireframe: boolean;
   xray: boolean;
@@ -892,6 +1266,30 @@ export function buildInventorPartGroup(
       break;
     case 'cone_nozzle':
       group = makeMeshedGroup(buildConeNozzleGeometries(part), mat, opts.showEdges && !opts.wireframe, edgeColor, part.id);
+      break;
+    case 'rack_gear':
+      group = makeMeshedGroup(buildRackGearGeometries(part), mat, opts.showEdges && !opts.wireframe, edgeColor, part.id);
+      break;
+    case 'pillow_block':
+      group = makeMeshedGroup(buildPillowBlockGeometries(part), mat, opts.showEdges && !opts.wireframe, edgeColor, part.id);
+      break;
+    case 'valve_wheel':
+      group = makeMeshedGroup(buildValveWheelGeometries(part), mat, opts.showEdges && !opts.wireframe, edgeColor, part.id);
+      break;
+    case 'heat_sink':
+      group = makeMeshedGroup(buildHeatSinkGeometries(part), mat, opts.showEdges && !opts.wireframe, edgeColor, part.id);
+      break;
+    case 'cam_lobe':
+      group = makeMeshedGroup(buildCamLobeGeometries(part), mat, opts.showEdges && !opts.wireframe, edgeColor, part.id);
+      break;
+    case 'hex_socket_cap':
+      group = makeMeshedGroup(buildHexSocketCapGeometries(part), mat, opts.showEdges && !opts.wireframe, edgeColor, part.id);
+      break;
+    case 'keyway_hub':
+      group = makeMeshedGroup(buildKeywayHubGeometries(part), mat, opts.showEdges && !opts.wireframe, edgeColor, part.id);
+      break;
+    case 't_slot_profile':
+      group = makeMeshedGroup(buildTSlotProfileGeometries(part), mat, opts.showEdges && !opts.wireframe, edgeColor, part.id);
       break;
     case 'extrude_box':
     default:
@@ -1006,6 +1404,56 @@ export function computePartVolumeCm3(part: InventorPart): number {
       mm3 = 2 * Math.PI * rMid * thickness * height;
       break;
     }
+    case 'rack_gear': {
+      const pitch = Math.PI * Math.max(0.8, mod);
+      const len = Math.max(6, teeth) * pitch;
+      mm3 = len * (height + mod * 1.1) * thickness;
+      break;
+    }
+    case 'pillow_block': {
+      const baseT = Math.max(6, thickness);
+      const bodyVol = width * baseT * depth + Math.PI * Math.max(10, radius * radius - innerRadius * innerRadius) * depth * 0.72;
+      mm3 = Math.max(200, bodyVol);
+      break;
+    }
+    case 'valve_wheel': {
+      const rimVol = 2 * Math.PI * Math.max(10, radius - thickness) * Math.PI * thickness * thickness;
+      const spokesVol = boltCount * Math.PI * Math.pow(thickness * 0.62, 2) * Math.max(8, radius * 0.65);
+      const hubVol = Math.PI * Math.max(12, Math.pow(innerRadius + 5, 2) - innerRadius * innerRadius) * height;
+      mm3 = rimVol + spokesVol + hubVol;
+      break;
+    }
+    case 'heat_sink': {
+      const baseT = Math.max(3, Math.min(height * 0.45, thickness));
+      const fins = Math.max(3, Math.min(28, Math.round(teeth)));
+      const finT = Math.max(1.2, Math.min(width / (fins * 2.1), 3.6));
+      mm3 = width * baseT * depth + fins * finT * Math.max(4, height - baseT) * depth;
+      break;
+    }
+    case 'cam_lobe': {
+      const rEff = radius + height * 0.22;
+      mm3 = Math.PI * Math.max(10, rEff * rEff - innerRadius * innerRadius) * thickness;
+      break;
+    }
+    case 'hex_socket_cap': {
+      const headR = radius * 1.55;
+      mm3 = Math.PI * radius * radius * height + Math.PI * headR * headR * thickness * 0.85;
+      break;
+    }
+    case 'keyway_hub': {
+      const collarH = Math.max(5, height * 0.24);
+      const collarR = radius * 1.24;
+      const boreArea = Math.PI * innerRadius * innerRadius + thickness * thickness * 0.55;
+      mm3 =
+        Math.max(10, Math.PI * radius * radius - boreArea) * height +
+        Math.max(10, Math.PI * collarR * collarR - Math.PI * radius * radius) * collarH;
+      break;
+    }
+    case 't_slot_profile': {
+      // Cross-section fill ratio of typical 4040 extrusion is ~46% of bounding square
+      mm3 = Math.max(100, width * width * 0.46 - Math.PI * innerRadius * innerRadius) * depth;
+      break;
+    }
   }
   return Math.max(0.05, mm3 / 1000);
 }
@@ -1016,16 +1464,19 @@ export function computePartSurfaceAreaCm2(part: InventorPart): number {
   // Equivalent surface area using compactness factor scaled by geometry aspect
   const equivSphereArea = 4.836 * Math.pow(volCm3, 2 / 3);
   const slimFactor =
-    part.kind === 'u_channel' ||
-    part.kind === 'i_beam' ||
-    part.kind === 'linear_rail' ||
-    part.kind === 'spring_coil' ||
-    part.kind === 'threaded_rod' ||
-    part.kind === 'worm_screw'
+    part.kind === 'heat_sink' || part.kind === 't_slot_profile'
+      ? 3.8
+      : part.kind === 'u_channel' ||
+        part.kind === 'i_beam' ||
+        part.kind === 'linear_rail' ||
+        part.kind === 'spring_coil' ||
+        part.kind === 'threaded_rod' ||
+        part.kind === 'worm_screw' ||
+        part.kind === 'rack_gear'
       ? 2.6
-      : part.kind === 'spur_gear' || part.kind === 'bevel_gear' || part.kind === 'flange'
+      : part.kind === 'spur_gear' || part.kind === 'bevel_gear' || part.kind === 'flange' || part.kind === 'valve_wheel'
       ? 1.9
-      : part.kind === 'washer_flat' || part.kind === 'bracket_l'
+      : part.kind === 'washer_flat' || part.kind === 'bracket_l' || part.kind === 'pillow_block' || part.kind === 'keyway_hub'
       ? 2.2
       : 1.45;
   return Math.max(0.2, equivSphereArea * slimFactor);
@@ -1209,6 +1660,88 @@ export function buildLinearPatternParts(
     });
   }
   return out;
+}
+
+/** Create a mirrored clone of a part across X, Y, or Z plane (origin = 0) */
+export function mirrorPartAcrossAxis(source: InventorPart, axis: 'x' | 'y' | 'z'): InventorPart {
+  const pos: [number, number, number] = [...source.position];
+  const rot: [number, number, number] = [...source.rotation];
+  if (axis === 'x') {
+    pos[0] = Math.round(-pos[0] * 10) / 10;
+    rot[1] = Math.round(-rot[1] * 10) / 10;
+    rot[2] = Math.round(-rot[2] * 10) / 10;
+  } else if (axis === 'y') {
+    pos[1] = Math.round(-pos[1] * 10) / 10;
+    rot[0] = Math.round(-rot[0] * 10) / 10;
+    rot[2] = Math.round(-rot[2] * 10) / 10;
+  } else {
+    pos[2] = Math.round(-pos[2] * 10) / 10;
+    rot[0] = Math.round(-rot[0] * 10) / 10;
+    rot[1] = Math.round(-rot[1] * 10) / 10;
+  }
+  return {
+    ...source,
+    id: `waz-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}-m${axis}`,
+    partNumber: `${source.partNumber}-M${axis.toUpperCase()}`,
+    name: `${source.name} (Esp. ${axis.toUpperCase()})`,
+    grounded: false,
+    position: pos,
+    rotation: rot,
+    params: { ...source.params },
+  };
+}
+
+export interface GearPairMetrics {
+  pitchDiameter1Mm: number;
+  pitchDiameter2Mm: number;
+  outerDiameter1Mm: number;
+  outerDiameter2Mm: number;
+  circularPitchMm: number;
+  centerDistanceMm: number;
+  transmissionRatio: number;
+  outputRpm: number;
+  outputTorqueNm: number;
+  pitchVelocityMs: number;
+  powerKw: number;
+}
+
+/** Standard involute spur gear pair kinematics & preliminary power/torque sizing */
+export function computeGearPairMetrics(
+  z1: number,
+  z2: number,
+  moduleMm: number,
+  inputRpm: number,
+  inputTorqueNm: number,
+  efficiency = 0.96
+): GearPairMetrics {
+  const safeZ1 = Math.max(6, Math.round(z1));
+  const safeZ2 = Math.max(6, Math.round(z2));
+  const safeMod = Math.max(0.5, moduleMm);
+  const safeRpm = Math.max(0, inputRpm);
+  const safeTorque = Math.max(0, inputTorqueNm);
+  const eta = Math.max(0.5, Math.min(1, efficiency));
+
+  const d1 = safeMod * safeZ1;
+  const d2 = safeMod * safeZ2;
+  const ratio = safeZ2 / safeZ1;
+  const outputRpm = safeRpm / ratio;
+  const outputTorqueNm = safeTorque * ratio * eta;
+  const pitchVelocityMs = (Math.PI * (d1 / 1000) * safeRpm) / 60;
+  const powerKw = (safeTorque * safeRpm) / 9549.3;
+
+  return {
+    pitchDiameter1Mm: d1,
+    pitchDiameter2Mm: d2,
+    outerDiameter1Mm: d1 + 2 * safeMod,
+    outerDiameter2Mm: d2 + 2 * safeMod,
+    circularPitchMm: Math.PI * safeMod,
+    centerDistanceMm: (d1 + d2) / 2,
+    transmissionRatio: ratio,
+    outputRpm,
+    outputTorqueNm,
+    pitchVelocityMs,
+    powerKw,
+  };
 }
 
 export function buildAssemblyBomRows(assembly: InventorAssembly): InventorBomRow[] {

@@ -9,6 +9,7 @@ import {
   ArrowDownToLine,
   Box,
   ChevronDown,
+  Cog,
   Copy,
   Crosshair,
   Download,
@@ -17,6 +18,8 @@ import {
   FileJson,
   FilePlus2,
   FileSpreadsheet,
+  FileText,
+  FlipHorizontal2,
   Focus,
   FolderOpen,
   Grid3X3,
@@ -27,6 +30,7 @@ import {
   Maximize2,
   MousePointer2,
   Move,
+  Orbit,
   Pause,
   Play,
   Plus,
@@ -34,15 +38,18 @@ import {
   RotateCcw,
   RotateCw,
   Ruler,
+  Save,
   Scissors,
   Search,
   SlidersHorizontal,
   SunMoon,
   Table2,
+  Target,
   Trash2,
   Undo2,
   Unlock,
   Upload,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -55,18 +62,23 @@ import {
   buildInventorPartGroup,
   buildLinearPatternParts,
   computeAssemblyMassProperties,
+  computeGearPairMetrics,
   computePartMassKg,
   computePartSurfaceAreaCm2,
   computePartVolumeCm3,
   detectAssemblyInterferences,
   disposeThreeObject,
+  mirrorPartAcrossAxis,
 } from '../lib/inventor3d/geometryBuilder';
 import {
   downloadInventorFile,
   exportBlueprintSvg,
   exportBomCsv,
+  exportEngineeringReportHtml,
+  exportGroupToGlb,
   exportGroupToObj,
   exportGroupToStl,
+  exportGroupToStlBinary,
 } from '../lib/inventor3d/exporters';
 import {
   INVENTOR_SAMPLES,
@@ -79,6 +91,7 @@ import {
   type InventorDisplayStyle,
   type InventorFeatureKind,
   type InventorInterferencePair,
+  type InventorLightingPreset,
   type InventorMate,
   type InventorMaterialId,
   type InventorPart,
@@ -89,8 +102,30 @@ import {
 } from '../lib/inventor3d/types';
 
 const AUTOSAVE_KEY = 'wazzima-cadwaz-autosave-v2';
+const SAVED_PROJECTS_KEY = 'wazzima-cadwaz-projects-v1';
 const LEGACY_AUTOSAVE_KEY = 'wazzima-inventor3d-autosave-v1';
 const MAX_UNDO = 40;
+
+const ISO_FASTENERS: ReadonlyArray<{
+  size: string;
+  pitch: number;
+  tapDrill: number;
+  clearance: number;
+  hexAf: number;
+  allenAf: number;
+  torque88Nm: number;
+}> = [
+  { size: 'M3', pitch: 0.5, tapDrill: 2.5, clearance: 3.4, hexAf: 5.5, allenAf: 2.5, torque88Nm: 1.3 },
+  { size: 'M4', pitch: 0.7, tapDrill: 3.3, clearance: 4.5, hexAf: 7, allenAf: 3, torque88Nm: 3.0 },
+  { size: 'M5', pitch: 0.8, tapDrill: 4.2, clearance: 5.5, hexAf: 8, allenAf: 4, torque88Nm: 5.9 },
+  { size: 'M6', pitch: 1.0, tapDrill: 5.0, clearance: 6.6, hexAf: 10, allenAf: 5, torque88Nm: 10.1 },
+  { size: 'M8', pitch: 1.25, tapDrill: 6.8, clearance: 9.0, hexAf: 13, allenAf: 6, torque88Nm: 24.6 },
+  { size: 'M10', pitch: 1.5, tapDrill: 8.5, clearance: 11.0, hexAf: 17, allenAf: 8, torque88Nm: 48.0 },
+  { size: 'M12', pitch: 1.75, tapDrill: 10.2, clearance: 13.5, hexAf: 19, allenAf: 10, torque88Nm: 84.0 },
+  { size: 'M16', pitch: 2.0, tapDrill: 14.0, clearance: 17.5, hexAf: 24, allenAf: 14, torque88Nm: 210 },
+  { size: 'M20', pitch: 2.5, tapDrill: 17.5, clearance: 22.0, hexAf: 30, allenAf: 17, torque88Nm: 410 },
+  { size: 'M24', pitch: 3.0, tapDrill: 21.0, clearance: 26.0, hexAf: 36, allenAf: 19, torque88Nm: 710 },
+];
 
 type CadWazTool = 'select' | 'move' | 'rotate' | 'measure';
 
@@ -98,15 +133,22 @@ const FEATURE_KINDS: InventorFeatureKind[] = [
   'spur_gear',
   'bevel_gear',
   'worm_screw',
+  'rack_gear',
   'pulley_belt',
   'coupling_jaw',
+  'keyway_hub',
+  'cam_lobe',
   'flange',
   'bracket_l',
+  'pillow_block',
+  'valve_wheel',
+  'heat_sink',
   'cylinder_shaft',
   'threaded_rod',
   'linear_rail',
   'bearing_ring',
   'hex_bolt',
+  'hex_socket_cap',
   'hex_nut',
   'washer_flat',
   'hex_standoff',
@@ -116,7 +158,70 @@ const FEATURE_KINDS: InventorFeatureKind[] = [
   'cone_nozzle',
   'i_beam',
   'u_channel',
+  't_slot_profile',
   'extrude_box',
+];
+
+const LIGHTING_PRESETS: ReadonlyArray<{
+  id: InventorLightingPreset;
+  label: string;
+  bg: string;
+  fogDensity: number;
+  hemiSky: string;
+  hemiGround: string;
+  hemiIntensity: number;
+  keyColor: string;
+  keyIntensity: number;
+  rimColor: string;
+  rimIntensity: number;
+  exposure: number;
+  envIntensity: number;
+}> = [
+  {
+    id: 'dark_cad',
+    label: 'Dark CAD',
+    bg: '#111822',
+    fogDensity: 0.00055,
+    hemiSky: '#e2e8f0',
+    hemiGround: '#334155',
+    hemiIntensity: 0.92,
+    keyColor: '#ffffff',
+    keyIntensity: 2.05,
+    rimColor: '#7dd3fc',
+    rimIntensity: 0.85,
+    exposure: 1.08,
+    envIntensity: 0.9,
+  },
+  {
+    id: 'studio_light',
+    label: 'Estúdio',
+    bg: '#e8eef5',
+    fogDensity: 0.00035,
+    hemiSky: '#ffffff',
+    hemiGround: '#cbd5e1',
+    hemiIntensity: 1.25,
+    keyColor: '#fffaf0',
+    keyIntensity: 1.9,
+    rimColor: '#93c5fd',
+    rimIntensity: 0.65,
+    exposure: 1.02,
+    envIntensity: 1.05,
+  },
+  {
+    id: 'blueprint',
+    label: 'Blueprint',
+    bg: '#0d2542',
+    fogDensity: 0.0006,
+    hemiSky: '#bae6fd',
+    hemiGround: '#0c1f38',
+    hemiIntensity: 1.05,
+    keyColor: '#e0f2fe',
+    keyIntensity: 1.75,
+    rimColor: '#38bdf8',
+    rimIntensity: 1.25,
+    exposure: 1.06,
+    envIntensity: 0.72,
+  },
 ];
 
 const VIEW_PRESETS: ReadonlyArray<{ id: InventorViewPreset; label: string; dir: [number, number, number] }> = [
@@ -165,20 +270,40 @@ export default function Inventor3DWindow() {
   const [snapMm, setSnapMm] = useState<0 | 5 | 10>(0);
   const [browserSearch, setBrowserSearch] = useState('');
   const [blueprintSvg, setBlueprintSvg] = useState<string | null>(null);
-  const [isLightViewport, setIsLightViewport] = useState(false);
+  const [lightingPreset, setLightingPreset] = useState<InventorLightingPreset>('dark_cad');
+  const isLightViewport = lightingPreset === 'studio_light';
   const [explodeFactor, setExplodeFactor] = useState(0);
   const [sectionAxis, setSectionAxis] = useState<InventorSectionAxis>('none');
   const [sectionOffset, setSectionOffset] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [autoRotate, setAutoRotate] = useState(false);
+  const [isoFastenerIdx, setIsoFastenerIdx] = useState(3); // M6 default
+  const [savedProjects, setSavedProjects] = useState<InventorAssembly[]>(() => {
+    try {
+      const raw = localStorage.getItem(SAVED_PROJECTS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as InventorAssembly[];
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore corrupted library
+    }
+    return [];
+  });
 
   // Measure tool state
   const [measurePts, setMeasurePts] = useState<THREE.Vector3[]>([]);
 
-  // Pattern & FEA UI state
+  // Pattern, FEA & Gear Calculator UI state
   const [patCount, setPatCount] = useState(4);
   const [patRadius, setPatRadius] = useState(36);
   const [patAxis, setPatAxis] = useState<'x' | 'y' | 'z'>('x');
   const [feaLoadN, setFeaLoadN] = useState(2500);
+  const [gearZ1, setGearZ1] = useState(14);
+  const [gearZ2, setGearZ2] = useState(26);
+  const [gearModuleMm, setGearModuleMm] = useState(2.5);
+  const [gearRpm, setGearRpm] = useState(1500);
+  const [gearTorqueNm, setGearTorqueNm] = useState(12);
 
   // Add Mate state
   const [newMateKind, setNewMateKind] = useState<InventorMate['kind']>('concentric');
@@ -190,9 +315,13 @@ export default function Inventor3DWindow() {
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
   const [triangleCount, setTriangleCount] = useState(0);
   const [envelopeSize, setEnvelopeSize] = useState<[number, number, number]>([0, 0, 0]);
+  const [selectedPartDims, setSelectedPartDims] = useState<[number, number, number] | null>(null);
 
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const headerRef = useRef<HTMLElement | null>(null);
+  const autoRotateRef = useRef(autoRotate);
+  autoRotateRef.current = autoRotate;
 
   const threeRef = useRef<{
     renderer: THREE.WebGLRenderer;
@@ -204,6 +333,9 @@ export default function Inventor3DWindow() {
     overlayGroup: THREE.Group;
     gridHelper: THREE.GridHelper;
     axesHelper: THREE.AxesHelper;
+    hemiLight: THREE.HemisphereLight;
+    keyLight: THREE.DirectionalLight;
+    rimLight: THREE.DirectionalLight;
     isSoftwareGl: boolean;
     clipPlane: THREE.Plane;
     requestRender: () => void;
@@ -376,7 +508,8 @@ export default function Inventor3DWindow() {
     scene.add(tcHelper);
 
     // Studio Lighting Rig
-    scene.add(new THREE.HemisphereLight('#e2e8f0', '#334155', 0.92));
+    const hemiLight = new THREE.HemisphereLight('#e2e8f0', '#334155', 0.92);
+    scene.add(hemiLight);
 
     const keyLight = new THREE.DirectionalLight('#ffffff', 2.05);
     keyLight.position.set(200, 280, 200);
@@ -394,6 +527,8 @@ export default function Inventor3DWindow() {
     const rimLight = new THREE.DirectionalLight('#7dd3fc', 0.85);
     rimLight.position.set(-190, 100, -170);
     scene.add(rimLight);
+
+    scene.fog = new THREE.FogExp2('#111822', 0.00055);
 
     const gridHelper = new THREE.GridHelper(380, 38, 0xf59e0b, 0x263244);
     gridHelper.position.y = -21;
@@ -540,6 +675,7 @@ export default function Inventor3DWindow() {
       const now = performance.now();
       const dt = Math.min(0.1, (now - animTime) / 1000);
       animTime = now;
+      let needsRender = false;
       if (isPlayingRef.current) {
         const stCur = threeRef.current;
         if (stCur) {
@@ -552,9 +688,24 @@ export default function Inventor3DWindow() {
             else if (part.spinAxis === 'y') grp.rotation.y += spd * dt;
             else if (part.spinAxis === 'z') grp.rotation.z += spd * dt;
           }
-          requestRender();
+          needsRender = true;
         }
       }
+      if (autoRotateRef.current) {
+        const stCur = threeRef.current;
+        if (stCur) {
+          stCur.controls.autoRotate = true;
+          stCur.controls.autoRotateSpeed = 1.6;
+          stCur.controls.update();
+          needsRender = true;
+        }
+      } else {
+        const stCur = threeRef.current;
+        if (stCur && stCur.controls.autoRotate) {
+          stCur.controls.autoRotate = false;
+        }
+      }
+      if (needsRender) requestRender();
       spinTimer = window.setTimeout(spinStep, isSoftwareGl ? 120 : 32);
     };
     spinTimer = window.setTimeout(spinStep, 60);
@@ -569,6 +720,9 @@ export default function Inventor3DWindow() {
       overlayGroup,
       gridHelper,
       axesHelper,
+      hemiLight,
+      keyLight,
+      rimLight,
       isSoftwareGl,
       clipPlane,
       requestRender,
@@ -599,18 +753,38 @@ export default function Inventor3DWindow() {
     };
   }, []);
 
-  // Theme & scene helpers
+  // Studio lighting presets & scene helpers
   useEffect(() => {
     const st = threeRef.current;
     if (!st) return;
-    st.scene.background = new THREE.Color(isLightViewport ? '#e8eef5' : '#111822');
+    const preset = LIGHTING_PRESETS.find((p) => p.id === lightingPreset) ?? LIGHTING_PRESETS[0];
+    st.scene.background = new THREE.Color(preset.bg);
+    if (st.scene.fog instanceof THREE.FogExp2) {
+      st.scene.fog.color.set(preset.bg);
+      st.scene.fog.density = preset.fogDensity;
+    } else {
+      st.scene.fog = new THREE.FogExp2(preset.bg, preset.fogDensity);
+    }
+    st.hemiLight.color.set(preset.hemiSky);
+    st.hemiLight.groundColor.set(preset.hemiGround);
+    st.hemiLight.intensity = preset.hemiIntensity;
+    st.keyLight.color.set(preset.keyColor);
+    st.keyLight.intensity = preset.keyIntensity;
+    st.rimLight.color.set(preset.rimColor);
+    st.rimLight.intensity = preset.rimIntensity;
+    st.renderer.toneMappingExposure = preset.exposure;
+    (st.scene as unknown as { environmentIntensity?: number }).environmentIntensity = preset.envIntensity;
     st.gridHelper.visible = showGrid;
     st.axesHelper.visible = showAxes;
     st.requestRender();
-  }, [isLightViewport, showGrid, showAxes]);
+  }, [lightingPreset, showGrid, showAxes]);
 
   const massProps = useMemo(() => computeAssemblyMassProperties(assembly), [assembly]);
   const bomRows = useMemo(() => buildAssemblyBomRows(assembly), [assembly]);
+  const gearMetrics = useMemo(
+    () => computeGearPairMetrics(gearZ1, gearZ2, gearModuleMm, gearRpm, gearTorqueNm),
+    [gearZ1, gearZ2, gearModuleMm, gearRpm, gearTorqueNm]
+  );
 
   const feaRows = useMemo(() => {
     return assembly.parts
@@ -619,11 +793,11 @@ export default function Inventor3DWindow() {
         const mat = INVENTOR_MATERIALS[p.materialId] ?? INVENTOR_MATERIALS.steel_1020;
         const { radius, innerRadius, width, thickness } = p.params;
         let areaMm2 = 120;
-        if (['cylinder_shaft', 'threaded_rod', 'hex_bolt', 'worm_screw'].includes(p.kind)) {
+        if (['cylinder_shaft', 'threaded_rod', 'hex_bolt', 'hex_socket_cap', 'worm_screw'].includes(p.kind)) {
           areaMm2 = Math.PI * Math.max(4, radius * radius);
-        } else if (['flange', 'bearing_ring', 'pulley_belt', 'washer_flat', 'hex_nut', 'hex_standoff', 'coupling_jaw'].includes(p.kind)) {
+        } else if (['flange', 'bearing_ring', 'pulley_belt', 'washer_flat', 'hex_nut', 'hex_standoff', 'coupling_jaw', 'valve_wheel', 'keyway_hub'].includes(p.kind)) {
           areaMm2 = Math.PI * Math.max(20, radius * radius - innerRadius * innerRadius) * 0.4;
-        } else if (['i_beam', 'u_channel', 'bracket_l', 'extrude_box', 'linear_rail'].includes(p.kind)) {
+        } else if (['i_beam', 'u_channel', 't_slot_profile', 'bracket_l', 'extrude_box', 'linear_rail', 'rack_gear', 'heat_sink'].includes(p.kind)) {
           areaMm2 = Math.max(40, width * thickness * 1.4);
         } else {
           areaMm2 = Math.max(30, radius * thickness * 2);
@@ -887,6 +1061,24 @@ export default function Inventor3DWindow() {
       }
     }
 
+    if (selectedPartId) {
+      const selGrp = st.partGroups.get(selectedPartId);
+      if (selGrp) {
+        const selBox = new THREE.Box3().setFromObject(selGrp);
+        if (!selBox.isEmpty()) {
+          const selSz = new THREE.Vector3();
+          selBox.getSize(selSz);
+          setSelectedPartDims([selSz.x, selSz.y, selSz.z]);
+        } else {
+          setSelectedPartDims(null);
+        }
+      } else {
+        setSelectedPartDims(null);
+      }
+    } else {
+      setSelectedPartDims(null);
+    }
+
     setTriangleCount(Math.round(tris));
     st.requestRender();
   }, [
@@ -993,10 +1185,24 @@ export default function Inventor3DWindow() {
         setActiveTool('select');
         setMeasurePts([]);
         setIsolatedPartId(null);
+        setShowAddMenu(false);
+        setShowSampleMenu(false);
+        setShowExportMenu(false);
+      }
+    };
+    const onPointerOutside = (e: MouseEvent) => {
+      if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
+        setShowAddMenu(false);
+        setShowSampleMenu(false);
+        setShowExportMenu(false);
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('mousedown', onPointerOutside);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mousedown', onPointerOutside);
+    };
   }, [handleUndo, handleRedo, duplicatePart, deletePart, fitCamera, selectedPart]);
 
   const addFeaturePart = (kind: InventorFeatureKind) => {
@@ -1012,7 +1218,14 @@ export default function Inventor3DWindow() {
       position: [idx * 10 - 20, 14, 0],
       rotation: [0, 0, 0],
       qty: 1,
-      spinAxis: kind === 'spur_gear' || kind === 'pulley_belt' || kind === 'cylinder_shaft' ? 'y' : 'none',
+      spinAxis:
+        kind === 'spur_gear' ||
+        kind === 'pulley_belt' ||
+        kind === 'cylinder_shaft' ||
+        kind === 'valve_wheel' ||
+        kind === 'cam_lobe'
+          ? 'y'
+          : 'none',
       spinSpeed: 1.0,
       params: defaultParamsForKind(kind),
     };
@@ -1037,16 +1250,21 @@ export default function Inventor3DWindow() {
     flashStatus('Peça apoiada em Y = 0 mm.');
   };
 
-  const mirrorPart = (partId: string, axis: 'x' | 'z') => {
+  const mirrorPartCopy = (part: InventorPart, axis: 'x' | 'y' | 'z') => {
+    const mirrored = mirrorPartAcrossAxis(part, axis);
+    commitParts((prev) => [...prev, mirrored]);
+    setSelectedPartId(mirrored.id);
+    flashStatus(`Cópia espelhada no eixo ${axis.toUpperCase()}: ${mirrored.name}`);
+  };
+
+  const centerPartXZ = (partId: string, useCg = false) => {
+    const tx = useCg ? Math.round(massProps.centerOfMass[0] * 10) / 10 : 0;
+    const tz = useCg ? Math.round(massProps.centerOfMass[2] * 10) / 10 : 0;
     updatePart(partId, (p) => ({
       ...p,
-      position: [
-        axis === 'x' ? -p.position[0] : p.position[0],
-        p.position[1],
-        axis === 'z' ? -p.position[2] : p.position[2],
-      ],
+      position: [tx, p.position[1], tz],
     }));
-    flashStatus(`Peça espelhada no eixo ${axis.toUpperCase()}.`);
+    flashStatus(useCg ? 'Peça alinhada ao Centro de Gravidade (X/Z).' : 'Peça centralizada na origem (X=0, Z=0).');
   };
 
   const addMate = () => {
@@ -1117,72 +1335,241 @@ export default function Inventor3DWindow() {
     e.target.value = '';
   };
 
-  const handleExportStl = () => {
+  const saveProjectSlot = () => {
+    try {
+      const snapshot: InventorAssembly = {
+        ...assembly,
+        id: assembly.id || makeInventorId('asm'),
+        updatedAt: new Date().toISOString(),
+      };
+      const next = [snapshot, ...savedProjects.filter((p) => p.id !== snapshot.id)].slice(0, 16);
+      setSavedProjects(next);
+      localStorage.setItem(SAVED_PROJECTS_KEY, JSON.stringify(next));
+      flashStatus(`Projeto salvo na biblioteca local: "${snapshot.name}"`);
+    } catch {
+      flashStatus('Erro ao salvar projeto na biblioteca local.');
+    }
+  };
+
+  const deleteProjectSlot = (id: string) => {
+    const next = savedProjects.filter((p) => p.id !== id);
+    setSavedProjects(next);
+    try {
+      localStorage.setItem(SAVED_PROJECTS_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+    flashStatus('Projeto removido da biblioteca local.');
+  };
+
+  const dropAssemblyToGround = () => {
     const st = threeRef.current;
     if (!st) return;
-    const stl = exportGroupToStl(st.assemblyRoot, assembly.name);
-    const safe = assembly.name.replace(/[^a-zA-Z0-9_-]+/g, '_');
-    downloadInventorFile(stl, `${safe}.stl`, 'model/stl');
-    setShowExportMenu(false);
-    flashStatus('Exportado em STL (pronto para impressão 3D / slicer).');
+    const box = new THREE.Box3().setFromObject(st.assemblyRoot);
+    if (box.isEmpty()) return;
+    const dy = -box.min.y;
+    commitParts((prev) =>
+      prev.map((p) => ({
+        ...p,
+        position: [p.position[0], Math.round((p.position[1] + dy) * 10) / 10, p.position[2]],
+      }))
+    );
+    flashStatus('Montagem apoiada em Y = 0 mm.');
+  };
+
+  const safeFileName = () =>
+    (assembly.name || 'CAD_WAZ_Projeto').replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') || 'CAD_WAZ_Projeto';
+
+  const handleExportStl = () => {
+    try {
+      const st = threeRef.current;
+      if (!st) {
+        flashStatus('Viewport 3D ainda não está pronto.');
+        return;
+      }
+      const stl = exportGroupToStl(st.assemblyRoot, assembly.name);
+      downloadInventorFile(stl, `${safeFileName()}.stl`, 'model/stl');
+      setShowExportMenu(false);
+      flashStatus('Exportado em STL ASCII (pronto para slicer).');
+    } catch (err) {
+      flashStatus(`Erro ao exportar STL: ${err instanceof Error ? err.message : 'falha desconhecida'}`);
+    }
+  };
+
+  const handleExportStlBinary = () => {
+    try {
+      const st = threeRef.current;
+      if (!st) return;
+      const buf = exportGroupToStlBinary(st.assemblyRoot);
+      downloadInventorFile(new Blob([buf], { type: 'application/octet-stream' }), `${safeFileName()}_bin.stl`, 'application/octet-stream');
+      setShowExportMenu(false);
+      flashStatus('Exportado em STL Binário (compacto para impressão 3D).');
+    } catch (err) {
+      flashStatus(`Erro ao exportar STL Binário: ${err instanceof Error ? err.message : 'falha desconhecida'}`);
+    }
+  };
+
+  const handleExportSelectedPartStl = () => {
+    try {
+      const st = threeRef.current;
+      if (!st || !selectedPart) {
+        flashStatus('Selecione uma peça para exportar individualmente.');
+        return;
+      }
+      const grp = st.partGroups.get(selectedPart.id);
+      if (!grp) {
+        flashStatus('Peça selecionada não está visível no 3D.');
+        return;
+      }
+      const buf = exportGroupToStlBinary(grp);
+      const partSafe = selectedPart.name.replace(/[^a-zA-Z0-9_-]+/g, '_') || 'peca';
+      downloadInventorFile(new Blob([buf], { type: 'application/octet-stream' }), `${partSafe}.stl`, 'application/octet-stream');
+      setShowExportMenu(false);
+      flashStatus(`Peça exportada em STL: ${selectedPart.name}`);
+    } catch (err) {
+      flashStatus(`Erro ao exportar peça: ${err instanceof Error ? err.message : 'falha desconhecida'}`);
+    }
+  };
+
+  const handleExportGlb = async () => {
+    try {
+      const st = threeRef.current;
+      if (!st) return;
+      flashStatus('Gerando arquivo GLB (glTF 2.0)…');
+      const buf = await exportGroupToGlb(st.assemblyRoot);
+      downloadInventorFile(new Blob([buf], { type: 'model/gltf-binary' }), `${safeFileName()}.glb`, 'model/gltf-binary');
+      setShowExportMenu(false);
+      flashStatus('Exportado em glTF Binário (.glb).');
+    } catch (err) {
+      flashStatus(`Erro ao exportar GLB: ${err instanceof Error ? err.message : 'falha desconhecida'}`);
+    }
   };
 
   const handleExportObj = () => {
-    const st = threeRef.current;
-    if (!st) return;
-    const obj = exportGroupToObj(st.assemblyRoot, assembly.name);
-    const safe = assembly.name.replace(/[^a-zA-Z0-9_-]+/g, '_');
-    downloadInventorFile(obj, `${safe}.obj`, 'text/plain');
-    setShowExportMenu(false);
-    flashStatus('Exportado em Wavefront OBJ.');
+    try {
+      const st = threeRef.current;
+      if (!st) return;
+      const obj = exportGroupToObj(st.assemblyRoot, assembly.name);
+      downloadInventorFile(obj, `${safeFileName()}.obj`, 'text/plain;charset=utf-8');
+      setShowExportMenu(false);
+      flashStatus('Exportado em Wavefront OBJ.');
+    } catch (err) {
+      flashStatus(`Erro ao exportar OBJ: ${err instanceof Error ? err.message : 'falha desconhecida'}`);
+    }
   };
 
   const handleExportJson = () => {
-    const safe = assembly.name.replace(/[^a-zA-Z0-9_-]+/g, '_');
-    downloadInventorFile(JSON.stringify(assembly, null, 2), `${safe}.cadwaz.json`, 'application/json');
-    setShowExportMenu(false);
-    flashStatus('Projeto paramétrico salvo em .cadwaz.json.');
+    try {
+      downloadInventorFile(
+        JSON.stringify(assembly, null, 2),
+        `${safeFileName()}.cadwaz.json`,
+        'application/json;charset=utf-8'
+      );
+      setShowExportMenu(false);
+      flashStatus('Projeto paramétrico salvo em .cadwaz.json.');
+    } catch (err) {
+      flashStatus(`Erro ao exportar JSON: ${err instanceof Error ? err.message : 'falha desconhecida'}`);
+    }
   };
 
   const handleExportBom = () => {
-    const safe = assembly.name.replace(/[^a-zA-Z0-9_-]+/g, '_');
-    downloadInventorFile(exportBomCsv(assembly), `${safe}_BOM.csv`, 'text/csv;charset=utf-8');
-    setShowExportMenu(false);
-    flashStatus('Lista de Materiais (BOM) exportada em CSV.');
+    try {
+      downloadInventorFile(exportBomCsv(assembly), `${safeFileName()}_BOM.csv`, 'text/csv;charset=utf-8');
+      setShowExportMenu(false);
+      flashStatus('Lista de Materiais (BOM) exportada em CSV.');
+    } catch (err) {
+      flashStatus(`Erro ao exportar CSV: ${err instanceof Error ? err.message : 'falha desconhecida'}`);
+    }
+  };
+
+  const handleExportReportHtml = () => {
+    try {
+      const html = exportEngineeringReportHtml(
+        assembly,
+        {
+          totalMassKg: massProps.totalMassKg,
+          totalVolumeCm3: massProps.totalVolumeCm3,
+          totalSurfaceCm2: massProps.totalSurfaceCm2,
+          totalCostBRL: massProps.totalCostBRL,
+          centerOfMass: massProps.centerOfMass,
+          inertiaXKgCm2: massProps.inertiaXKgCm2,
+          inertiaYKgCm2: massProps.inertiaYKgCm2,
+          inertiaZKgCm2: massProps.inertiaZKgCm2,
+          printFilamentGrams: massProps.printFilamentGrams,
+          printTimeHours: massProps.printTimeHours,
+          envelopeMm: envelopeSize,
+        },
+        feaRows,
+        interferences,
+        feaLoadN
+      );
+      downloadInventorFile(html, `${safeFileName()}_Relatorio.html`, 'text/html;charset=utf-8');
+      setShowExportMenu(false);
+      flashStatus('Relatório de Engenharia exportado em HTML (imprimível).');
+    } catch (err) {
+      flashStatus(`Erro ao gerar relatório: ${err instanceof Error ? err.message : 'falha desconhecida'}`);
+    }
   };
 
   const handleExportPng = () => {
-    const st = threeRef.current;
-    if (!st) return;
-    st.renderer.render(st.scene, st.camera);
-    const url = st.renderer.domElement.toDataURL('image/png');
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${assembly.name.replace(/[^a-zA-Z0-9_-]+/g, '_')}.png`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setShowExportMenu(false);
-    flashStatus('Renderização exportada em PNG.');
+    try {
+      const st = threeRef.current;
+      if (!st) return;
+      st.renderer.render(st.scene, st.camera);
+      const canvas = st.renderer.domElement;
+      const file = `${safeFileName()}.png`;
+      if (canvas.toBlob) {
+        canvas.toBlob((blob) => {
+          if (blob) {
+            downloadInventorFile(blob, file, 'image/png');
+            flashStatus('Renderização exportada em PNG.');
+          } else {
+            const url = canvas.toDataURL('image/png');
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = file;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => a.parentNode?.removeChild(a), 1500);
+            flashStatus('Renderização exportada em PNG.');
+          }
+        }, 'image/png');
+      } else {
+        const url = canvas.toDataURL('image/png');
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = file;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => a.parentNode?.removeChild(a), 1500);
+        flashStatus('Renderização exportada em PNG.');
+      }
+      setShowExportMenu(false);
+    } catch (err) {
+      flashStatus(`Erro ao exportar PNG: ${err instanceof Error ? err.message : 'falha desconhecida'}`);
+    }
   };
 
   const handleOpenBlueprint = () => {
-    const st = threeRef.current;
-    if (!st) return;
-    const svg = exportBlueprintSvg(assembly, st.partGroups, {
-      totalMassKg: massProps.totalMassKg,
-      totalCostBRL: massProps.totalCostBRL,
-      totalSurfaceCm2: massProps.totalSurfaceCm2,
-      centerOfMass: massProps.centerOfMass,
-    });
-    setBlueprintSvg(svg);
-    setShowExportMenu(false);
+    try {
+      const st = threeRef.current;
+      if (!st) return;
+      const svg = exportBlueprintSvg(assembly, st.partGroups, {
+        totalMassKg: massProps.totalMassKg,
+        totalCostBRL: massProps.totalCostBRL,
+        totalSurfaceCm2: massProps.totalSurfaceCm2,
+        centerOfMass: massProps.centerOfMass,
+      });
+      setBlueprintSvg(svg);
+      setShowExportMenu(false);
+    } catch (err) {
+      flashStatus(`Erro ao gerar prancha 2D: ${err instanceof Error ? err.message : 'falha desconhecida'}`);
+    }
   };
 
   const handleDownloadBlueprint = () => {
     if (!blueprintSvg) return;
-    const safe = assembly.name.replace(/[^a-zA-Z0-9_-]+/g, '_');
-    downloadInventorFile(blueprintSvg, `${safe}_Prancha_ABNT.svg`, 'image/svg+xml;charset=utf-8');
+    downloadInventorFile(blueprintSvg, `${safeFileName()}_Prancha_ABNT.svg`, 'image/svg+xml;charset=utf-8');
     flashStatus('Prancha técnica ABNT (SVG) baixada.');
   };
 
@@ -1226,14 +1613,17 @@ export default function Inventor3DWindow() {
         onChange={handleImportJson}
       />
 
-      {/* Top Ribbon Toolbar */}
-      <header className={`flex items-center gap-1 px-2.5 py-1.5 border-b shrink-0 overflow-x-auto ${uiPanel}`}>
+      {/* Top Ribbon Toolbar — flex-wrap prevents overflow clipping on dropdown menus */}
+      <header
+        ref={headerRef}
+        className={`relative z-30 flex flex-wrap items-center gap-1 px-2.5 py-1.5 border-b shrink-0 overflow-visible ${uiPanel}`}
+      >
         <div className="flex items-center gap-1.5 pr-2 mr-1 border-r border-white/10 shrink-0">
           <div className="h-6 w-6 rounded bg-amber-500/20 border border-amber-400/40 flex items-center justify-center text-amber-400">
             <Box className="h-3.5 w-3.5" />
           </div>
           <div className="leading-tight">
-            <div className="font-bold text-[11.5px] tracking-tight">CAD WAZ</div>
+            <div className="font-bold text-[11.5px] tracking-tight">CAD WAZ v5</div>
             <div className={`text-[9px] font-mono ${uiMuted}`}>Paramétrico 3D · IPT/IAM</div>
           </div>
         </div>
@@ -1255,6 +1645,16 @@ export default function Inventor3DWindow() {
           Novo
         </button>
 
+        <button
+          type="button"
+          onClick={saveProjectSlot}
+          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-emerald-400/35 text-emerald-300 hover:bg-emerald-500/15 shrink-0 whitespace-nowrap"
+          title="Salvar projeto na biblioteca local"
+        >
+          <Save className="h-3.5 w-3.5" />
+          Salvar
+        </button>
+
         <div className="relative shrink-0">
           <button
             type="button"
@@ -1266,11 +1666,58 @@ export default function Inventor3DWindow() {
             className="inline-flex items-center gap-1 px-2 py-1 rounded border border-white/10 hover:bg-white/10 whitespace-nowrap"
           >
             <FolderOpen className="h-3.5 w-3.5 text-amber-400" />
-            Exemplos
+            Projetos
             <ChevronDown className="h-3 w-3 opacity-60" />
           </button>
           {showSampleMenu && (
-            <div className={`absolute left-0 top-full mt-1 w-64 rounded-md border shadow-2xl z-30 py-1 ${uiPanel}`}>
+            <div className={`absolute left-0 top-full mt-1 w-72 max-h-96 overflow-y-auto rounded-md border shadow-2xl z-50 py-1 ${uiPanel}`}>
+              {savedProjects.length > 0 && (
+                <>
+                  <div className={`px-3 py-1 text-[9.5px] font-mono uppercase tracking-wider ${uiMuted}`}>
+                    Salvos localmente ({savedProjects.length})
+                  </div>
+                  {savedProjects.map((sp) => (
+                    <div
+                      key={sp.id}
+                      className="flex items-center justify-between gap-1 px-3 py-1.5 hover:bg-emerald-500/15 text-[11px]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAssembly(sp);
+                          setUndoStack([]);
+                          setRedoStack([]);
+                          setSelectedPartId(sp.parts[0]?.id ?? null);
+                          setExplodeFactor(0);
+                          setSectionAxis('none');
+                          setShowSampleMenu(false);
+                          window.setTimeout(() => fitCamera('iso'), 40);
+                          flashStatus(`Projeto carregado: ${sp.name}`);
+                        }}
+                        className="flex-1 text-left truncate"
+                      >
+                        {sp.name}{' '}
+                        <span className={`font-mono text-[9px] ${uiMuted}`}>({sp.parts.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          deleteProjectSlot(sp.id);
+                        }}
+                        className="p-0.5 rounded hover:bg-rose-500/20 text-rose-400"
+                        title="Excluir projeto salvo"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                  <div className="my-1 border-t border-white/10" />
+                </>
+              )}
+              <div className={`px-3 py-1 text-[9.5px] font-mono uppercase tracking-wider ${uiMuted}`}>
+                Exemplos prontos ({INVENTOR_SAMPLES.length})
+              </div>
               {INVENTOR_SAMPLES.map((s) => (
                 <button
                   key={s.id}
@@ -1310,21 +1757,40 @@ export default function Inventor3DWindow() {
             <ChevronDown className="h-3 w-3" />
           </button>
           {showExportMenu && (
-            <div className={`absolute left-0 top-full mt-1 w-56 rounded-md border shadow-2xl z-30 py-1 ${uiPanel}`}>
+            <div className={`absolute left-0 top-full mt-1 w-64 rounded-md border shadow-2xl z-50 py-1 ${uiPanel}`}>
+              <button type="button" onClick={handleExportJson} className="w-full text-left px-3 py-1.5 hover:bg-amber-500/20 flex items-center gap-2 text-[11px]">
+                <FileJson className="h-3.5 w-3.5 text-violet-400" /> Projeto (.cadwaz.json)
+              </button>
               <button type="button" onClick={handleOpenBlueprint} className="w-full text-left px-3 py-1.5 hover:bg-amber-500/20 flex items-center gap-2 text-[11px]">
                 <FileSpreadsheet className="h-3.5 w-3.5 text-cyan-400" /> Prancha 2D (IDW / SVG)
               </button>
+              <button type="button" onClick={handleExportReportHtml} className="w-full text-left px-3 py-1.5 hover:bg-amber-500/20 flex items-center gap-2 text-[11px]">
+                <FileText className="h-3.5 w-3.5 text-emerald-400" /> Relatório Técnico (.html)
+              </button>
+              <div className="my-1 border-t border-white/10" />
+              <button type="button" onClick={handleExportStlBinary} className="w-full text-left px-3 py-1.5 hover:bg-amber-500/20 flex items-center gap-2 text-[11px]">
+                <Box className="h-3.5 w-3.5 text-amber-400" /> STL Binário (Cura / Prusa)
+              </button>
               <button type="button" onClick={handleExportStl} className="w-full text-left px-3 py-1.5 hover:bg-amber-500/20 flex items-center gap-2 text-[11px]">
-                <Box className="h-3.5 w-3.5 text-amber-400" /> STL (Impressão 3D)
+                <Box className="h-3.5 w-3.5 text-orange-400" /> STL ASCII (Montagem)
+              </button>
+              <button
+                type="button"
+                onClick={handleExportSelectedPartStl}
+                disabled={!selectedPart}
+                className="w-full text-left px-3 py-1.5 hover:bg-amber-500/20 disabled:opacity-40 flex items-center gap-2 text-[11px]"
+              >
+                <Box className="h-3.5 w-3.5 text-rose-400" /> STL da Peça Selecionada
+              </button>
+              <button type="button" onClick={handleExportGlb} className="w-full text-left px-3 py-1.5 hover:bg-amber-500/20 flex items-center gap-2 text-[11px]">
+                <Box className="h-3.5 w-3.5 text-indigo-400" /> glTF 2.0 Binário (.glb)
               </button>
               <button type="button" onClick={handleExportObj} className="w-full text-left px-3 py-1.5 hover:bg-amber-500/20 flex items-center gap-2 text-[11px]">
-                <Box className="h-3.5 w-3.5 text-sky-400" /> Wavefront OBJ
+                <Box className="h-3.5 w-3.5 text-sky-400" /> Wavefront OBJ (.obj)
               </button>
+              <div className="my-1 border-t border-white/10" />
               <button type="button" onClick={handleExportBom} className="w-full text-left px-3 py-1.5 hover:bg-amber-500/20 flex items-center gap-2 text-[11px]">
-                <Table2 className="h-3.5 w-3.5 text-emerald-400" /> BOM / Custo (CSV)
-              </button>
-              <button type="button" onClick={handleExportJson} className="w-full text-left px-3 py-1.5 hover:bg-amber-500/20 flex items-center gap-2 text-[11px]">
-                <FileJson className="h-3.5 w-3.5 text-violet-400" /> Projeto (.cadwaz.json)
+                <Table2 className="h-3.5 w-3.5 text-emerald-400" /> BOM / Custo (CSV Excel)
               </button>
               <button type="button" onClick={handleExportPng} className="w-full text-left px-3 py-1.5 hover:bg-amber-500/20 flex items-center gap-2 text-[11px]">
                 <Maximize2 className="h-3.5 w-3.5 text-slate-400" /> Renderização PNG
@@ -1335,7 +1801,7 @@ export default function Inventor3DWindow() {
 
         <div className="h-5 w-px bg-white/10 mx-0.5 shrink-0" />
 
-        {/* Add mechanical part (16 types) */}
+        {/* Add mechanical part (30 types) */}
         <div className="relative shrink-0">
           <button
             type="button"
@@ -1351,7 +1817,7 @@ export default function Inventor3DWindow() {
             <ChevronDown className="h-3 w-3" />
           </button>
           {showAddMenu && (
-            <div className={`absolute left-0 top-full mt-1 w-60 max-h-80 overflow-y-auto rounded-md border shadow-2xl z-30 py-1 ${uiPanel}`}>
+            <div className={`absolute left-0 top-full mt-1 w-64 max-h-80 overflow-y-auto rounded-md border shadow-2xl z-50 py-1 ${uiPanel}`}>
               {FEATURE_KINDS.map((k) => (
                 <button
                   key={k}
@@ -1448,6 +1914,17 @@ export default function Inventor3DWindow() {
 
         <button
           type="button"
+          onClick={() => setAutoRotate((v) => !v)}
+          className={`p-1.5 rounded border shrink-0 ${
+            autoRotate ? 'border-amber-400/60 text-amber-300 bg-amber-500/15' : 'border-transparent hover:bg-white/10 opacity-65'
+          }`}
+          title="Girar câmera 360° automaticamente (Turntable)"
+        >
+          <Orbit className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
           onClick={() => setSnapMm((cur) => (cur === 0 ? 5 : cur === 5 ? 10 : 0))}
           className={`inline-flex items-center gap-1 px-1.5 py-1 rounded border text-[10px] font-mono shrink-0 ${
             snapMm > 0 ? 'border-cyan-400/60 text-cyan-300 bg-cyan-500/15' : 'border-transparent hover:bg-white/10 opacity-65'
@@ -1514,9 +1991,13 @@ export default function Inventor3DWindow() {
 
         <button
           type="button"
-          onClick={() => setIsLightViewport((v) => !v)}
+          onClick={() =>
+            setLightingPreset((cur) =>
+              cur === 'dark_cad' ? 'studio_light' : cur === 'studio_light' ? 'blueprint' : 'dark_cad'
+            )
+          }
           className="p-1.5 rounded hover:bg-white/10 shrink-0"
-          title="Alternar tema claro/escuro do viewport"
+          title={`Iluminação: ${LIGHTING_PRESETS.find((p) => p.id === lightingPreset)?.label ?? 'Dark CAD'} (clique para alternar)`}
         >
           <SunMoon className="h-3.5 w-3.5" />
         </button>
@@ -1537,11 +2018,54 @@ export default function Inventor3DWindow() {
           </div>
 
           <div className="flex-1 overflow-y-auto p-2 space-y-2">
-            <div className="px-2 py-1 rounded bg-white/5 border border-white/10">
-              <div className="font-semibold truncate text-[11px]">{assembly.name}</div>
-              <div className={`text-[9.5px] font-mono ${uiMuted}`}>
-                {assembly.mode === 'assembly' ? 'Montagem (IAM)' : 'Peça (IPT)'} · {assembly.units}
+            <div className="px-2 py-1.5 rounded bg-white/5 border border-white/10 space-y-1">
+              <input
+                type="text"
+                value={assembly.name}
+                onChange={(e) =>
+                  setAssembly((prev) => ({
+                    ...prev,
+                    name: e.target.value,
+                    updatedAt: new Date().toISOString(),
+                  }))
+                }
+                className="w-full bg-transparent font-semibold text-[11px] outline-none border-b border-transparent focus:border-amber-400/60 truncate"
+                title="Renomear projeto"
+              />
+              <div className={`text-[9.5px] font-mono flex items-center justify-between ${uiMuted}`}>
+                <span>{assembly.mode === 'assembly' ? 'Montagem (IAM)' : 'Peça (IPT)'} · {assembly.units}</span>
+                <button
+                  type="button"
+                  onClick={dropAssemblyToGround}
+                  className="text-sky-400 hover:underline inline-flex items-center gap-0.5"
+                  title="Apoiar toda a montagem em Y = 0 mm"
+                >
+                  <ArrowDownToLine className="h-2.5 w-2.5" /> Y=0
+                </button>
               </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1 text-[9.5px]">
+              <button
+                type="button"
+                onClick={() => {
+                  commitParts((prev) => prev.map((p) => ({ ...p, visible: true })));
+                  flashStatus('Todas as peças exibidas.');
+                }}
+                className="py-1 rounded border border-white/10 hover:bg-white/10 flex items-center justify-center gap-1"
+              >
+                <Eye className="h-2.5 w-2.5 text-sky-400" /> Exibir todas
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  commitParts((prev) => prev.map((p) => ({ ...p, grounded: false })));
+                  flashStatus('Todas as peças desbloqueadas.');
+                }}
+                className="py-1 rounded border border-white/10 hover:bg-white/10 flex items-center justify-center gap-1"
+              >
+                <Unlock className="h-2.5 w-2.5 text-emerald-400" /> Destravar
+              </button>
             </div>
 
             <div className="relative">
@@ -1873,6 +2397,11 @@ export default function Inventor3DWindow() {
                           {computePartMassKg(selectedPart).toFixed(3)} kg
                         </span>
                       </div>
+                      {selectedPartDims && (
+                        <div className="px-2 py-1 rounded border border-cyan-500/25 bg-cyan-500/10 font-mono text-[9.5px] text-cyan-300 tabular-nums">
+                          Box3 (L × A × P): {selectedPartDims[0].toFixed(1)} × {selectedPartDims[1].toFixed(1)} × {selectedPartDims[2].toFixed(1)} mm
+                        </div>
+                      )}
                     </div>
 
                     {/* Material + Color Override */}
@@ -2008,15 +2537,34 @@ export default function Inventor3DWindow() {
 
                     {/* Position & Rotation */}
                     <div className="space-y-1.5 pt-2 border-t border-white/10">
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-1">
                         <span className={`text-[9.5px] uppercase tracking-wider ${uiMuted}`}>Posição (mm)</span>
-                        <button
-                          type="button"
-                          onClick={() => dropPartToGround(selectedPart.id)}
-                          className="inline-flex items-center gap-0.5 text-[9px] text-sky-400 hover:underline"
-                        >
-                          <ArrowDownToLine className="h-2.5 w-2.5" /> Chão (Y=0)
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => centerPartXZ(selectedPart.id, false)}
+                            className="inline-flex items-center gap-0.5 text-[9px] text-cyan-400 hover:underline"
+                            title="Centralizar X=0, Z=0"
+                          >
+                            <Target className="h-2.5 w-2.5" /> Origem
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => centerPartXZ(selectedPart.id, true)}
+                            className="inline-flex items-center gap-0.5 text-[9px] text-amber-400 hover:underline"
+                            title="Alinhar ao Centro de Gravidade (X/Z)"
+                          >
+                            CG
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => dropPartToGround(selectedPart.id)}
+                            className="inline-flex items-center gap-0.5 text-[9px] text-sky-400 hover:underline"
+                            title="Assentar base em Y=0 mm"
+                          >
+                            <ArrowDownToLine className="h-2.5 w-2.5" /> Y=0
+                          </button>
+                        </div>
                       </div>
                       <div className="grid grid-cols-3 gap-1.5">
                         {(['X', 'Y', 'Z'] as const).map((axis, idx) => (
@@ -2130,21 +2678,25 @@ export default function Inventor3DWindow() {
                     </div>
 
                     {/* Quick Actions */}
-                    <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-white/10">
-                      <button
-                        type="button"
-                        onClick={() => mirrorPart(selectedPart.id, 'x')}
-                        className="py-1 rounded border border-white/10 hover:bg-white/10 text-[10px]"
-                      >
-                        Espelhar X
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => mirrorPart(selectedPart.id, 'z')}
-                        className="py-1 rounded border border-white/10 hover:bg-white/10 text-[10px]"
-                      >
-                        Espelhar Z
-                      </button>
+                    <div className="space-y-1.5 pt-2 border-t border-white/10">
+                      <div className={`text-[9.5px] uppercase tracking-wider flex items-center gap-1 ${uiMuted}`}>
+                        <FlipHorizontal2 className="h-3 w-3 text-violet-400" />
+                        Espelhar (Criar Cópia)
+                      </div>
+                      <div className="grid grid-cols-3 gap-1">
+                        {(['x', 'y', 'z'] as const).map((ax) => (
+                          <button
+                            key={ax}
+                            type="button"
+                            onClick={() => mirrorPartCopy(selectedPart, ax)}
+                            className="py-1 rounded border border-violet-400/35 text-violet-300 hover:bg-violet-500/15 font-mono text-[10px] uppercase"
+                          >
+                            {ax}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
                       <button
                         type="button"
                         onClick={() => duplicatePart(selectedPart)}
@@ -2178,17 +2730,27 @@ export default function Inventor3DWindow() {
 
             {inspectorTab === 'bom' && (
               <div className="space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-1">
                   <span className={`text-[10px] uppercase tracking-wider ${uiMuted}`}>
                     BOM & Propriedades
                   </span>
-                  <button
-                    type="button"
-                    onClick={handleExportBom}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px]"
-                  >
-                    <Download className="h-3 w-3" /> CSV
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={handleExportReportHtml}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/20 border border-cyan-400/40 text-cyan-300 text-[10px]"
+                      title="Relatório Técnico HTML imprimível"
+                    >
+                      <FileText className="h-3 w-3" /> Relatório
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExportBom}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 text-emerald-300 text-[10px]"
+                    >
+                      <Download className="h-3 w-3" /> CSV
+                    </button>
+                  </div>
                 </div>
 
                 <div className="rounded border border-white/10 bg-black/25 p-2 font-mono text-[10px] space-y-1">
@@ -2292,6 +2854,147 @@ export default function Inventor3DWindow() {
                   </p>
                 </div>
 
+                {/* Gear Ratio & Torque Calculator */}
+                <div className="space-y-1.5 pt-2 border-t border-white/10">
+                  <div className={`text-[10px] uppercase tracking-wider flex items-center gap-1 ${uiMuted}`}>
+                    <Cog className="h-3 w-3 text-cyan-400" />
+                    Engrenagens & Torque
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5 text-[9.5px]">
+                    <label className="space-y-0.5">
+                      <span className={uiMuted}>Z1 (Pin.)</span>
+                      <input
+                        type="number"
+                        min={6}
+                        max={200}
+                        value={gearZ1}
+                        onChange={(e) => setGearZ1(Math.max(6, Math.round(Number(e.target.value) || 14)))}
+                        className="w-full px-1.5 py-1 rounded bg-black/30 border border-white/10 font-mono tabular-nums"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className={uiMuted}>Z2 (Cor.)</span>
+                      <input
+                        type="number"
+                        min={6}
+                        max={240}
+                        value={gearZ2}
+                        onChange={(e) => setGearZ2(Math.max(6, Math.round(Number(e.target.value) || 26)))}
+                        className="w-full px-1.5 py-1 rounded bg-black/30 border border-white/10 font-mono tabular-nums"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className={uiMuted}>Mód. (mm)</span>
+                      <input
+                        type="number"
+                        min={0.5}
+                        max={12}
+                        step={0.5}
+                        value={gearModuleMm}
+                        onChange={(e) => setGearModuleMm(Math.max(0.5, Number(e.target.value) || 2.5))}
+                        className="w-full px-1.5 py-1 rounded bg-black/30 border border-white/10 font-mono tabular-nums"
+                      />
+                    </label>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5 text-[9.5px]">
+                    <label className="space-y-0.5">
+                      <span className={uiMuted}>Rotação (RPM)</span>
+                      <input
+                        type="number"
+                        min={1}
+                        value={gearRpm}
+                        onChange={(e) => setGearRpm(Math.max(1, Number(e.target.value) || 1000))}
+                        className="w-full px-1.5 py-1 rounded bg-black/30 border border-white/10 font-mono tabular-nums"
+                      />
+                    </label>
+                    <label className="space-y-0.5">
+                      <span className={uiMuted}>Torque ent. (N·m)</span>
+                      <input
+                        type="number"
+                        min={0.1}
+                        step={0.5}
+                        value={gearTorqueNm}
+                        onChange={(e) => setGearTorqueNm(Math.max(0.1, Number(e.target.value) || 10))}
+                        className="w-full px-1.5 py-1 rounded bg-black/30 border border-white/10 font-mono tabular-nums"
+                      />
+                    </label>
+                  </div>
+                  <div className="rounded border border-cyan-500/25 bg-cyan-500/10 p-2 font-mono text-[9.5px] space-y-0.5 tabular-nums">
+                    <div className="flex justify-between">
+                      <span className={uiMuted}>Relação (i) / Dist. (a)</span>
+                      <span className="text-cyan-300 font-semibold">
+                        {gearMetrics.transmissionRatio.toFixed(2)}:1 · {gearMetrics.centerDistanceMm.toFixed(1)} mm
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className={uiMuted}>Primitivos d1 / d2</span>
+                      <span>
+                        Ø{gearMetrics.pitchDiameter1Mm.toFixed(1)} / Ø{gearMetrics.pitchDiameter2Mm.toFixed(1)} mm
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className={uiMuted}>Saída (RPM / Torque)</span>
+                      <span className="text-amber-300">
+                        {gearMetrics.outputRpm.toFixed(0)} rpm · {gearMetrics.outputTorqueNm.toFixed(1)} N·m
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className={uiMuted}>Vel. tang. / Potência</span>
+                      <span className="text-emerald-300">
+                        {gearMetrics.pitchVelocityMs.toFixed(2)} m/s · {gearMetrics.powerKw.toFixed(2)} kW
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* ISO Metric Fastener & Tap-Drill Calculator (M3-M24) */}
+                <div className="space-y-1.5 pt-2 border-t border-white/10">
+                  <div className="flex items-center justify-between">
+                    <span className={`text-[10px] uppercase tracking-wider flex items-center gap-1 ${uiMuted}`}>
+                      <Wrench className="h-3 w-3 text-amber-400" />
+                      Tabela ISO (M3–M24)
+                    </span>
+                    <select
+                      value={isoFastenerIdx}
+                      onChange={(e) => setIsoFastenerIdx(Number(e.target.value))}
+                      className="px-1.5 py-0.5 rounded bg-black/35 border border-white/10 font-mono text-[10px]"
+                    >
+                      {ISO_FASTENERS.map((f, idx) => (
+                        <option key={f.size} value={idx}>
+                          {f.size}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {(() => {
+                    const f = ISO_FASTENERS[isoFastenerIdx] ?? ISO_FASTENERS[3];
+                    return (
+                      <div className="rounded border border-amber-500/25 bg-amber-500/10 p-2 font-mono text-[9.5px] space-y-0.5 tabular-nums">
+                        <div className="flex justify-between">
+                          <span className={uiMuted}>Passo / Broca rosca</span>
+                          <span className="text-amber-300 font-semibold">
+                            {f.pitch} mm · Ø{f.tapDrill} mm
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className={uiMuted}>Furo passante</span>
+                          <span>Ø{f.clearance} mm</span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className={uiMuted}>Chave Sext. / Allen</span>
+                          <span>
+                            {f.hexAf} mm / {f.allenAf} mm
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className={uiMuted}>Torque (Classe 8.8)</span>
+                          <span className="text-emerald-300">{f.torque88Nm} N·m</span>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+
                 {/* Interference Detection */}
                 <div className="space-y-1.5 pt-2 border-t border-white/10">
                   <div className="flex items-center justify-between">
@@ -2369,6 +3072,28 @@ export default function Inventor3DWindow() {
             {inspectorTab === 'view' && (
               <div className="space-y-4">
                 <div className="space-y-1.5">
+                  <div className={`text-[10px] uppercase tracking-wider ${uiMuted}`}>
+                    Iluminação de Estúdio
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 text-[10px]">
+                    {LIGHTING_PRESETS.map((preset) => (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => setLightingPreset(preset.id)}
+                        className={`py-1.5 rounded border font-medium ${
+                          lightingPreset === preset.id
+                            ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                            : 'border-white/10 hover:bg-white/10'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 pt-2 border-t border-white/10">
                   <div className="flex justify-between text-[10px] font-mono">
                     <span className="uppercase tracking-wider">Vista Explodida</span>
                     <span className="text-sky-400 tabular-nums">{Math.round(explodeFactor * 100)}%</span>

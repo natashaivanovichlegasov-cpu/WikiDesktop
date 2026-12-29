@@ -867,8 +867,232 @@ export function createCncLinearStageSample(): InventorAssembly {
   };
 }
 
+export function createRackPinionActuatorSample(): InventorAssembly {
+  const now = new Date().toISOString();
+  const baseId = makeInventorId('prt');
+  const rackId = makeInventorId('prt');
+  const pinionId = makeInventorId('prt');
+  const shaftId = makeInventorId('prt');
+  const pb1Id = makeInventorId('prt');
+  const pb2Id = makeInventorId('prt');
+  const wheelId = makeInventorId('prt');
+
+  return {
+    id: makeInventorId('asm'),
+    name: 'Atuador Pinhão & Cremalheira M2.5',
+    description: 'Conjunto atuador linear com cremalheira M2.5, pinhão Z=16, mancais de pedestal, eixo em aço inox e volante de manobra.',
+    mode: 'assembly',
+    units: 'mm',
+    version: '1.0',
+    createdAt: now,
+    updatedAt: now,
+    parts: [
+      {
+        id: baseId,
+        partNumber: 'BAS-ACT-01',
+        name: 'Base Estrutural Atuador',
+        kind: 'extrude_box',
+        materialId: 'cast_iron',
+        visible: true,
+        suppressed: false,
+        grounded: true,
+        position: [0, -8, 0],
+        rotation: [0, 0, 0],
+        qty: 1,
+        params: { ...defaultParamsForKind('extrude_box'), width: 170, height: 14, depth: 96, innerRadius: 0, bevel: 2 },
+      },
+      {
+        id: rackId,
+        partNumber: 'CRM-M25-18',
+        name: 'Cremalheira Linear M2.5',
+        kind: 'rack_gear',
+        materialId: 'steel_1020',
+        visible: true,
+        suppressed: false,
+        position: [0, 14, 0],
+        rotation: [0, 0, 0],
+        qty: 1,
+        params: { ...defaultParamsForKind('rack_gear'), teeth: 18, module: 2.5, height: 14, thickness: 16, bevel: 0.6 },
+      },
+      {
+        id: pinionId,
+        partNumber: 'PIN-Z16',
+        name: 'Pinhão Bronze Z=16',
+        kind: 'spur_gear',
+        materialId: 'bronze_sae660',
+        visible: true,
+        suppressed: false,
+        position: [0, 40, 0],
+        rotation: [90, 0, 0],
+        qty: 1,
+        spinAxis: 'z',
+        spinSpeed: 1.4,
+        params: { ...defaultParamsForKind('spur_gear'), teeth: 16, module: 2.5, thickness: 16, innerRadius: 8, bevel: 0.7 },
+      },
+      {
+        id: shaftId,
+        partNumber: 'EIX-ACT-01',
+        name: 'Eixo Principal Inox',
+        kind: 'cylinder_shaft',
+        materialId: 'stainless_304',
+        visible: true,
+        suppressed: false,
+        position: [0, 40, 10],
+        rotation: [90, 0, 0],
+        qty: 1,
+        spinAxis: 'z',
+        spinSpeed: 1.4,
+        params: { ...defaultParamsForKind('cylinder_shaft'), radius: 8, height: 108, bevel: 1 },
+      },
+      {
+        id: pb1Id,
+        partNumber: 'MNC-01',
+        name: 'Mancal Pedestal Traseiro',
+        kind: 'pillow_block',
+        materialId: 'aluminum_6061',
+        visible: true,
+        suppressed: false,
+        position: [0, 0, -28],
+        rotation: [0, 0, 0],
+        qty: 1,
+        params: { ...defaultParamsForKind('pillow_block'), width: 76, height: 56, depth: 18, radius: 18, innerRadius: 8.5, thickness: 10 },
+      },
+      {
+        id: pb2Id,
+        partNumber: 'MNC-02',
+        name: 'Mancal Pedestal Frontal',
+        kind: 'pillow_block',
+        materialId: 'aluminum_6061',
+        visible: true,
+        suppressed: false,
+        position: [0, 0, 28],
+        rotation: [0, 0, 0],
+        qty: 1,
+        params: { ...defaultParamsForKind('pillow_block'), width: 76, height: 56, depth: 18, radius: 18, innerRadius: 8.5, thickness: 10 },
+      },
+      {
+        id: wheelId,
+        partNumber: 'VOL-01',
+        name: 'Volante de Manobra 5 Raios',
+        kind: 'valve_wheel',
+        materialId: 'abs_polymer',
+        colorOverride: '#d93829',
+        visible: true,
+        suppressed: false,
+        position: [0, 40, 62],
+        rotation: [90, 0, 0],
+        qty: 1,
+        spinAxis: 'z',
+        spinSpeed: 1.4,
+        params: { ...defaultParamsForKind('valve_wheel'), radius: 36, innerRadius: 8, thickness: 5, boltCount: 5, height: 16 },
+      },
+    ],
+    mates: [
+      { id: makeInventorId('mate'), name: 'Engrenamento Pinhão/Cremalheira', kind: 'tangent', partAId: pinionId, partBId: rackId },
+      { id: makeInventorId('mate'), name: 'Concêntrico Pinhão/Eixo', kind: 'concentric', partAId: pinionId, partBId: shaftId },
+      { id: makeInventorId('mate'), name: 'Concêntrico Volante/Eixo', kind: 'concentric', partAId: wheelId, partBId: shaftId },
+      { id: makeInventorId('mate'), name: 'Coincidente Mancais/Base', kind: 'coincident', partAId: baseId, partBId: pb1Id },
+    ],
+  };
+}
+
+export function createThermalModuleSample(): InventorAssembly {
+  const now = new Date().toISOString();
+  const baseId = makeInventorId('prt');
+  const sinkId = makeInventorId('prt');
+  const camId = makeInventorId('prt');
+  const cap1Id = makeInventorId('prt');
+
+  return {
+    id: makeInventorId('asm'),
+    name: 'Módulo Térmico & Came Excêntrico',
+    description: 'Dissipador aletado em Alumínio 6061-T6 sobre placa de cobre, fixação por parafusos Allen e came excêntrico em Nylon PA12.',
+    mode: 'assembly',
+    units: 'mm',
+    version: '1.0',
+    createdAt: now,
+    updatedAt: now,
+    parts: [
+      {
+        id: baseId,
+        partNumber: 'THM-CU-01',
+        name: 'Placa Difusora de Cobre',
+        kind: 'extrude_box',
+        materialId: 'copper',
+        visible: true,
+        suppressed: false,
+        grounded: true,
+        position: [0, 0, 0],
+        rotation: [0, 0, 0],
+        qty: 1,
+        params: { ...defaultParamsForKind('extrude_box'), width: 112, height: 10, depth: 82, innerRadius: 0, bevel: 1.5 },
+      },
+      {
+        id: sinkId,
+        partNumber: 'DIS-AL-13',
+        name: 'Dissipador 13 Aletas Al 6061',
+        kind: 'heat_sink',
+        materialId: 'aluminum_6061',
+        visible: true,
+        suppressed: false,
+        position: [0, 5, 0],
+        rotation: [0, 0, 0],
+        qty: 1,
+        params: { ...defaultParamsForKind('heat_sink'), width: 102, height: 34, depth: 72, thickness: 6, teeth: 13 },
+      },
+      {
+        id: camId,
+        partNumber: 'CAM-PA12',
+        name: 'Came Excêntrico Nylon PA12',
+        kind: 'cam_lobe',
+        materialId: 'nylon_pa12',
+        visible: true,
+        suppressed: false,
+        position: [0, 58, 0],
+        rotation: [0, 0, 0],
+        qty: 1,
+        spinAxis: 'z',
+        spinSpeed: 2.0,
+        params: { ...defaultParamsForKind('cam_lobe'), radius: 18, innerRadius: 7, thickness: 14, height: 16 },
+      },
+      {
+        id: makeInventorId('prt'),
+        partNumber: 'ESP-M5',
+        name: 'Espaçador Sextavado M5',
+        kind: 'hex_standoff',
+        materialId: 'brass_c360',
+        visible: true,
+        suppressed: false,
+        position: [-46, -12, -32],
+        rotation: [0, 0, 0],
+        qty: 4,
+        params: { ...defaultParamsForKind('hex_standoff'), radius: 6, innerRadius: 2.6, height: 16 },
+      },
+      {
+        id: cap1Id,
+        partNumber: 'PAR-ALLEN-M6',
+        name: 'Parafuso Allen M6 Fixação',
+        kind: 'hex_socket_cap',
+        materialId: 'stainless_304',
+        visible: true,
+        suppressed: false,
+        position: [46, -4, 32],
+        rotation: [0, 0, 0],
+        qty: 4,
+        params: { ...defaultParamsForKind('hex_socket_cap'), radius: 4, height: 22, thickness: 7 },
+      },
+    ],
+    mates: [
+      { id: makeInventorId('mate'), name: 'Coincidente Dissipador/Cobre', kind: 'coincident', partAId: baseId, partBId: sinkId },
+      { id: makeInventorId('mate'), name: 'Fixação Allen/Base', kind: 'concentric', partAId: baseId, partBId: cap1Id },
+    ],
+  };
+}
+
 export const INVENTOR_SAMPLES = [
   { id: 'gearbox', label: 'Redutor de Engrenagens (IAM)', create: createGearboxAssemblySample },
+  { id: 'rackpinion', label: 'Atuador Pinhão & Cremalheira M2.5 (IAM)', create: createRackPinionActuatorSample },
+  { id: 'thermal', label: 'Módulo Térmico & Came Excêntrico (IAM)', create: createThermalModuleSample },
   { id: 'bevelworm', label: 'Transmissão 90° Cônica & Sem-Fim (IAM)', create: createBevelWormDriveSample },
   { id: 'cnc', label: 'Mesa Linear CNC (Fuso + Guias) (IAM)', create: createCncLinearStageSample },
   { id: 'pulley', label: 'Transmissão Polias em V & Fuso (IAM)', create: createPulleyDriveSample },

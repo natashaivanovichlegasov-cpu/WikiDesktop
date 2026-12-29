@@ -20,17 +20,28 @@ export type InventorFeatureKind =
   | 'linear_rail'
   | 'u_channel'
   | 'i_beam'
-  | 'threaded_rod';
+  | 'threaded_rod'
+  | 'rack_gear'
+  | 'pillow_block'
+  | 'valve_wheel'
+  | 'heat_sink'
+  | 'cam_lobe'
+  | 'hex_socket_cap'
+  | 'keyway_hub'
+  | 't_slot_profile';
 
 export type InventorMaterialId =
   | 'steel_1020'
   | 'stainless_304'
   | 'aluminum_6061'
   | 'brass_c360'
+  | 'bronze_sae660'
   | 'copper'
   | 'titanium_gr5'
   | 'cast_iron'
   | 'abs_polymer'
+  | 'nylon_pa12'
+  | 'pom_delrin'
   | 'carbon_fiber';
 
 export interface InventorMaterialDef {
@@ -117,6 +128,8 @@ export type InventorDisplayStyle =
 
 export type InventorSectionAxis = 'none' | 'x' | 'y' | 'z';
 
+export type InventorLightingPreset = 'dark_cad' | 'studio_light' | 'blueprint';
+
 export interface InventorAssembly {
   id: string;
   name: string;
@@ -177,6 +190,14 @@ export const INVENTOR_FEATURE_LABELS: Record<InventorFeatureKind, string> = {
   u_channel: 'Viga / Perfil U',
   i_beam: 'Viga / Perfil I',
   threaded_rod: 'Barra Roscada / Fuso',
+  rack_gear: 'Cremalheira Linear',
+  pillow_block: 'Mancal de Pedestal',
+  valve_wheel: 'Volante de Válvula',
+  heat_sink: 'Dissipador Aletado',
+  cam_lobe: 'Came / Excêntrico',
+  hex_socket_cap: 'Parafuso Allen',
+  keyway_hub: 'Cubo Chavetado (DIN 6885)',
+  t_slot_profile: 'Perfil T-Slot 4040',
 };
 
 export function makeInventorId(prefix = 'waz'): string {
@@ -243,6 +264,22 @@ export function defaultParamsForKind(kind: InventorFeatureKind): InventorPartPar
       return { ...base, radius: 8, height: 96, pitch: 4, bevel: 0.5 };
     case 'cylinder_shaft':
       return { ...base, radius: 12, innerRadius: 0, height: 74, bevel: 1.2 };
+    case 'rack_gear':
+      return { ...base, teeth: 18, module: 2.5, height: 18, thickness: 14, bevel: 0.6 };
+    case 'pillow_block':
+      return { ...base, width: 84, height: 48, depth: 26, radius: 22, innerRadius: 10, thickness: 10, bevel: 1.2 };
+    case 'valve_wheel':
+      return { ...base, radius: 42, innerRadius: 8, thickness: 6, boltCount: 5, height: 18, bevel: 0.8 };
+    case 'heat_sink':
+      return { ...base, width: 96, height: 34, depth: 68, thickness: 6, teeth: 11, bevel: 0.6 };
+    case 'cam_lobe':
+      return { ...base, radius: 24, innerRadius: 9, thickness: 14, height: 18, bevel: 1.0 };
+    case 'hex_socket_cap':
+      return { ...base, radius: 6, height: 36, thickness: 10, bevel: 0.6 };
+    case 'keyway_hub':
+      return { ...base, radius: 26, innerRadius: 11, height: 34, thickness: 6, bevel: 0.8 };
+    case 't_slot_profile':
+      return { ...base, width: 40, depth: 160, innerRadius: 4.2, thickness: 6, bevel: 0.6 };
     case 'extrude_box':
     default:
       return { ...base, width: 70, height: 22, depth: 50, innerRadius: 12, bevel: 2 };

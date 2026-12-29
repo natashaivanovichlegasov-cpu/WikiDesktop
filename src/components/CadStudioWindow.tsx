@@ -2125,12 +2125,13 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
     const sy = e.clientY - rect.top;
 
     if (panStateRef.current) {
-      const dx = e.clientX - panStateRef.current.startX;
-      const dy = e.clientY - panStateRef.current.startY;
+      const { startX, startY, originCX, originCY } = panStateRef.current;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
       setViewport((prev) => ({
         ...prev,
-        centerX: panStateRef.current!.originCX - dx / prev.zoom,
-        centerY: panStateRef.current!.originCY + dy / prev.zoom,
+        centerX: originCX - dx / prev.zoom,
+        centerY: originCY + dy / prev.zoom,
       }));
       return;
     }

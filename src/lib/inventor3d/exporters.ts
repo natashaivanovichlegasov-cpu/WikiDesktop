@@ -1,6 +1,7 @@
 import * as THREE from 'three';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { buildAssemblyBomRows } from './geometryBuilder';
-import { type InventorAssembly } from './types';
+import { type InventorAssembly, type InventorInterferencePair } from './types';
 
 function triggerDownload(content: Blob | string, filename: string, mimeType: string): void {
   const blob = content instanceof Blob ? content : new Blob([content], { type: mimeType });
@@ -8,10 +9,14 @@ function triggerDownload(content: Blob | string, filename: string, mimeType: str
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  a.rel = 'noopener';
+  a.style.display = 'none';
   document.body.appendChild(a);
   a.click();
-  document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  setTimeout(() => {
+    if (a.parentNode) a.parentNode.removeChild(a);
+    URL.revokeObjectURL(url);
+  }, 3000);
 }
 
 /** Export Three.js assembly root as ASCII STL (compatible with PrusaSlicer, Cura, Bambu Studio) */
@@ -43,7 +48,9 @@ export function exportGroupToStl(root: THREE.Object3D, name: string): string {
 
       cb.subVectors(vC, vB);
       ab.subVectors(vA, vB);
-      cb.cross(ab).normalize();
+      cb.cross(ab);
+      if (cb.lengthSq() > 1e-12) cb.normalize();
+      else cb.set(0, 0, 1);
 
       lines.push(`  facet normal ${cb.x.toFixed(6)} ${cb.y.toFixed(6)} ${cb.z.toFixed(6)}`);
       lines.push('    outer loop');
@@ -57,6 +64,113 @@ export function exportGroupToStl(root: THREE.Object3D, name: string): string {
 
   lines.push(`endsolid ${name.replace(/[^a-zA-Z0-9_-]/g, '_')}`);
   return lines.join('\n');
+}
+
+/** Export Three.js assembly or single part as compact Binary STL (ideal for Cura/PrusaSlicer/Bambu Studio) */
+export function exportGroupToStlBinary(root: THREE.Object3D): ArrayBuffer {
+  root.updateMatrixWorld(true);
+  const meshes: THREE.Mesh[] = [];
+  let totalTris = 0;
+
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || obj.userData.isEdge) return;
+    const pos = obj.geometry.getAttribute('position');
+    if (!pos) return;
+    const idx = obj.geometry.getIndex();
+    const count = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+    if (count > 0) {
+      meshes.push(obj);
+      totalTris += count;
+    }
+  });
+
+  const buffer = new ArrayBuffer(84 + totalTris * 50);
+  const view = new DataView(buffer);
+  const headerText = 'CAD WAZ v5 Binary STL Export (units: mm)';
+  for (let i = 0; i < Math.min(80, headerText.length); i += 1) {
+    view.setUint8(i, headerText.charCodeAt(i));
+  }
+  view.setUint32(80, totalTris, true);
+
+  let offset = 84;
+  const vA = new THREE.Vector3();
+  const vB = new THREE.Vector3();
+  const vC = new THREE.Vector3();
+  const cb = new THREE.Vector3();
+  const ab = new THREE.Vector3();
+
+  for (const obj of meshes) {
+    const geo = obj.geometry;
+    const pos = geo.getAttribute('position');
+    const idx = geo.getIndex();
+    const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+    for (let i = 0; i < triCount; i += 1) {
+      const i0 = idx ? idx.getX(i * 3) : i * 3;
+      const i1 = idx ? idx.getX(i * 3 + 1) : i * 3 + 1;
+      const i2 = idx ? idx.getX(i * 3 + 2) : i * 3 + 2;
+
+      vA.fromBufferAttribute(pos, i0).applyMatrix4(obj.matrixWorld);
+      vB.fromBufferAttribute(pos, i1).applyMatrix4(obj.matrixWorld);
+      vC.fromBufferAttribute(pos, i2).applyMatrix4(obj.matrixWorld);
+
+      cb.subVectors(vC, vB);
+      ab.subVectors(vA, vB);
+      cb.cross(ab);
+      if (cb.lengthSq() > 1e-12) cb.normalize();
+      else cb.set(0, 0, 1);
+
+      view.setFloat32(offset, cb.x, true); offset += 4;
+      view.setFloat32(offset, cb.y, true); offset += 4;
+      view.setFloat32(offset, cb.z, true); offset += 4;
+
+      view.setFloat32(offset, vA.x, true); offset += 4;
+      view.setFloat32(offset, vA.y, true); offset += 4;
+      view.setFloat32(offset, vA.z, true); offset += 4;
+
+      view.setFloat32(offset, vB.x, true); offset += 4;
+      view.setFloat32(offset, vB.y, true); offset += 4;
+      view.setFloat32(offset, vB.z, true); offset += 4;
+
+      view.setFloat32(offset, vC.x, true); offset += 4;
+      view.setFloat32(offset, vC.y, true); offset += 4;
+      view.setFloat32(offset, vC.z, true); offset += 4;
+
+      view.setUint16(offset, 0, true); offset += 2;
+    }
+  }
+  return buffer;
+}
+
+/** Export Three.js assembly root as binary glTF 2.0 (.glb) for Blender/Fusion/Unity/Web viewers */
+export function exportGroupToGlb(root: THREE.Object3D): Promise<ArrayBuffer> {
+  return new Promise((resolve, reject) => {
+    const cleanRoot = new THREE.Group();
+    cleanRoot.name = root.name || 'CAD_WAZ_Assembly';
+    root.updateMatrixWorld(true);
+
+    root.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) || obj.userData.isEdge) return;
+      const cloned = obj.clone();
+      cloned.applyMatrix4(obj.matrixWorld);
+      cleanRoot.add(cloned);
+    });
+
+    if (cleanRoot.children.length === 0) {
+      reject(new Error('Nenhuma malha 3D visível para exportar.'));
+      return;
+    }
+
+    const exporter = new GLTFExporter();
+    exporter.parse(
+      cleanRoot,
+      (res) => {
+        if (res instanceof ArrayBuffer) resolve(res);
+        else resolve(new TextEncoder().encode(JSON.stringify(res)).buffer);
+      },
+      (err) => reject(err instanceof Error ? err : new Error('Falha ao gerar arquivo GLB.')),
+      { binary: true, onlyVisible: true }
+    );
+  });
 }
 
 /** Export Three.js assembly root as Wavefront OBJ */
@@ -97,7 +211,142 @@ export function exportBomCsv(assembly: InventorAssembly): string {
     (r) =>
       `"${r.partNumber}","${r.name.replace(/"/g, '""')}","${r.kindLabel}","${r.materialName}",${r.qty},${r.volumeCm3.toFixed(2)},${r.surfaceAreaCm2.toFixed(1)},${r.unitMassKg.toFixed(4)},${r.totalMassKg.toFixed(4)},${r.costBRL.toFixed(2)},${r.massSharePct.toFixed(1)}`
   );
-  return [header, ...body].join('\n');
+  // Prepend UTF-8 BOM so Microsoft Excel renders Portuguese accents properly
+  return '\uFEFF' + [header, ...body].join('\n');
+}
+
+/** Generate a printable self-contained HTML Engineering Specification Report */
+export function exportEngineeringReportHtml(
+  assembly: InventorAssembly,
+  summary: {
+    totalMassKg: number;
+    totalVolumeCm3: number;
+    totalSurfaceCm2: number;
+    totalCostBRL: number;
+    centerOfMass: [number, number, number];
+    inertiaXKgCm2: number;
+    inertiaYKgCm2: number;
+    inertiaZKgCm2: number;
+    printFilamentGrams: number;
+    printTimeHours: number;
+    envelopeMm: [number, number, number];
+  },
+  feaRows: ReadonlyArray<{
+    name: string;
+    material: string;
+    stressMPa: number;
+    yieldMPa: number;
+    sf: number;
+    status: string;
+  }>,
+  interferences: ReadonlyArray<InventorInterferencePair>,
+  feaLoadN: number
+): string {
+  const bomRows = buildAssemblyBomRows(assembly);
+  const dateStr = new Date().toLocaleString('pt-BR');
+  const bomHtml = bomRows
+    .map(
+      (r) => `<tr>
+        <td><code>${escapeXml(r.partNumber)}</code></td>
+        <td>${escapeXml(r.name)}</td>
+        <td>${escapeXml(r.kindLabel)}</td>
+        <td>${escapeXml(r.materialName)}</td>
+        <td style="text-align:right">${r.qty}</td>
+        <td style="text-align:right">${r.volumeCm3.toFixed(1)}</td>
+        <td style="text-align:right">${r.totalMassKg.toFixed(3)}</td>
+        <td style="text-align:right">R$ ${r.costBRL.toFixed(2)}</td>
+      </tr>`
+    )
+    .join('\n');
+
+  const feaHtml = feaRows
+    .map(
+      (r) => `<tr>
+        <td>${escapeXml(r.name)}</td>
+        <td>${escapeXml(r.material)}</td>
+        <td style="text-align:right">${r.stressMPa.toFixed(1)} MPa</td>
+        <td style="text-align:right">${r.yieldMPa} MPa</td>
+        <td style="text-align:right;font-weight:700;color:${
+          r.status === 'ok' ? '#047857' : r.status === 'warn' ? '#b45309' : '#be123c'
+        }">${r.sf >= 99 ? '99+' : r.sf.toFixed(2)}</td>
+      </tr>`
+    )
+    .join('\n');
+
+  const intHtml =
+    interferences.length === 0
+      ? '<p style="color:#047857">Nenhuma colisão de caixas envolventes detectada.</p>'
+      : `<ul>${interferences
+          .map(
+            (h) =>
+              `<li><strong>${escapeXml(h.partAName)} × ${escapeXml(h.partBName)}</strong> — Sobreposição: ${h.overlapMm
+                .map((v) => v.toFixed(1))
+                .join('×')} mm (${h.overlapVolCm3.toFixed(1)} cm³)</li>`
+          )
+          .join('')}</ul>`;
+
+  return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<title>Relatório de Engenharia — ${escapeXml(assembly.name)}</title>
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif; max-width: 960px; margin: 28px auto; padding: 0 20px; color: #0f172a; line-height: 1.45; }
+  header { border-bottom: 3px solid #d97706; padding-bottom: 12px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: flex-end; }
+  h1 { margin: 0; font-size: 22px; }
+  h2 { font-size: 14px; text-transform: uppercase; letter-spacing: .06em; color: #334155; border-bottom: 1px solid #cbd5e1; padding-bottom: 4px; margin-top: 24px; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .card { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 10px 12px; }
+  .label { font-size: 11px; color: #64748b; text-transform: uppercase; }
+  .val { font-family: monospace; font-size: 15px; font-weight: 700; margin-top: 2px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+  th, td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: left; }
+  th { background: #0f172a; color: #fff; font-weight: 600; }
+  tbody tr:nth-child(even) { background: #f8fafc; }
+  @media print { body { margin: 0; } }
+</style>
+</head>
+<body>
+  <header>
+    <div>
+      <div style="font-size:11px;color:#b45309;font-weight:700">CAD WAZ v5 · RELATÓRIO TÉCNICO</div>
+      <h1>${escapeXml(assembly.name)}</h1>
+      <div style="font-size:12px;color:#475569">${escapeXml(assembly.description || 'Montagem paramétrica 3D')}</div>
+    </div>
+    <div style="text-align:right;font-size:11px;color:#64748b;font-family:monospace">
+      <div>Gerado em: ${dateStr}</div>
+      <div>Peças: ${assembly.parts.length} · Unidades: ${assembly.units}</div>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card"><div class="label">Massa Total</div><div class="val">${summary.totalMassKg.toFixed(3)} kg</div></div>
+    <div class="card"><div class="label">Custo Estimado</div><div class="val" style="color:#047857">R$ ${summary.totalCostBRL.toFixed(2)}</div></div>
+    <div class="card"><div class="label">Envelope (L×A×P)</div><div class="val">${summary.envelopeMm.map((v) => v.toFixed(0)).join('×')} mm</div></div>
+    <div class="card"><div class="label">Impressão 3D (PLA)</div><div class="val">${summary.printFilamentGrams.toFixed(0)}g · ${summary.printTimeHours.toFixed(1)}h</div></div>
+    <div class="card"><div class="label">Volume Total</div><div class="val">${summary.totalVolumeCm3.toFixed(1)} cm³</div></div>
+    <div class="card"><div class="label">Área Superficial</div><div class="val">${summary.totalSurfaceCm2.toFixed(0)} cm²</div></div>
+    <div class="card"><div class="label">Centro Grav. (mm)</div><div class="val">(${summary.centerOfMass.map((v) => v.toFixed(0)).join(', ')})</div></div>
+    <div class="card"><div class="label">Inércia Ix/Iy/Iz</div><div class="val">${summary.inertiaXKgCm2.toFixed(0)}/${summary.inertiaYKgCm2.toFixed(0)}/${summary.inertiaZKgCm2.toFixed(0)}</div></div>
+  </div>
+
+  <h2>Lista de Materiais (BOM)</h2>
+  <table>
+    <thead><tr><th>Código</th><th>Nome</th><th>Geometria</th><th>Material</th><th>Qtd</th><th>Vol (cm³)</th><th>Massa (kg)</th><th>Custo</th></tr></thead>
+    <tbody>${bomHtml}</tbody>
+  </table>
+
+  <h2>Análise Preliminar de Tensão (F = ${feaLoadN} N)</h2>
+  <table>
+    <thead><tr><th>Peça</th><th>Material</th><th>σ Estimada</th><th>σy Escoamento</th><th>Fator Seg. (SF)</th></tr></thead>
+    <tbody>${feaHtml}</tbody>
+  </table>
+  <p style="font-size:11px;color:#64748b">Nota: estimativa analítica preliminar (σ = F / A). Não substitui simulação FEA certificada.</p>
+
+  <h2>Detecção de Interferências (Box3)</h2>
+  ${intHtml}
+</body>
+</html>`;
 }
 
 function escapeXml(str: string): string {
