@@ -109,6 +109,40 @@ export function getPromptwLogCount(): number {
   return seqCounter;
 }
 
+export function formatPromptwLogsAsTxt(
+  list: PromptwLogEntry[] = entries,
+  meta?: { user?: string; filterLabel?: string; extraSection?: string }
+): string {
+  const exportedAt = new Date().toLocaleString('pt-BR');
+  const uptimeSec = Math.floor(getPromptwUptimeMs() / 1000);
+  const header = [
+    '====================================================================',
+    `WazzimaGiygg Core — Log do Prompt & Daemon ${PROMPTW_DISPLAY_NAME} (PID ${PROMPTW_PID})`,
+    `Exportado em: ${exportedAt}`,
+    ...(meta?.user ? [`Usuário: ${meta.user}`] : []),
+    `Tempo ativo: ${uptimeSec}s | Registros exportados: ${list.length} | Total coletado: ${seqCounter}`,
+    ...(meta?.filterLabel ? [`Filtro aplicado: ${meta.filterLabel}`] : []),
+    '====================================================================',
+  ].join('\n');
+
+  const body =
+    list.length === 0
+      ? '(nenhum evento registrado no filtro atual)'
+      : list
+          .map(
+            (e) =>
+              `[${e.timestamp}] [#${e.seq}] [${e.level.toUpperCase()}] ${e.source}: ${e.message}`
+          )
+          .join('\n');
+
+  const sections = [header];
+  if (meta?.extraSection) {
+    sections.push('', '--- SAÍDA VISÍVEL DO PROMPT ---', meta.extraSection);
+  }
+  sections.push('', `--- REGISTROS DO DAEMON ${PROMPTW_DISPLAY_NAME} ---`, body, '');
+  return sections.join('\n');
+}
+
 export function clearPromptwLogs(): void {
   entries.length = 0;
   logPromptwAction('promptw', 'Visualização/buffer de logs reiniciado pelo usuário (coleta continua ativa).', 'sys');

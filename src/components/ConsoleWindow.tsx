@@ -48,6 +48,7 @@ import {
   type ConsoleOutputLine,
 } from '../lib/consoleCommands';
 import {
+  formatPromptwLogsAsTxt,
   getPromptwLogCount,
   getPromptwLogs,
   PROMPTW_DISPLAY_NAME,
@@ -64,6 +65,7 @@ const MAX_OUTPUT_LINES = 800;
 const QUICK_COMMANDS = [
   'help',
   'logs --tail=25',
+  'logs --export',
   'tasklist',
   'status',
   'ls',
@@ -227,7 +229,7 @@ function downloadTextFile(filename: string, content: string, mime: string) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 export function ConsoleWindow({
@@ -281,6 +283,7 @@ export function ConsoleWindow({
   const [savedDraftInput, setSavedDraftInput] = useState('');
   const [isRunning, setIsRunning] = useState(false);
   const [copiedAll, setCopiedAll] = useState(false);
+  const [exportedTxt, setExportedTxt] = useState(false);
   const [fontSize, setFontSize] = useState(12.5);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [catalogQuery, setCatalogQuery] = useState('');
@@ -608,7 +611,7 @@ export function ConsoleWindow({
   };
 
   const handleExportTxt = () => {
-    const text = lines
+    const visibleOutput = lines
       .map((l) => {
         if (l.table) {
           const head = l.table.headers.join(' | ');
@@ -618,22 +621,38 @@ export function ConsoleWindow({
         return `[${l.timestamp}] ${l.text}`;
       })
       .join('\n');
+    const allLogs = getPromptwLogs();
+    const filteredLogs =
+      logLevelFilter === 'todos'
+        ? allLogs
+        : allLogs.filter((entry) => entry.level === logLevelFilter);
+    const fullText = formatPromptwLogsAsTxt(filteredLogs, {
+      user: promptUser,
+      filterLabel: logLevelFilter === 'todos' ? 'todos os níveis' : logLevelFilter,
+      extraSection: visibleOutput || '(saída visível limpa)',
+    });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
     downloadTextFile(
-      `console-wiki-${new Date().toISOString().slice(0, 10)}.txt`,
-      text,
+      `promptw-log-${stamp}.txt`,
+      fullText,
       'text/plain;charset=utf-8'
     );
+    setExportedTxt(true);
+    window.setTimeout(() => setExportedTxt(false), 1800);
   };
 
   const handleExportJson = () => {
+    const promptwLogs = getPromptwLogs();
     downloadTextFile(
-      `console-wiki-${new Date().toISOString().slice(0, 10)}.json`,
+      `promptw-log-${new Date().toISOString().slice(0, 10)}.json`,
       JSON.stringify(
         {
           exportedAt: new Date().toISOString(),
           user: promptUser,
           commandsCount: CONSOLE_COMMANDS.length,
+          promptwLogsCount: getPromptwLogCount(),
           lines,
+          promptwLogs,
         },
         null,
         2
@@ -789,11 +808,21 @@ export function ConsoleWindow({
           <button
             type="button"
             onClick={handleExportTxt}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/70 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-800"
-            title="Exportar log (.txt)"
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+              exportedTxt
+                ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                : 'border-slate-700 bg-slate-800/70 text-slate-200 hover:border-emerald-500/50 hover:bg-slate-800'
+            }`}
+            title="Exportar saída do prompt e logs completos do daemon promptw (.txt)"
           >
-            <Download className="h-3.5 w-3.5" />
-            <span className="hidden lg:inline">.txt</span>
+            {exportedTxt ? (
+              <Check className="h-3.5 w-3.5 text-emerald-400" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
+            <span className="hidden sm:inline">
+              {exportedTxt ? 'Exportado!' : 'Exportar .txt'}
+            </span>
           </button>
 
           <button

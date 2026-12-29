@@ -62,6 +62,7 @@ import {
 } from '../services/verificationService';
 import {
   clearPromptwLogs,
+  formatPromptwLogsAsTxt,
   getPromptwLogCount,
   getPromptwLogs,
   getPromptwUptimeMs,
@@ -568,8 +569,10 @@ function triggerDownload(filename: string, content: string, mime = 'text/plain;c
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 function findCommand(name: string): CommandDefinition | undefined {
@@ -823,10 +826,26 @@ export const CONSOLE_COMMANDS: CommandDefinition[] = [
   {
     name: 'export',
     category: 'sistema',
-    summary: 'Exporta o acervo da Wiki em arquivo JSON.',
-    usage: 'export [json]',
-    examples: ['export json'],
-    run: (ctx) => {
+    summary: 'Exporta o acervo da Wiki em JSON ou os logs do prompt/promptw em TXT.',
+    usage: 'export [json|txt|logs]',
+    examples: ['export json', 'export txt', 'export logs'],
+    run: (ctx, { args }) => {
+      const mode = (args[0] || 'json').toLowerCase();
+      if (mode === 'txt' || mode === 'log' || mode === 'logs' || mode === 'promptw') {
+        const allLogs = getPromptwLogs();
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const filename = `promptw-log-${stamp}.txt`;
+        const content = formatPromptwLogsAsTxt(allLogs, {
+          user: ctx.publicUser?.displayName || ctx.user.email || 'usuario',
+          filterLabel: 'todos os níveis',
+        });
+        triggerDownload(filename, content, 'text/plain;charset=utf-8');
+        ctx.print({
+          kind: 'success',
+          text: `Log do prompt exportado: ${filename} (${allLogs.length} registros em buffer; total coletado: ${getPromptwLogCount()}).`,
+        });
+        return;
+      }
       const data = JSON.stringify(buildExportPayload(ctx), null, 2);
       const filename = `wazzimagiygg-wiki-${new Date().toISOString().slice(0, 10)}.json`;
       triggerDownload(filename, data, 'application/json;charset=utf-8');
@@ -2171,10 +2190,10 @@ export const CONSOLE_COMMANDS: CommandDefinition[] = [
     name: 'logs',
     aliases: ['promptw', 'syslog', 'audit-log'],
     category: 'sistema',
-    summary: 'Exibe ou filtra os registros coletados pelo daemon oculto promptw.',
-    usage: 'logs [--tail=30] [--level=ts|action|net|dom|warn|error|sys] [--filter=texto] [--clear]',
-    examples: ['logs', 'logs --tail=25', 'logs --level=ts', 'logs --level=error', 'logs --clear'],
-    flags: ['--tail=', '--level=', '--filter=', '--clear'],
+    summary: 'Exibe, filtra ou exporta em .txt os registros coletados pelo daemon oculto promptw.',
+    usage: 'logs [--tail=30] [--level=ts|action|net|dom|warn|error|sys] [--filter=texto] [--export] [--clear]',
+    examples: ['logs', 'logs --tail=25', 'logs --level=ts', 'logs --level=error', 'logs --export', 'logs --clear'],
+    flags: ['--tail=', '--level=', '--filter=', '--export', '--clear'],
     run: (ctx, { flags }) => {
       if (flags.clear) {
         clearPromptwLogs();
@@ -2201,6 +2220,25 @@ export const CONSOLE_COMMANDS: CommandDefinition[] = [
         }
         return true;
       });
+
+      if (flags.export) {
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+        const filename = `promptw-log-${stamp}.txt`;
+        const filterParts: string[] = [];
+        if (levelFilter) filterParts.push(`nível=${levelFilter}`);
+        if (q) filterParts.push(`filtro="${q}"`);
+        const content = formatPromptwLogsAsTxt(filtered, {
+          user: ctx.publicUser?.displayName || ctx.user.email || 'usuario',
+          filterLabel: filterParts.length > 0 ? filterParts.join(', ') : 'todos os níveis',
+        });
+        triggerDownload(filename, content, 'text/plain;charset=utf-8');
+        ctx.print({
+          kind: 'success',
+          text: `Log exportado para ${filename} (${filtered.length} registros).`,
+        });
+        return;
+      }
+
       const slice = filtered.slice(-tail);
       if (slice.length === 0) {
         ctx.print({ kind: 'info', text: 'Nenhum log encontrado com os filtros informados.' });
@@ -2924,10 +2962,12 @@ export function getConsoleCompletions(
     pool = [...ctx.pages, ...ctx.drafts].map((p) => p.slug);
   } else if (cmdName === 'ls' || cmdName === 'pages') {
     pool = [...VALID_NAMESPACES, ...VALID_STATUSES];
+  } else if (cmdName === 'export') {
+    pool = ['json', 'txt', 'logs'];
   } else if (cmdName === 'taskkill') {
     pool = ['promptw', ...(ctx.windows ?? []).map((w) => w.kind)];
   } else if (cmdName === 'logs' || cmdName === 'promptw') {
-    pool = ['--tail=30', '--level=ts', '--level=action', '--level=net', '--level=dom', '--level=error', '--clear'];
+    pool = ['--tail=30', '--level=ts', '--level=action', '--level=net', '--level=dom', '--level=error', '--export', '--clear'];
   }
 
   return Array.from(new Set(pool))
