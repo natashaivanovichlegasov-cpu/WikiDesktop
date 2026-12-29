@@ -1,0 +1,15 @@
+node_modules
+dist
+.git
+.gitignore
+.env
+.env.*
+.aistudio
+public
+src
+README.md
+security_spec.md
+firebase-applet-config.json
+firebase-blueprint.json
+firestore.rules
+*.log

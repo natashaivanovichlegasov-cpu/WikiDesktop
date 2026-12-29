@@ -74,7 +74,14 @@ function sanitizeFfmpegError(raw: string, streamKey: string): string {
 export function attachLiveStreamServer(app: Express, httpServer: http.Server): () => void {
   const activeProcesses = new Set<ChildProcessWithoutNullStreams>();
 
+  app.options('/api/livestream/status', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.status(204).end();
+  });
+
   app.get('/api/livestream/status', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
     res.json({
       ffmpegAvailable: checkFfmpegAvailable(),
       activeStreams: activeProcesses.size,

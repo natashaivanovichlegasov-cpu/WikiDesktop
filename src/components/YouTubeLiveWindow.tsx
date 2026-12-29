@@ -35,12 +35,75 @@ import {
 } from '../lib/ytlive/types';
 
 const OVERLAY_STORAGE_KEY = 'wazzima-ytlive-overlay-v1';
+const RELAY_URL_STORAGE_KEY = 'wazzima-ytlive-relay-v1';
+const ENV_DEFAULT_RELAY_URL = (import.meta.env.VITE_LIVE_RELAY_URL as string | undefined)?.trim() || '';
 
 const FALLBACK_INGEST: LiveIngestServer[] = [
   { id: 'yt-rtmp-a', label: 'YouTube Principal (RTMP)', url: 'rtmp://a.rtmp.youtube.com/live2' },
   { id: 'yt-rtmp-b', label: 'YouTube Backup (RTMP)', url: 'rtmp://b.rtmp.youtube.com/live2' },
   { id: 'yt-rtmps-a', label: 'YouTube Principal (RTMPS TLS)', url: 'rtmps://a.rtmps.youtube.com/live2' },
 ];
+
+interface RelayEndpoints {
+  statusUrl: string;
+  wsUrl: string;
+  hostLabel: string;
+  isExternal: boolean;
+  error?: string;
+}
+
+function resolveRelayEndpoints(rawUrl: string): RelayEndpoints {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+    return {
+      statusUrl: '/api/livestream/status',
+      wsUrl: `${proto}://${window.location.host}/api/livestream-ws`,
+      hostLabel: window.location.host,
+      isExternal: false,
+    };
+  }
+  try {
+    const withProto = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const parsed = new URL(withProto);
+    if (!['http:', 'https:', 'ws:', 'wss:'].includes(parsed.protocol)) {
+      return {
+        statusUrl: '',
+        wsUrl: '',
+        hostLabel: trimmed,
+        isExternal: true,
+        error: 'Use uma URL http(s):// ou ws(s):// válida.',
+      };
+    }
+    if (parsed.username || parsed.password) {
+      return {
+        statusUrl: '',
+        wsUrl: '',
+        hostLabel: parsed.host,
+        isExternal: true,
+        error: 'Não inclua usuário ou senha na URL do servidor relay.',
+      };
+    }
+    const isSecure = parsed.protocol === 'https:' || parsed.protocol === 'wss:';
+    const basePath = parsed.pathname.replace(/\/api\/livestream(?:-ws|\/status)\/?$/i, '').replace(/\/+$/, '');
+    const httpProto = isSecure ? 'https:' : 'http:';
+    const wsProto = isSecure ? 'wss:' : 'ws:';
+    return {
+      statusUrl: `${httpProto}//${parsed.host}${basePath}/api/livestream/status`,
+      wsUrl: `${wsProto}//${parsed.host}${basePath}/api/livestream-ws`,
+      hostLabel: parsed.host,
+      isExternal: true,
+    };
+  } catch {
+    return {
+      statusUrl: '',
+      wsUrl: '',
+      hostLabel: trimmed,
+      isExternal: true,
+      error: 'URL do servidor relay inválida.',
+    };
+  }
+}
 
 function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
@@ -168,6 +231,27 @@ export default function YouTubeLiveWindow() {
   const [rightTab, setRightTab] = useState<'stream' | 'overlay' | 'audio'>('stream');
 
   // YouTube Broadcast state
+  const [relayBaseUrl, setRelayBaseUrl] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem(RELAY_URL_STORAGE_KEY);
+      if (saved !== null) return saved;
+    } catch {
+      // ignore
+    }
+    return ENV_DEFAULT_RELAY_URL;
+  });
+  const [relayInput, setRelayInput] = useState<string>(() => {
+    try {
+      const saved = localStorage.getItem(RELAY_URL_STORAGE_KEY);
+      if (saved !== null) return saved;
+    } catch {
+      // ignore
+    }
+    return ENV_DEFAULT_RELAY_URL;
+  });
+  const [relayCheckKey, setRelayCheckKey] = useState(0);
+  const [relayStatus, setRelayStatus] = useState<'checking' | 'ready' | 'no-ffmpeg' | 'unavailable'>('checking');
+  const [relayErrorDetail, setRelayErrorDetail] = useState('');
   const [ingestServers, setIngestServers] = useState<LiveIngestServer[]>(FALLBACK_INGEST);
   const [ffmpegAvailable, setFfmpegAvailable] = useState<boolean | null>(null);
   const [selectedIngestUrl, setSelectedIngestUrl] = useState(FALLBACK_INGEST[0].url);
@@ -241,20 +325,98 @@ export default function YouTubeLiveWindow() {
     }
   }, [overlay]);
 
-  // Check backend FFmpeg availability & official YouTube ingest list
+  const relayEndpoints = useMemo(() => resolveRelayEndpoints(relayBaseUrl), [relayBaseUrl]);
+  const isLikelyStaticHost = useMemo(() => {
+    const h = window.location.hostname.toLowerCase();
+    return h.endsWith('.vercel.app') || h.endsWith('.netlify.app') || h.endsWith('.pages.dev') || h.endsWith('.github.io');
+  }, []);
+
+  // Check backend FFmpeg/WebSocket relay availability & official YouTube ingest list
   useEffect(() => {
-    fetch('/api/livestream/status')
-      .then((r) => (r.ok ? r.json() : null))
+    if (relayEndpoints.error || !relayEndpoints.statusUrl) {
+      setFfmpegAvailable(false);
+      setRelayStatus('unavailable');
+      setRelayErrorDetail(relayEndpoints.error || 'URL do relay inválida.');
+      return;
+    }
+
+    let cancelled = false;
+    const ctrl = new AbortController();
+    const timeout = window.setTimeout(() => ctrl.abort(), 6000);
+    setRelayStatus('checking');
+    setRelayErrorDetail('');
+
+    fetch(relayEndpoints.statusUrl, { signal: ctrl.signal, cache: 'no-store' })
+      .then(async (r) => {
+        const contentType = r.headers.get('content-type') || '';
+        if (!r.ok || !contentType.toLowerCase().includes('application/json')) {
+          throw new Error(
+            r.status === 404
+              ? 'Endpoint /api/livestream/status não encontrado neste servidor.'
+              : 'Este host não expõe um servidor WebSocket + FFmpeg.'
+          );
+        }
+        return r.json();
+      })
       .then((data) => {
-        if (!data) return;
-        setFfmpegAvailable(Boolean(data.ffmpegAvailable));
-        if (Array.isArray(data.ingestServers) && data.ingestServers.length > 0) {
+        if (cancelled) return;
+        const ok = Boolean(data?.ffmpegAvailable);
+        setFfmpegAvailable(ok);
+        setRelayStatus(ok ? 'ready' : 'no-ffmpeg');
+        setRelayErrorDetail(ok ? '' : 'Servidor conectado, mas o FFmpeg não está instalado no host.');
+        if (Array.isArray(data?.ingestServers) && data.ingestServers.length > 0) {
           setIngestServers(data.ingestServers);
-          setSelectedIngestUrl(data.ingestServers[0].url);
+          setSelectedIngestUrl((prev) =>
+            data.ingestServers.some((s: LiveIngestServer) => s.url === prev)
+              ? prev
+              : data.ingestServers[0].url
+          );
         }
       })
-      .catch(() => setFfmpegAvailable(false));
-  }, []);
+      .catch((err) => {
+        if (cancelled) return;
+        setFfmpegAvailable(false);
+        setRelayStatus('unavailable');
+        if (err instanceof Error && err.name === 'AbortError') {
+          setRelayErrorDetail(`Tempo esgotado ao contactar ${relayEndpoints.hostLabel}.`);
+        } else {
+          setRelayErrorDetail(
+            err instanceof Error ? err.message : `Não foi possível conectar a ${relayEndpoints.hostLabel}.`
+          );
+        }
+      })
+      .finally(() => {
+        window.clearTimeout(timeout);
+      });
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeout);
+      ctrl.abort();
+    };
+  }, [relayEndpoints, relayCheckKey]);
+
+  const applyRelayUrl = useCallback(
+    (nextRaw: string) => {
+      const cleaned = nextRaw.trim();
+      setRelayInput(cleaned);
+      setRelayBaseUrl(cleaned);
+      setRelayCheckKey((k) => k + 1);
+      try {
+        if (cleaned) localStorage.setItem(RELAY_URL_STORAGE_KEY, cleaned);
+        else localStorage.removeItem(RELAY_URL_STORAGE_KEY);
+      } catch {
+        // ignore quota
+      }
+      notify(
+        cleaned
+          ? 'Testando servidor relay externo…'
+          : 'Voltando para o servidor relay local desta origem…',
+        'info'
+      );
+    },
+    [notify]
+  );
 
   const refreshDevices = useCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
@@ -783,8 +945,19 @@ export default function YouTubeLiveWindow() {
       notify('Chave de transmissão inválida (verifique se copiou corretamente do YouTube Studio).', 'err');
       return;
     }
-    if (ffmpegAvailable === false) {
-      notify('FFmpeg indisponível neste servidor. Use a Gravação Local (.webm) ou configure FFmpeg no host.', 'err');
+    if (relayEndpoints.error || !relayEndpoints.wsUrl) {
+      notify(relayEndpoints.error || 'URL do servidor relay inválida.', 'err');
+      setRightTab('stream');
+      return;
+    }
+    if (relayStatus === 'unavailable' || ffmpegAvailable === false) {
+      const hint = !relayEndpoints.isExternal && isLikelyStaticHost
+        ? `O host ${window.location.host} é estático e não suporta WebSocket/FFmpeg. Configure um servidor relay externo na aba YouTube ou use Gravar (.webm).`
+        : relayStatus === 'no-ffmpeg'
+        ? `O servidor ${relayEndpoints.hostLabel} não tem FFmpeg disponível. Use a Gravação Local (.webm) ou instale o FFmpeg no host.`
+        : `Servidor de transmissão (${relayEndpoints.hostLabel}) indisponível. Configure um relay na aba YouTube ou use Gravar (.webm).`;
+      notify(hint, 'err');
+      setRightTab('stream');
       return;
     }
 
@@ -798,8 +971,15 @@ export default function YouTubeLiveWindow() {
     setStreamElapsedSec(0);
     setStreamBytesSent(0);
 
-    const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-    const ws = new WebSocket(`${proto}://${window.location.host}/api/livestream-ws`);
+    let wsFailed = false;
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(relayEndpoints.wsUrl);
+    } catch {
+      notify(`Não foi possível abrir WebSocket para ${relayEndpoints.hostLabel}.`, 'err');
+      setStreamState('error');
+      return;
+    }
     ws.binaryType = 'arraybuffer';
     wsRef.current = ws;
 
@@ -847,6 +1027,7 @@ export default function YouTubeLiveWindow() {
           if (typeof msg.bytesSent === 'number') setStreamBytesSent(msg.bytesSent);
           if (typeof msg.elapsedSec === 'number') setStreamElapsedSec(msg.elapsedSec);
         } else if (msg.type === 'error') {
+          wsFailed = true;
           notify(msg.message || 'Erro na transmissão ao vivo.', 'err');
           stopLiveStream();
           setStreamState('error');
@@ -860,13 +1041,17 @@ export default function YouTubeLiveWindow() {
     };
 
     ws.onerror = () => {
-      notify('Falha de conexão WebSocket com o servidor de transmissão.', 'err');
+      wsFailed = true;
+      const errMsg = !relayEndpoints.isExternal && isLikelyStaticHost
+        ? `Sem servidor WebSocket/FFmpeg em ${window.location.host} (hospedagem estática). Configure um relay na aba YouTube ou grave em .webm.`
+        : `Falha de conexão WebSocket com ${relayEndpoints.hostLabel}. Verifique se o servidor relay está rodando com FFmpeg.`;
+      notify(errMsg, 'err');
       stopLiveStream();
       setStreamState('error');
     };
 
     ws.onclose = () => {
-      if (wsRef.current === ws) {
+      if (wsRef.current === ws && !wsFailed) {
         stopLiveStream();
       }
     };
@@ -1232,18 +1417,91 @@ export default function YouTubeLiveWindow() {
             {rightTab === 'stream' && (
               <div className="space-y-3">
                 <div
-                  className={`rounded border px-2.5 py-1.5 text-[10px] flex items-center gap-1.5 ${
-                    ffmpegAvailable
+                  className={`rounded border px-2.5 py-2 text-[10px] space-y-1.5 ${
+                    relayStatus === 'ready'
                       ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                      : 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                      : relayStatus === 'checking'
+                      ? 'border-sky-500/30 bg-sky-500/10 text-sky-300'
+                      : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
                   }`}
                 >
-                  {ffmpegAvailable ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : <AlertTriangle className="h-3.5 w-3.5 shrink-0" />}
-                  {ffmpegAvailable === null
-                    ? 'Verificando encoder RTMP…'
-                    : ffmpegAvailable
-                    ? 'Encoder RTMP (FFmpeg H.264/AAC) pronto!'
-                    : 'Encoder RTMP indisponível; gravação .webm ativa.'}
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="flex items-center gap-1.5 font-medium">
+                      {relayStatus === 'ready' ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                      ) : relayStatus === 'checking' ? (
+                        <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                      ) : (
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      {relayStatus === 'checking'
+                        ? 'Verificando servidor relay RTMP…'
+                        : relayStatus === 'ready'
+                        ? 'Encoder RTMP (FFmpeg H.264/AAC) pronto!'
+                        : relayStatus === 'no-ffmpeg'
+                        ? 'Relay conectado, sem FFmpeg.'
+                        : 'Servidor relay WebSocket indisponível'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setRelayCheckKey((k) => k + 1)}
+                      className="p-0.5 rounded hover:bg-white/10 shrink-0"
+                      title="Testar conexão com o servidor relay novamente"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                    </button>
+                  </div>
+                  {relayStatus === 'unavailable' && (
+                    <p className="text-[9px] text-amber-100/85 leading-snug">
+                      {!relayEndpoints.isExternal && isLikelyStaticHost ? (
+                        <>
+                          Hospedagens estáticas (ex.: <strong>Vercel</strong>) não mantêm servidor Node.js com WebSocket e FFmpeg para enviar RTMP ao YouTube. Informe abaixo a URL de um relay (<code>npm run start</code> em VPS/Railway/Render/PC local) ou use <strong>Gravar (.webm)</strong>.
+                        </>
+                      ) : (
+                        relayErrorDetail || 'Não foi possível contactar o servidor de transmissão.'
+                      )}
+                    </p>
+                  )}
+                  {relayStatus === 'no-ffmpeg' && relayErrorDetail && (
+                    <p className="text-[9px] text-amber-100/85 leading-snug">{relayErrorDetail}</p>
+                  )}
+                </div>
+
+                <div className="space-y-1">
+                  <span className="text-[10px] text-slate-400">Servidor Relay RTMP (opcional)</span>
+                  <div className="flex gap-1">
+                    <input
+                      type="text"
+                      value={relayInput}
+                      onChange={(e) => setRelayInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') applyRelayUrl(relayInput);
+                      }}
+                      disabled={streamState === 'live'}
+                      placeholder="Mesmo servidor (ou https://seu-relay.com)"
+                      className="flex-1 min-w-0 px-2 py-1 rounded bg-black/40 border border-white/15 font-mono text-[9.5px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => applyRelayUrl(relayInput)}
+                      disabled={streamState === 'live'}
+                      className="px-2 py-1 rounded border border-white/15 hover:bg-white/10 text-[9.5px] shrink-0"
+                    >
+                      Usar
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between text-[8.5px] text-slate-500">
+                    <span className="truncate font-mono">Alvo: {relayEndpoints.hostLabel}</span>
+                    {relayBaseUrl && (
+                      <button
+                        type="button"
+                        onClick={() => applyRelayUrl('')}
+                        className="text-sky-400 hover:underline shrink-0 ml-1"
+                      >
+                        Usar padrão
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <label className="block space-y-1">
