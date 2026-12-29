@@ -1,4 +1,4 @@
-# WAZ Live Studio — Backend Relay (Express + WebSocket + fluent-ffmpeg)
+# livrewww V0.1 (BETA) — Backend Relay (Express + WebSocket + fluent-ffmpeg)
 # Pronto para deploy no Render, Railway, Fly.io ou qualquer host Docker.
 FROM node:20-bookworm-slim
 

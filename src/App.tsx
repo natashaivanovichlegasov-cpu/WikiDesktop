@@ -912,7 +912,7 @@ function DesktopOSApp() {
           dictionary: { title: 'Dicionário da Língua Portuguesa', w: Math.min(1040, vw - 64), h: Math.min(680, vh - 48) },
           cad: { title: 'CAD Studio — DWG / DXF (LibreDWG)', w: Math.min(1280, vw - 36), h: Math.min(780, vh - 36) },
           inventor3d: { title: 'CAD WAZ — Modelagem Paramétrica 3D', w: Math.min(1280, vw - 36), h: Math.min(780, vh - 36) },
-          ytlive: { title: 'WAZ Live Studio — Transmissão YouTube', w: Math.min(1260, vw - 36), h: Math.min(780, vh - 36) },
+          ytlive: { title: 'livrewww V0.1 (Beta) — Transmissão YouTube', w: Math.min(1260, vw - 36), h: Math.min(780, vh - 36) },
         };
 
         const d = defaults[effectiveKind];
@@ -1690,7 +1690,7 @@ function DesktopOSApp() {
               </Suspense>
             )}
             {win.kind === 'ytlive' && (
-              <Suspense fallback={<WindowChunkFallback label="Carregando WAZ Live Studio…" />}>
+              <Suspense fallback={<WindowChunkFallback label="Carregando livrewww V0.1 (Beta)…" />}>
                 <YouTubeLiveWindow />
               </Suspense>
             )}

@@ -89,7 +89,7 @@ export interface LiveIngestServer {
 export const DEFAULT_LIVE_OVERLAY: LiveOverlaySettings = {
   showLowerThird: true,
   headline: 'Transmissão ao Vivo',
-  subline: 'WAZ Live Studio · YouTube',
+  subline: 'livrewww V0.1 · BETA',
   accentColor: '#ef4444',
   showLiveBadge: true,
   channelName: 'MEU CANAL',

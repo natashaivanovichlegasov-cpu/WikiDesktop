@@ -59,7 +59,7 @@ Todos os aplicativos abrem dentro do **Navegador de Arquivos Unificado** (`/apli
 - **Dicionário da Língua Portuguesa** (`/aplicativos/dictionary`): acervo editorial curado com **194 verbetes em português**, definições, divisão e contagem silábica/letras, tonicidade (com filtro), transcrição IPA, pronúncia em áudio (`pt-BR`), sinônimos/antônimos e **família lexical** clicáveis, **expressões comuns**, **traduções de referência (EN/ES)**, **regência**, dicas do **Acordo Ortográfico**, etimologia, **Palavra do Dia**, **Guia da Língua Portuguesa** (Acentuação, Uso do Hífen, Dúvidas Frequentes e Figuras de Linguagem), favoritos/histórico locais, cópia em **Wikitext** e consulta online ao **Dicionário Aberto** (`/api/dictionary`).
 - **CAD Studio Pro (DWG / DXF)** (`/aplicativos/cad`): visualizador e modelador CAD estilo AutoCAD com **múltiplas abas (MDI)** e autosave local, alimentado por **`@mlightcad/libredwg-web` (LibreDWG WASM)** em `/wasm/` para abertura nativa de `.dwg` e `.dxf`, **Visualizador Multi-Ângulo 3D** (`Ângulos 3D` / CLI `3D`, `ORBIT`, `QUAD`, `ISO`) com **Órbita 360°**, **4 Vistas simultâneas** (*Topo, Frontal, Lateral, Órbita 3D*), **comparação 4 ISO** (*NE/NO/SE/SO*), **10 ângulos predefinidos**, **Extrusão Z automática por camada** (paredes, portas, janelas), projeção **Perspectiva/Ortográfica**, rotação 360° automática e exportação PNG, ferramentas de desenho (**Linha, Polilinha, Parede dupla/MLine com cantos chanfrados e hachura opcional, Retângulo, Polígono regular, Círculo, Arco, Elipse, Spline, Hachura ANSI31/Cruzado/Grade/Pontos/Sólido, Nuvem de revisão, Chamada/Seta Leader, Linha auxiliar XLine, Tabela técnica, Escada paramétrica, Gerador de Eixos Estruturais com bolhas, Texto, Cota Linear, Cota de Raio/Diâmetro, Cota Angular/DAN, Cota Rápida/QDIM, Marca de Centro/CM, Ponto**), **Biblioteca de Blocos CAD** (12 símbolos arquitetônicos/mobiliário/elétricos/mecânicos + criação de blocos personalizados), **Dynamic Input HUD perto do cursor (`F12`)**, **prévia fantasma multi-entidades** (Mover, Copiar, Rotacionar, Espelhar, Alinhar e MLine), **Localizar e Substituir texto (`Ctrl+F` / `FIND`)**, **Seleção Rápida (`QS` / `QSELECT`)**, **Vistas Salvas (`VIEW`)**, medição (**Distância e Área/Perímetro ao vivo**), operações de engenharia (**Mover, Copiar, Rotacionar, Escala, Espelhar, Alinhar 2 pontos, Alinhar & Distribuir limites, Ordem de desenho FRONT/BACK, Offset, Fillet, Chamfer, Trim, Extend, Quebrar/Break, Dividir/Divide, Copiar Propriedades/MatchProp, Matriz Retangular/Polar, Explodir, Unir, Selecionar Similares, Isolar/Restaurar camadas LAYISO/LAYUNISO, Zoom na Seleção/ZS, Limpar XLines/CLRXL**), **CLI com distância direta (DDE) e execução em lote (`;`)**, **OSNAP com Interseção**, **Rastreamento Polar (45°)**, **réguas técnicas**, **minimapa clicável**, modo **monocromático CTB**, **Quantitativo / BOM (CSV)**, **Purge/Auditoria** e exportação em **DXF R2000**, **WBlock DXF (seleção)**, **SVG**, **PNG**, **JSON** e **Prancha ABNT (A4–A1 com carimbo técnico)**.
 - **CAD WAZ (Modelagem Paramétrica 3D)** (`/aplicativos/cadwaz` · `/aplicativos/inventor3d`): CAD mecânico 3D em **Three.js PBR** com **22 peças paramétricas** (*Engrenagem Cilíndrica, Engrenagem Cônica, Rosca Sem-Fim, Polia em V, Acoplamento de Garras, Flange PCD, Suporte em L, Eixo Escalonado, Fuso Roscado, Guia Linear CNC, Rolamento de Esferas, Parafuso Sextavado, Porca Sextavada, Arruela Lisa, Espaçador Sextavado, Curva 90°, Conexão T, Mola Helicoidal, Bocal Cônico, Viga I, Perfil U e Bloco Extrudado*), **8 montagens prontas** (incluindo *Transmissão 90° Cônica & Sem-Fim* e *Mesa Linear CNC*), **9 materiais de engenharia** com densidade, limite de escoamento e custo (`R$/kg`), **gizmo 3D interativo** com **Snap (`G`: 5/10 mm)**, **travamento de peça (*Grounded*)**, **isolamento (`I`)**, **busca no navegador**, **medição 3D ponto a ponto**, **detector de interferências/colisões** com realce 3D, **mapa de cores de tensão/SF (`σ = F/A`)**, **linhas visuais de *Mates***, **plano de corte com indicador translúcido**, **CG e Envelope**, **Padrões Circular/Linear**, **Prancha Técnica 2D (IDW / ABNT SVG)** com projeções ortográficas, isométrica, tabela BOM e carimbo, **BOM com área superficial (`cm²`), inércia `Ix/Iy/Iz`, custo `R$` e estimativa de impressão 3D (PLA)**, autosave local e exportação em **STL**, **OBJ**, **SVG**, **CSV**, **JSON (`.cadwaz.json`)** e **PNG**.
-- **WAZ Live Studio (Transmissão ao Vivo YouTube)** (`/aplicativos/ytlive` · aliases: `live`, `youtube`, `stream`, `rtmp`, `obs`): estúdio de transmissão ao vivo para o **YouTube Live** via relay **RTMP/RTMPS** no servidor (`/api/livestream-ws` + `ffmpeg` `libx264`/`aac`), com captura simultânea de **câmera**, **microfone** (com cancelamento de eco e supressão de ruído), **janela fora do navegador** e **áudio do computador** (`getDisplayMedia`), **mixer Web Audio** com medidores VU e compressor, **5 cenas em `<canvas>`** (PiP, lado a lado, tela cheia, câmera cheia e câmera com janela em PiP), overlays editáveis (*AO VIVO*, nome do canal e *lower third*), controle de qualidade (`480p30`–`1080p30`) e **gravação local em `.webm`**. A chave de transmissão é mantida apenas em memória de sessão.
+- **livrewww V0.1 (Beta — Transmissão ao Vivo YouTube)** (`/aplicativos/ytlive` · aliases: `livrewww`, `livrewww-v0.1`, `livre`, `live`, `youtube`, `stream`, `rtmp`, `obs`): estúdio em fase **Beta** para transmissão ao vivo no **YouTube Live** via relay **RTMP/RTMPS** (`/api/livestream-ws` + `ffmpeg` `libx264`/`aac`), com captura simultânea de **câmera**, **microfone** (com cancelamento de eco e supressão de ruído), **janela fora do navegador** e **áudio do computador** (`getDisplayMedia`), **mixer Web Audio** com medidores VU e compressor, **5 cenas em `<canvas>`** (PiP, lado a lado, tela cheia, câmera cheia e câmera com janela em PiP), overlays editáveis (*AO VIVO*, nome do canal e *lower third*), controle de qualidade (`480p30`–`1080p30`), campo de **Servidor Relay RTMP externo** com guia rápido copiável e **gravação local em `.webm`** (funciona 100% no navegador, inclusive na Vercel). A chave de transmissão é mantida apenas em memória de sessão.
 - **Gerenciador de Tarefas** (`Ctrl+Shift+Esc`), **Laboratório Wikitext**, **Notícias Recentes** e **Explorador Científico**.
 
 ### 3. Explorador Científico (55 Repositórios Abertos Ativos)
@@ -253,7 +253,9 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 │       └── README.md                  # Guia rápido para adicionar músicas ao repositório
 ├── server.ts                          # Servidor Express + Vite (dev/prod), rotas /api/* e /music/*.mp3
 ├── server/
-│   └── repoExplorer.ts                # Allowlist e adaptadores dos 55 repositórios + parser de busca
+│   ├── repoExplorer.ts                # Allowlist e adaptadores dos 55 repositórios + parser de busca
+│   ├── liveRelay.ts                   # Relay WebSocket/FFmpeg integrado ao server.ts (/api/livestream-ws)
+│   └── relayServer.ts                 # Servidor relay standalone (Express + ws + fluent-ffmpeg) p/ Render/Railway
 ├── src/
 │   ├── App.tsx                        # Shell do desktop OS, janelas, atalhos globais e guarda de alterações
 │   ├── contexts/
@@ -283,7 +285,7 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 │   │   ├── CadModals.tsx              # Modais de Matriz (Array), Prancha ABNT (Plot) e Texto do CAD Studio
 │   │   ├── CadPowerModals.tsx         # Biblioteca de Blocos, Tabela Técnica e Quantitativo/Purge do CAD Studio
 │   │   ├── Inventor3DWindow.tsx       # CAD WAZ (modelagem paramétrica 3D PBR, gizmo, medição, análise σ/SF, BOM/R$)
-│   │   ├── YouTubeLiveWindow.tsx      # WAZ Live Studio (captura câmera/mic/janela/áudio PC, mixer, RTMP YouTube, .webm)
+│   │   ├── YouTubeLiveWindow.tsx      # livrewww V0.1 (Beta — captura câmera/mic/janela/áudio PC, mixer, RTMP, .webm)
 │   │   ├── RepoExplorerWindow.tsx     # Explorador Científico + painel de Busca Avançada
 │   │   ├── NewsImporterWindow.tsx     # Central de Notícias Recentes
 │   │   ├── WikiBrowserWindow.tsx      # Leitor e editor de páginas da wiki
@@ -368,6 +370,8 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 │   │   └── wikiImagesService.ts       # Persistência e cache de imagens JSON no Firestore
 │   └── types/
 │       └── wiki.ts                    # Tipagens centrais da aplicação
+├── Dockerfile                         # Imagem Linux com FFmpeg + start:relay para Render/Railway/Fly.io
+├── .dockerignore                      # Exclusões para manter o build Docker enxuto e sem segredos
 ├── .env.example                       # Modelo de variáveis de ambiente (sem segredos)
 ├── metadata.json                      # Nome, descrição e capacidades declaradas do aplicativo
 ├── firestore.rules                    # Regras de segurança do Cloud Firestore
@@ -392,6 +396,9 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 | `/api/music` | `GET` | Lista recursivamente os arquivos `.mp3` em `public/music/` (até profundidade 3 e 200 faixas), retornando `{ folder, total, tracks }` |
 | `/music/*.mp3` | `GET` | Serve exclusivamente arquivos `.mp3` de `public/music/` com suporte a *HTTP Range* (bloqueia dotfiles, outras extensões e *path traversal*) |
 | `/api/dictionary` | `GET` | Proxy seguro para consulta de verbetes em português na API pública do **Dicionário Aberto** (`word`), com cache em memória (15 min) e sanitização |
+| `/api/livestream/status` | `GET` | Retorna disponibilidade do `ffmpeg`, streams ativos, limite simultâneo e lista oficial de endpoints RTMP/RTMPS do YouTube (`CORS` suportado para frontends externos como Vercel) |
+| `/api/livestream-ws` | `WebSocket` | Recebe blocos de vídeo/áudio do **livrewww V0.1 (Beta)** e retransmite ao YouTube Live via `ffmpeg` (`libx264` + `aac` em `flv`) |
+| `/health` · `/healthz` | `GET` | Health check do servidor relay standalone (`server/relayServer.ts`) para Render / Railway / Docker |
 
 ---
 
@@ -406,6 +413,9 @@ npm run dev
 
 # Executar servidor Express em modo de produção/start
 npm start
+
+# Executar apenas o servidor relay standalone (livrewww V0.1 Beta — Express + ws + fluent-ffmpeg)
+npm run start:relay
 
 # Gerar build de produção do cliente
 npm run build
@@ -422,6 +432,26 @@ npm run lint
 
 ---
 
+## Hospedando o Relay do `livrewww V0.1 (Beta)` (Render / Railway / Docker)
+
+Como hospedagens estáticas (como a **Vercel**) não mantêm processos persistentes com **WebSocket** e **FFmpeg**, a transmissão ao vivo **RTMP/RTMPS** para o YouTube precisa de um backend relay ativo (a **gravação local `.webm`** funciona direto na Vercel sem backend).
+
+1. **Deploy com Docker (Render ou Railway)**:
+   - Crie um novo serviço web apontando para este repositório.
+   - O `Dockerfile` na raiz instala automaticamente **FFmpeg**, certificados TLS (para `rtmps://`), define o usuário não-root `node` e executa `npm run start:relay` (com health check em `/health`).
+   - Variáveis opcionais recomendadas:
+     - `ALLOWED_ORIGINS=https://wikidesktop.vercel.app` (restringe CORS e conexões WebSocket à origem do seu frontend)
+     - `MAX_ACTIVE_STREAMS=2` (limite de transmissões simultâneas)
+2. **Ou localmente (com FFmpeg instalado)**:
+   ```bash
+   npm run start:relay
+   ```
+3. **Conectar o frontend**:
+   - Na aba **YouTube** do **livrewww V0.1 (Beta)**, cole a URL pública do relay no campo **Servidor Relay RTMP** e clique em **Usar**.
+   - Para pré-configurar na Vercel, defina a variável de ambiente `VITE_LIVE_RELAY_URL=https://sua-url-do-relay` e faça um novo deploy.
+
+---
+
 ## Segurança e Boas Práticas
 - **Lista fixa de destinos externos**: tanto os feeds RSS quanto os 55 repositórios acadêmicos são consultados exclusivamente a partir de listas estáticas no servidor, impedindo redirecionamento arbitrário de requisições.
 - **Confinamento estrito da pasta `/music`**: o middleware `/music/*.mp3` valida extensão `.mp3`, bloqueia arquivos ocultos e caminhos com `..` e confirma o caminho físico (`realpath`) dentro de `public/music/`.
@@ -431,4 +461,5 @@ npm run lint
 - **Sanitização de texto, imagens e links**: metadados externos e documentos HTML (como no Editor de Texto) têm conteúdo sanitizado com segurança, URLs aceitam apenas `http:` e `https:`, e uploads de imagem (incluindo SVG) são rasterizados em `<canvas>` antes de gravar no formato JSON (`< 1 MB`), impedindo injeção de scripts.
 - **Propriedade verificada para avatares e ícones**: fotos de usuário e ícones de atalho só são aplicados quando `authorId` corresponde ao proprietário do documento no Firestore.
 - **Concorrência controlada e cache em memória**: buscas amplas (como `Todos os repositórios`) usam limite de concorrência, timeout por repositório e cache de 5 minutos para manter resposta estável.
+- **Proteção do relay RTMP (`livrewww V0.1 Beta`)**: apenas endpoints oficiais do YouTube Live (`rtmp(s)://a|b.rtmp.youtube.com/live2`) são aceitos, a chave de transmissão é validada por expressão regular e nunca é gravada/logada (nem mesmo em mensagens de erro), e o relay suporta restrição de origens via `ALLOWED_ORIGINS` e limite de transmissões via `MAX_ACTIVE_STREAMS`.
 - **Firestore protegido**: todas as gravações de artigos, imagens JSON e governança respeitam `firestore.rules` e o controle de papéis/status da conta autenticada.

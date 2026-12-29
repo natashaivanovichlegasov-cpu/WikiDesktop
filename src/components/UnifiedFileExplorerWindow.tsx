@@ -426,13 +426,13 @@ const UNIFIED_APPS: UnifiedAppDef[] = [
   },
   {
     id: 'ytlive',
-    name: 'WAZ Live Studio (YouTube)',
-    shortName: 'Live Studio',
+    name: 'livrewww V0.1 (Beta — YouTube Live)',
+    shortName: 'livrewww V0.1',
     group: 'editores',
     groupLabel: 'Editores & Criação',
-    sizeLabel: 'RTMP/RTMPS · WebRTC · .webm',
+    sizeLabel: 'BETA · RTMP/RTMPS · .webm',
     description:
-      'Estúdio de transmissão ao vivo para o YouTube com captura de câmera, microfone, janela externa e áudio do computador, mixer Web Audio com VU meters, cenas PiP e gravação local .webm.',
+      'Estúdio em fase Beta para transmissão ao vivo no YouTube (via relay WebSocket/FFmpeg) com captura de câmera, microfone, janela externa e áudio do PC, mixer Web Audio com VU meters, cenas PiP e gravação local .webm.',
     icon: <Radio className="h-4 w-4 text-red-500" />,
   },
 ];
@@ -1918,6 +1918,9 @@ export function UnifiedFileExplorerWindow({
       broadcast: 'ytlive',
       transmissao: 'ytlive',
       obs: 'ytlive',
+      livrewww: 'ytlive',
+      'livrewww-v0.1': 'ytlive',
+      livre: 'ytlive',
       taskmanager: 'taskmanager',
       tarefas: 'taskmanager',
       console: 'console',
@@ -3916,7 +3919,7 @@ export function UnifiedFileExplorerWindow({
               <Suspense
                 fallback={
                   <div className="flex h-full items-center justify-center text-xs text-red-400">
-                    Carregando WAZ Live Studio…
+                    Carregando livrewww V0.1 (Beta)…
                   </div>
                 }
               >

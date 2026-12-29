@@ -340,7 +340,7 @@ export function DesktopMenus({
               className={itemClass}
             >
               <Radio className="h-4 w-4 text-red-500" />
-              <span>WAZ Live Studio (YouTube)</span>
+              <span>livrewww V0.1 (Beta)</span>
             </button>
             <button
               type="button"
@@ -752,7 +752,7 @@ export function DesktopMenus({
               className={itemClass}
             >
               <Radio className="h-4 w-4 text-red-500" />
-              <span>WAZ Live Studio (YouTube)</span>
+              <span>livrewww V0.1 (Beta)</span>
             </button>
             <button
               type="button"

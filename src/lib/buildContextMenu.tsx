@@ -941,7 +941,7 @@ export function buildContextMenuEntries(deps: ContextMenuBuilderDeps): ContextMe
     onSelect: () => deps.onOpenWindow('inventor3d'),
   });
   act({
-    label: 'WAZ Live Studio (YouTube)',
+    label: 'livrewww V0.1 (Beta)',
     icon: <Radio className="h-3.5 w-3.5 text-red-500" />,
     onSelect: () => deps.onOpenWindow('ytlive'),
   });

@@ -136,7 +136,7 @@ const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
   dictionary: 'Dicionário da Língua Portuguesa',
   cad: 'CAD Studio (DWG / DXF)',
   inventor3d: 'CAD WAZ (Paramétrico 3D)',
-  ytlive: 'WAZ Live Studio (Transmissão YouTube)',
+  ytlive: 'livrewww V0.1 (Beta — YouTube Live)',
 };
 
 function renderLargeIcon(kind: DesktopShortcutDef['icon']) {

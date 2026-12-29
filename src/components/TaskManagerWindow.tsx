@@ -132,7 +132,7 @@ const WINDOW_KIND_LABELS: Record<WindowKind, string> = {
   dictionary: 'Dicionário (Português)',
   cad: 'CAD Studio (DWG / DXF)',
   inventor3d: 'CAD WAZ (Paramétrico 3D)',
-  ytlive: 'WAZ Live Studio (YouTube)',
+  ytlive: 'livrewww V0.1 (Beta)',
 };
 
 const WINDOW_BASE_WEIGHT_MB: Record<WindowKind, number> = {

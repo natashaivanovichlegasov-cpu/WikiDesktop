@@ -3,8 +3,10 @@ import {
   AlertTriangle,
   Camera,
   CameraOff,
+  Check,
   CheckCircle2,
   Circle,
+  Copy,
   Download,
   Eye,
   EyeOff,
@@ -222,13 +224,22 @@ export default function YouTubeLiveWindow() {
   const [overlay, setOverlay] = useState<LiveOverlaySettings>(() => {
     try {
       const raw = localStorage.getItem(OVERLAY_STORAGE_KEY);
-      if (raw) return { ...DEFAULT_LIVE_OVERLAY, ...JSON.parse(raw) };
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<LiveOverlaySettings>;
+        const migratedSubline =
+          parsed.subline === 'WAZ Live Studio · YouTube'
+            ? DEFAULT_LIVE_OVERLAY.subline
+            : parsed.subline;
+        return { ...DEFAULT_LIVE_OVERLAY, ...parsed, subline: migratedSubline ?? DEFAULT_LIVE_OVERLAY.subline };
+      }
     } catch {
       // ignore
     }
     return DEFAULT_LIVE_OVERLAY;
   });
   const [rightTab, setRightTab] = useState<'stream' | 'overlay' | 'audio'>('stream');
+  const [showRelayGuide, setShowRelayGuide] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
   // YouTube Broadcast state
   const [relayBaseUrl, setRelayBaseUrl] = useState<string>(() => {
@@ -315,6 +326,21 @@ export default function YouTubeLiveWindow() {
   const notify = useCallback((text: string, tone: 'info' | 'ok' | 'warn' | 'err' = 'info') => {
     setStatusMsg({ text, tone });
   }, []);
+
+  const copyCommand = useCallback(
+    (id: string, value: string) => {
+      navigator.clipboard
+        ?.writeText(value)
+        .then(() => {
+          setCopiedKey(id);
+          window.setTimeout(() => setCopiedKey((cur) => (cur === id ? null : cur)), 1800);
+        })
+        .catch(() => {
+          notify('Não foi possível copiar automaticamente.', 'warn');
+        });
+    },
+    [notify]
+  );
 
   // Save overlay preferences (never stream key)
   useEffect(() => {
@@ -738,7 +764,7 @@ export default function YouTubeLiveWindow() {
         ctx.fillStyle = 'rgba(255,255,255,0.82)';
         ctx.textAlign = 'center';
         ctx.font = `700 ${Math.round(H * 0.048)}px system-ui, sans-serif`;
-        ctx.fillText(ov.channelName || 'WAZ Live Studio', x + w / 2, y + h / 2 - 8);
+        ctx.fillText(ov.channelName || 'livrewww V0.1', x + w / 2, y + h / 2 - 8);
         ctx.fillStyle = 'rgba(148,163,184,0.8)';
         ctx.font = `500 ${Math.round(H * 0.025)}px monospace`;
         ctx.fillText('Ative Câmera ou Captura de Janela para iniciar', x + w / 2, y + h / 2 + 28);
@@ -952,12 +978,13 @@ export default function YouTubeLiveWindow() {
     }
     if (relayStatus === 'unavailable' || ffmpegAvailable === false) {
       const hint = !relayEndpoints.isExternal && isLikelyStaticHost
-        ? `O host ${window.location.host} é estático e não suporta WebSocket/FFmpeg. Configure um servidor relay externo na aba YouTube ou use Gravar (.webm).`
+        ? `Conecte um servidor relay em ${window.location.host} (veja o guia rápido na aba YouTube) para transmitir ao vivo via RTMP, ou use Gravar (.webm) localmente.`
         : relayStatus === 'no-ffmpeg'
         ? `O servidor ${relayEndpoints.hostLabel} não tem FFmpeg disponível. Use a Gravação Local (.webm) ou instale o FFmpeg no host.`
-        : `Servidor de transmissão (${relayEndpoints.hostLabel}) indisponível. Configure um relay na aba YouTube ou use Gravar (.webm).`;
-      notify(hint, 'err');
+        : `Servidor relay (${relayEndpoints.hostLabel}) ainda não respondeu. Confira o guia na aba YouTube ou use Gravar (.webm).`;
+      notify(hint, 'warn');
       setRightTab('stream');
+      setShowRelayGuide(true);
       return;
     }
 
@@ -1090,7 +1117,7 @@ export default function YouTubeLiveWindow() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `WAZ_Live_${new Date().toISOString().replace(/[:.]/g, '-')}.webm`;
+      a.download = `livrewww_v0.1_${new Date().toISOString().replace(/[:.]/g, '-')}.webm`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -1139,8 +1166,13 @@ export default function YouTubeLiveWindow() {
             <Radio className="h-3.5 w-3.5" />
           </div>
           <div className="leading-tight">
-            <div className="font-bold text-[11.5px] tracking-tight">WAZ Live Studio</div>
-            <div className="text-[9px] font-mono text-slate-400">YouTube Live · RTMP & Gravação</div>
+            <div className="flex items-center gap-1.5">
+              <span className="font-bold text-[11.5px] tracking-tight">livrewww V0.1</span>
+              <span className="px-1.5 py-[1px] rounded border border-amber-400/40 bg-amber-500/15 text-amber-300 font-mono text-[8.5px] font-bold uppercase tracking-wider">
+                BETA
+              </span>
+            </div>
+            <div className="text-[9px] font-mono text-slate-400">YouTube Live · RTMP & Gravação (Beta)</div>
           </div>
         </div>
 
@@ -1452,15 +1484,72 @@ export default function YouTubeLiveWindow() {
                     </button>
                   </div>
                   {relayStatus === 'unavailable' && (
-                    <p className="text-[9px] text-amber-100/85 leading-snug">
-                      {!relayEndpoints.isExternal && isLikelyStaticHost ? (
-                        <>
-                          Hospedagens estáticas (ex.: <strong>Vercel</strong>) não mantêm servidor Node.js com WebSocket e FFmpeg para enviar RTMP ao YouTube. Informe abaixo a URL de um relay (<code>npm run start</code> em VPS/Railway/Render/PC local) ou use <strong>Gravar (.webm)</strong>.
-                        </>
-                      ) : (
-                        relayErrorDetail || 'Não foi possível contactar o servidor de transmissão.'
+                    <div className="space-y-1.5">
+                      <p className="text-[9px] text-amber-100/85 leading-snug">
+                        {!relayEndpoints.isExternal && isLikelyStaticHost ? (
+                          <>
+                            <strong>{window.location.host}</strong> serve apenas o site estático (sem WebSocket/FFmpeg). Para ativar a transmissão ao vivo <strong>Beta</strong> fora do AI Studio, conecte um relay externo (Render, Railway, Docker ou PC local) ou use <strong>Gravar (.webm)</strong>.
+                          </>
+                        ) : (
+                          relayErrorDetail || 'Não foi possível contactar o servidor de transmissão.'
+                        )}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setShowRelayGuide((v) => !v)}
+                        className="text-[9px] font-semibold text-amber-300 hover:text-amber-200 underline underline-offset-2"
+                      >
+                        {showRelayGuide ? 'Ocultar guia rápido do relay' : 'Ver guia rápido para ativar o relay (Beta)'}
+                      </button>
+                      {showRelayGuide && (
+                        <div className="rounded bg-black/45 border border-amber-400/25 p-2 space-y-2 text-[9px] text-slate-200">
+                          <div className="font-semibold text-amber-200">
+                            Como conectar o backend RTMP (Render / Railway / Local):
+                          </div>
+                          {[
+                            {
+                              id: 'relay-npm',
+                              label: '1. Rodar localmente (com FFmpeg):',
+                              cmd: 'npm run start:relay',
+                            },
+                            {
+                              id: 'relay-docker',
+                              label: '2. Ou via Docker (Render / Railway):',
+                              cmd: 'docker build -t livrewww-relay . && docker run -p 8080:8080 livrewww-relay',
+                            },
+                            {
+                              id: 'relay-env',
+                              label: '3. Na Vercel, defina a variável:',
+                              cmd: 'VITE_LIVE_RELAY_URL=https://sua-url-do-relay',
+                            },
+                          ].map((item) => (
+                            <div key={item.id} className="space-y-0.5">
+                              <div className="text-slate-400">{item.label}</div>
+                              <div className="flex items-center gap-1 rounded bg-black/60 border border-white/10 px-1.5 py-1">
+                                <code className="flex-1 min-w-0 truncate font-mono text-[8.5px] text-emerald-300">
+                                  {item.cmd}
+                                </code>
+                                <button
+                                  type="button"
+                                  onClick={() => copyCommand(item.id, item.cmd)}
+                                  className="p-0.5 rounded hover:bg-white/10 text-slate-300 shrink-0"
+                                  title="Copiar comando"
+                                >
+                                  {copiedKey === item.id ? (
+                                    <Check className="h-3 w-3 text-emerald-400" />
+                                  ) : (
+                                    <Copy className="h-3 w-3" />
+                                  )}
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                          <div className="text-[8.5px] text-slate-400 leading-snug">
+                            Depois, cole a URL pública do relay no campo abaixo e clique em <strong>Usar</strong>.
+                          </div>
+                        </div>
                       )}
-                    </p>
+                    </div>
                   )}
                   {relayStatus === 'no-ffmpeg' && relayErrorDetail && (
                     <p className="text-[9px] text-amber-100/85 leading-snug">{relayErrorDetail}</p>

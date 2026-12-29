@@ -158,7 +158,7 @@ app.use((_req, res, next) => {
 
 app.get('/', (_req, res) => {
   res.json({
-    service: 'WAZ Live Studio — YouTube RTMP Relay',
+    service: 'livrewww V0.1 (BETA) — YouTube RTMP Relay',
     status: 'ok',
     ffmpegAvailable: checkFfmpegAvailable(),
     activeStreams: activeSessions.size,
@@ -484,7 +484,7 @@ httpServer.on('error', (err: NodeJS.ErrnoException) => {
 
 httpServer.listen(PORT, '0.0.0.0', () => {
   console.log(
-    `[relay] WAZ Live Studio Relay ouvindo em http://0.0.0.0:${PORT} | ws=${WS_PATH} | ffmpeg=${checkFfmpegAvailable()} | maxStreams=${MAX_ACTIVE_STREAMS}`
+    `[relay] livrewww V0.1 (BETA) Relay ouvindo em http://0.0.0.0:${PORT} | ws=${WS_PATH} | ffmpeg=${checkFfmpegAvailable()} | maxStreams=${MAX_ACTIVE_STREAMS}`
   );
   if (ALLOWED_ORIGINS.length > 0) {
     console.log(`[relay] Origens CORS/WS permitidas: ${ALLOWED_ORIGINS.join(', ')}`);
