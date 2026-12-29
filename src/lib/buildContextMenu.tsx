@@ -6,6 +6,7 @@ import {
   BookA,
   Box,
   DraftingCompass,
+  Radio,
   Bookmark,
   BookOpen,
   Calculator,
@@ -938,6 +939,11 @@ export function buildContextMenuEntries(deps: ContextMenuBuilderDeps): ContextMe
     label: 'CAD WAZ (Paramétrico 3D)',
     icon: <Box className="h-3.5 w-3.5 text-amber-500" />,
     onSelect: () => deps.onOpenWindow('inventor3d'),
+  });
+  act({
+    label: 'WAZ Live Studio (YouTube)',
+    icon: <Radio className="h-3.5 w-3.5 text-red-500" />,
+    onSelect: () => deps.onOpenWindow('ytlive'),
   });
   sep();
   act({

@@ -300,7 +300,8 @@ export type WindowKind =
   | 'alphaPlayerV1'
   | 'dictionary'
   | 'cad'
-  | 'inventor3d';
+  | 'inventor3d'
+  | 'ytlive';
 
 export interface DesktopWindowState {
   id: string;

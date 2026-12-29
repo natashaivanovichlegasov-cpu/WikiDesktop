@@ -3,6 +3,7 @@ import {
   ArrowUpRight,
   Blocks,
   Bookmark,
+  Box,
   BoxSelect,
   ChevronDown,
   ChevronUp,
@@ -144,6 +145,7 @@ import {
   CadTableModal,
   CadTakeoffModal,
 } from './CadPowerModals';
+import { CadMultiViewModal } from './CadMultiViewModal';
 import {
   type CadLibraryBlock,
   createCustomBlockFromEntities,
@@ -434,6 +436,7 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
   const [showStairModal, setShowStairModal] = useState(false);
   const [showQuickSelectModal, setShowQuickSelectModal] = useState(false);
   const [showGridModal, setShowGridModal] = useState(false);
+  const [showMultiViewModal, setShowMultiViewModal] = useState(false);
   const [newViewName, setNewViewName] = useState('');
   const [mlineThickness, setMlineThickness] = useState(0.15);
   const [mlineFillCore, setMlineFillCore] = useState(true);
@@ -2632,6 +2635,9 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
         }
         break;
       case 'PLOT': case 'PRINT': case 'IMPRIMIR': setShowPlotModal(true); break;
+      case '3D': case 'ORBIT': case 'ORBITA': case 'ISO': case 'QUAD': case 'ANGULOS': case 'VISTAS':
+        setShowMultiViewModal(true);
+        break;
       case 'GRID': case 'GRADE': setShowGrid((v) => !v); break;
       case 'ORTHO': case 'ORTO': setOrtho((v) => !v); break;
       case 'POLAR': setPolarTracking((v) => !v); break;
@@ -2644,7 +2650,7 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
       case 'REDO': handleRedo(); break;
       case 'CLEAR': case 'LIMPAR': setCmdHistory([]); break;
       case 'HELP': case 'AJUDA':
-        logCmd('Desenho: L, PL, REC, POL, C, A, EL, SPL, H, REV, LE, XL, TB, ST, ML, EIXOS, T, DIM, DRA, DAN, QDIM, CM, PT, I | Medida: M, AREA | Modificar: MV, CO, RO, SC, MI, AL, O, F, CHA, TR, EX, BR, DIV, MA, AR, X, J, FRONT, BACK, E | Gestão: QS, SS, FIND, LAYISO, LAYUNISO, VIEW, WB, BOM, PURGE, LIST, PLOT, Z, ZS, CLRXL, DYN, GRID, ORTHO, POLAR, OSNAP, CTB | Lote: separe com ";"');
+        logCmd('Desenho: L, PL, REC, POL, C, A, EL, SPL, H, REV, LE, XL, TB, ST, ML, EIXOS, T, DIM, DRA, DAN, QDIM, CM, PT, I | Medida: M, AREA | Modificar: MV, CO, RO, SC, MI, AL, O, F, CHA, TR, EX, BR, DIV, MA, AR, X, J, FRONT, BACK, E | Gestão: 3D/ORBIT/QUAD, QS, SS, FIND, LAYISO, LAYUNISO, VIEW, WB, BOM, PURGE, LIST, PLOT, Z, ZS, CLRXL, DYN, GRID, ORTHO, POLAR, OSNAP, CTB | Lote: separe com ";"');
         break;
       default:
         logCmd(`Comando desconhecido: "${raw}". Digite HELP para listar.`);
@@ -3131,6 +3137,19 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
           title="Alternar tema Blueprint / Papel técnico"
         >
           <SunMoon className="h-3.5 w-3.5" />
+        </button>
+
+        {/* Multi-Angle 3D / Quad Viewer button */}
+        <button
+          type="button"
+          onClick={() => setShowMultiViewModal(true)}
+          className={`inline-flex items-center gap-1 px-2 py-1 rounded border whitespace-nowrap shrink-0 ${
+            isLightCanvas ? 'border-sky-400/50 bg-sky-50 text-sky-700 hover:bg-sky-100' : 'border-sky-400/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
+          }`}
+          title="Visualizar projeto em vários ângulos: Órbita 3D, 4 Vistas e 4 ISO (3D / QUAD)"
+        >
+          <Box className="h-3.5 w-3.5" />
+          Ângulos 3D
         </button>
 
         {/* ABNT Plot button */}
@@ -4495,6 +4514,13 @@ export default function CadStudioWindow(_props: CadStudioWindowProps) {
             flashStatus(`Prancha ${filename} baixada com sucesso.`);
           }}
           onClose={() => setShowPlotModal(false)}
+        />
+      )}
+
+      {showMultiViewModal && (
+        <CadMultiViewModal
+          doc={doc}
+          onClose={() => setShowMultiViewModal(false)}
         />
       )}
 

@@ -2,6 +2,7 @@ import {
   BookA,
   Box,
   DraftingCompass,
+  Radio,
   BookOpen,
   Compass,
   FilePlus,
@@ -332,6 +333,14 @@ export function DesktopMenus({
             >
               <Box className="h-4 w-4 text-amber-500" />
               <span>CAD WAZ (Paramétrico 3D)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('ytlive')}
+              className={itemClass}
+            >
+              <Radio className="h-4 w-4 text-red-500" />
+              <span>WAZ Live Studio (YouTube)</span>
             </button>
             <button
               type="button"
@@ -736,6 +745,14 @@ export function DesktopMenus({
             >
               <Box className="h-4 w-4 text-amber-500" />
               <span>CAD WAZ (Paramétrico 3D)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('ytlive')}
+              className={itemClass}
+            >
+              <Radio className="h-4 w-4 text-red-500" />
+              <span>WAZ Live Studio (YouTube)</span>
             </button>
             <button
               type="button"

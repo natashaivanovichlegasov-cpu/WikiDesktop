@@ -578,6 +578,16 @@ export function GlobalSearchPopup({
         onSelect: () => launch('inventor3d'),
       },
       {
+        id: 'sys-ytlive',
+        title: 'WAZ Live Studio (Transmissão YouTube)',
+        subtitle: 'Transmissão ao vivo para o YouTube com captura de câmera, microfone, janela externa e áudio do computador + gravação .webm',
+        typeLabel: 'Ferramenta',
+        category: 'sistema',
+        keywords: 'youtube live transmissao ao vivo stream rtmp rtmps camera microfone tela janela audio computador obs gravar webm broadcast',
+        icon: 'tool',
+        onSelect: () => launch('ytlive'),
+      },
+      {
         id: 'sys-console',
         title: 'Console da Wiki (CLI)',
         subtitle: 'Executar comandos de texto, ajuda, gerenciamento de páginas, categorias, Firebase e janelas (Ctrl+`)',

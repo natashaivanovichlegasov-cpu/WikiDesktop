@@ -41,6 +41,7 @@ import {
   BookA,
   Box,
   DraftingCompass,
+  Radio,
   BookOpen,
   FilePlus,
   Info,
@@ -162,6 +163,7 @@ const DictionaryWindow = lazy(() =>
 );
 const CadStudioWindow = lazy(() => import('./CadStudioWindow'));
 const Inventor3DWindow = lazy(() => import('./Inventor3DWindow'));
+const YouTubeLiveWindow = lazy(() => import('./YouTubeLiveWindow'));
 
 const ROOT_PATH = 'raiz';
 const SYSTEM_ROOT = 'sistema';
@@ -196,7 +198,8 @@ type EmbeddedAppId =
   | 'alphaPlayerV1'
   | 'dictionary'
   | 'cad'
-  | 'inventor3d';
+  | 'inventor3d'
+  | 'ytlive';
 
 type AppCategoryFilter = 'todos' | 'editores' | 'utilitarios' | 'pesquisa';
 
@@ -420,6 +423,17 @@ const UNIFIED_APPS: UnifiedAppDef[] = [
     description:
       'Modelador CAD 3D mecânico com 16 peças paramétricas, gizmo 3D interativo, medição ponto a ponto, CG/envelope, padrões circular/linear, análise de tensão/SF, BOM com custo em R$ e exportação STL/OBJ.',
     icon: <Box className="h-4 w-4 text-amber-500" />,
+  },
+  {
+    id: 'ytlive',
+    name: 'WAZ Live Studio (YouTube)',
+    shortName: 'Live Studio',
+    group: 'editores',
+    groupLabel: 'Editores & Criação',
+    sizeLabel: 'RTMP/RTMPS · WebRTC · .webm',
+    description:
+      'Estúdio de transmissão ao vivo para o YouTube com captura de câmera, microfone, janela externa e áudio do computador, mixer Web Audio com VU meters, cenas PiP e gravação local .webm.',
+    icon: <Radio className="h-4 w-4 text-red-500" />,
   },
 ];
 
@@ -1896,6 +1910,14 @@ export function UnifiedFileExplorerWindow({
       ipt: 'inventor3d',
       iam: 'inventor3d',
       stl: 'inventor3d',
+      ytlive: 'ytlive',
+      live: 'ytlive',
+      youtube: 'ytlive',
+      stream: 'ytlive',
+      rtmp: 'ytlive',
+      broadcast: 'ytlive',
+      transmissao: 'ytlive',
+      obs: 'ytlive',
       taskmanager: 'taskmanager',
       tarefas: 'taskmanager',
       console: 'console',
@@ -3888,6 +3910,17 @@ export function UnifiedFileExplorerWindow({
                 }
               >
                 <Inventor3DWindow />
+              </Suspense>
+            )}
+            {activeEmbeddedAppId === 'ytlive' && (
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center text-xs text-red-400">
+                    Carregando WAZ Live Studio…
+                  </div>
+                }
+              >
+                <YouTubeLiveWindow />
               </Suspense>
             )}
             {activeEmbeddedAppId === 'gimp' && (

@@ -5,6 +5,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer, type ViteDevServer } from 'vite';
 import { REPO_SOURCES, searchRepositories } from './server/repoExplorer';
+import { attachLiveStreamServer } from './server/liveRelay';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -514,7 +515,7 @@ async function startServer() {
     res.setHeader('X-DNS-Prefetch-Control', 'off');
     res.setHeader(
       'Permissions-Policy',
-      'camera=(), geolocation=(), payment=(), usb=()'
+      'camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()'
     );
     next();
   });
@@ -1066,12 +1067,14 @@ async function startServer() {
     }
   });
 
+  const httpServer = http.createServer(app);
+  const cleanupLiveRelay = attachLiveStreamServer(app, httpServer);
+
   // Explicit JSON 404 for unknown /api/* routes (never fall through to SPA HTML)
   app.use('/api', (_req, res) => {
     res.status(404).json({ error: 'Endpoint não encontrado.' });
   });
 
-  const httpServer = http.createServer(app);
   let vite: ViteDevServer | null = null;
 
   if (!IS_PROD) {
@@ -1116,6 +1119,11 @@ async function startServer() {
   const shutdown = async () => {
     if (shuttingDown) return;
     shuttingDown = true;
+    try {
+      cleanupLiveRelay();
+    } catch {
+      // Ignore live relay close errors during shutdown
+    }
     try {
       await vite?.close();
     } catch {

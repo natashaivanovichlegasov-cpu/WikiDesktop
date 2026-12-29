@@ -9,6 +9,7 @@ import {
   BookA,
   Box,
   DraftingCompass,
+  Radio,
   BookOpen,
   Compass,
   Archive,
@@ -186,6 +187,7 @@ const DictionaryWindow = lazy(() =>
 );
 const CadStudioWindow = lazy(() => import('./components/CadStudioWindow'));
 const Inventor3DWindow = lazy(() => import('./components/Inventor3DWindow'));
+const YouTubeLiveWindow = lazy(() => import('./components/YouTubeLiveWindow'));
 
 function WindowChunkFallback({ label }: { label: string }) {
   return (
@@ -319,6 +321,8 @@ function windowIcon(kind: WindowKind) {
       return <DraftingCompass className="h-3.5 w-3.5 text-sky-400" />;
     case 'inventor3d':
       return <Box className="h-3.5 w-3.5 text-amber-400" />;
+    case 'ytlive':
+      return <Radio className="h-3.5 w-3.5 text-red-400" />;
   }
 }
 
@@ -754,6 +758,7 @@ function DesktopOSApp() {
         'dictionary',
         'cad',
         'inventor3d',
+        'ytlive',
       ]);
 
       if (kind === 'dbbrowser') {
@@ -907,6 +912,7 @@ function DesktopOSApp() {
           dictionary: { title: 'Dicionário da Língua Portuguesa', w: Math.min(1040, vw - 64), h: Math.min(680, vh - 48) },
           cad: { title: 'CAD Studio — DWG / DXF (LibreDWG)', w: Math.min(1280, vw - 36), h: Math.min(780, vh - 36) },
           inventor3d: { title: 'CAD WAZ — Modelagem Paramétrica 3D', w: Math.min(1280, vw - 36), h: Math.min(780, vh - 36) },
+          ytlive: { title: 'WAZ Live Studio — Transmissão YouTube', w: Math.min(1260, vw - 36), h: Math.min(780, vh - 36) },
         };
 
         const d = defaults[effectiveKind];
@@ -1681,6 +1687,11 @@ function DesktopOSApp() {
             {win.kind === 'inventor3d' && (
               <Suspense fallback={<WindowChunkFallback label="Carregando CAD WAZ…" />}>
                 <Inventor3DWindow />
+              </Suspense>
+            )}
+            {win.kind === 'ytlive' && (
+              <Suspense fallback={<WindowChunkFallback label="Carregando WAZ Live Studio…" />}>
+                <YouTubeLiveWindow />
               </Suspense>
             )}
 
