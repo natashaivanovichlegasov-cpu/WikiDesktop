@@ -296,7 +296,9 @@ export interface ClipItem {
   stickerKind?: StickerKind;
   color: string;
   // Transform & playback
-  scale: number; // 0.3..3
+  scale: number; // 0.15..4
+  scaleX?: number; // independent horizontal squash/stretch multiplier (default 1)
+  scaleY?: number; // independent vertical squash/stretch multiplier (default 1)
   posX: number; // -100..100 (% of frame)
   posY: number; // -100..100 (% of frame)
   rotation: number; // degrees

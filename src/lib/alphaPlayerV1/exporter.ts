@@ -7,6 +7,12 @@ import {
   shouldUseFragmentedStream,
   supportsDirectDiskExport,
 } from './memory';
+import {
+  FragmentedMp4StreamMetadataPatcher,
+  WAZZIMA_MP4_METADATA_TEXT,
+  injectMp4Metadata,
+  injectMp4MetadataIntoBlob,
+} from './mp4Metadata';
 import { renderFrameToCanvas, type RenderContextAssets } from './renderer';
 import {
   DEFAULT_TRACK_SETTINGS,
@@ -992,6 +998,9 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
 
           try {
             const streamParts: BlobPart[] = [];
+            const diskMetaPatcher = diskWritable
+              ? new FragmentedMp4StreamMetadataPatcher(WAZZIMA_MP4_METADATA_TEXT)
+              : null;
             const arrayTarget = useFragmented ? null : new ArrayBufferTarget();
             const streamTarget = useFragmented
               ? new StreamTarget({
@@ -999,16 +1008,23 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
                   chunkSize: 4 * 1024 * 1024,
                   onData: (data, position) => {
                     const copy = new Uint8Array(data);
-                    if (diskWritable) {
-                      diskBytesWritten = Math.max(diskBytesWritten, position + copy.byteLength);
+                    if (diskWritable && diskMetaPatcher) {
                       const writer = diskWritable;
-                      diskWriteChain = diskWriteChain
-                        .then(() =>
-                          writer.write({ type: 'write', position, data: copy })
-                        )
-                        .catch((err) => {
-                          diskWriteError = err instanceof Error ? err : new Error(String(err));
-                        });
+                      const writes = diskMetaPatcher.transform(copy, position);
+                      for (const seg of writes) {
+                        diskBytesWritten = Math.max(
+                          diskBytesWritten,
+                          seg.position + seg.data.byteLength
+                        );
+                        const segCopy = seg.data.slice();
+                        diskWriteChain = diskWriteChain
+                          .then(() =>
+                            writer.write({ type: 'write', position: seg.position, data: segCopy })
+                          )
+                          .catch((err) => {
+                            diskWriteError = err instanceof Error ? err : new Error(String(err));
+                          });
+                      }
                     } else {
                       streamParts.push(copy);
                     }
@@ -1299,6 +1315,24 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
             muxer.finalize();
 
             if (diskWritable) {
+              if (diskMetaPatcher) {
+                const leftoverWrites = diskMetaPatcher.flush();
+                const writer = diskWritable;
+                for (const seg of leftoverWrites) {
+                  diskBytesWritten = Math.max(
+                    diskBytesWritten,
+                    seg.position + seg.data.byteLength
+                  );
+                  const segCopy = seg.data.slice();
+                  diskWriteChain = diskWriteChain
+                    .then(() =>
+                      writer.write({ type: 'write', position: seg.position, data: segCopy })
+                    )
+                    .catch((err) => {
+                      diskWriteError = err instanceof Error ? err : new Error(String(err));
+                    });
+                }
+              }
               await diskWriteChain;
               if (diskWriteError) throw diskWriteError;
               await diskWritable.close();
@@ -1323,8 +1357,19 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
             }
 
             const blob = useFragmented
-              ? new Blob(streamParts, { type: 'video/mp4' })
-              : new Blob([arrayTarget!.buffer], { type: 'video/mp4' });
+              ? await injectMp4MetadataIntoBlob(
+                  new Blob(streamParts, { type: 'video/mp4' }),
+                  WAZZIMA_MP4_METADATA_TEXT
+                )
+              : new Blob(
+                  [
+                    injectMp4Metadata(
+                      new Uint8Array(arrayTarget!.buffer),
+                      WAZZIMA_MP4_METADATA_TEXT
+                    ).slice(),
+                  ],
+                  { type: 'video/mp4' }
+                );
             streamParts.length = 0;
 
             if (blob.size > 0) {
@@ -1520,7 +1565,11 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
       await new Promise((r) => window.setTimeout(r, Math.max(80, Math.round(frameMs * 2))));
       if (recorder.state !== 'inactive') recorder.stop();
 
-      const blob = await finished;
+      const rawBlob = await finished;
+      const blob =
+        ext === 'mp4'
+          ? await injectMp4MetadataIntoBlob(rawBlob, WAZZIMA_MP4_METADATA_TEXT)
+          : rawBlob;
       const url = URL.createObjectURL(blob);
       const audioLabel = attachedAudio ? (ext === 'mp4' ? ' + AAC' : ' + Opus') : ' · sem áudio';
       opts.onProgress({

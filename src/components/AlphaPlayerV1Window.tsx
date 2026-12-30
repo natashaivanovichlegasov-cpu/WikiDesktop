@@ -28,6 +28,7 @@ import {
   Lock,
   Magnet,
   Mic,
+  Minimize2,
   Monitor,
   Move,
   Music,
@@ -119,6 +120,7 @@ import {
   FILTER_PRESETS,
   formatTimecode,
   formatTimecodeSMPTE,
+  getAllVisualTrackOrder,
   getTrackKind,
   isAudioTrack,
   isGeometricShapeKind,
@@ -283,6 +285,56 @@ function renderShapeGlyph(kind: StickerKind, color: string, filled: boolean): Re
   );
 }
 
+function getClipBoundsPct(
+  clip: ClipItem,
+  aspectW: number,
+  aspectH: number
+): { cx: number; cy: number; halfW: number; halfH: number; isFullFrame: boolean } {
+  const cx = 50 + clip.posX;
+  const cy = 50 + clip.posY;
+  const scale = Math.max(0.15, clip.scale);
+  const scaleX = Math.max(0.1, clip.scaleX ?? 1);
+  const scaleY = Math.max(0.1, clip.scaleY ?? 1);
+  let baseW = 96;
+  let baseH = 96;
+  let isFullFrame = true;
+  if (clip.kind === 'text') {
+    isFullFrame = false;
+    const txt = clip.text || 'Texto';
+    const lines = txt.split('\n');
+    const maxLen = Math.max(4, ...lines.map((l) => l.length));
+    const fs = clip.fontSize ?? 48;
+    baseW = Math.min(92, Math.max(18, ((maxLen * fs * 0.62) / Math.max(1, aspectW)) * 100 + 8));
+    baseH = Math.min(82, Math.max(12, ((lines.length * fs * 1.4) / Math.max(1, aspectH)) * 100 + 6));
+  } else if (clip.kind === 'sticker') {
+    isFullFrame = false;
+    if (clip.stickerKind === 'shape-line') {
+      baseW = 46;
+      baseH = 12;
+    } else if (
+      clip.stickerKind === 'shape-rect' ||
+      clip.stickerKind === 'shape-rounded' ||
+      clip.stickerKind === 'shape-ellipse'
+    ) {
+      baseW = 44;
+      baseH = 29;
+    } else if (isGeometricShapeKind(clip.stickerKind)) {
+      baseW = 34;
+      baseH = 34;
+    } else {
+      baseW = 36;
+      baseH = 28;
+    }
+  }
+  return {
+    cx,
+    cy,
+    halfW: (baseW * scale * scaleX) / 2,
+    halfH: (baseH * scale * scaleY) / 2,
+    isFullFrame,
+  };
+}
+
 export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
   onDirtyChange,
 }) => {
@@ -356,8 +408,9 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
   const [savedProjects, setSavedProjects] = useState<AlphaPlayerProject[]>(() =>
     listSavedProjects(project)
   );
-  const [previewDragMode, setPreviewDragMode] = useState(false);
+  const [previewDragMode, setPreviewDragMode] = useState(true);
   const [previewHalfRes, setPreviewHalfRes] = useState(false);
+  const [snapGuides, setSnapGuides] = useState<{ x: boolean; y: boolean }>({ x: false, y: false });
   const [isDirtyLocal, setIsDirtyLocal] = useState(false);
   const [addLayerMenu, setAddLayerMenu] = useState<{ x: number; y: number } | null>(null);
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
@@ -379,18 +432,21 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
   const styleClipboardRef = useRef<Partial<ClipItem> | null>(null);
   const previewDragRef = useRef<{
     clipId: string;
-    mode: 'move' | 'resize';
+    mode: 'move' | 'resize' | 'squashX' | 'squashY';
     startX: number;
     startY: number;
     origPosX: number;
     origPosY: number;
     origScale: number;
+    origScaleX: number;
+    origScaleY: number;
     centerX: number;
     centerY: number;
     startDist: number;
     rectW: number;
     rectH: number;
     moved: boolean;
+    undoPushed?: boolean;
   } | null>(null);
   const trackLaneRefs = useRef<Map<TrackId, HTMLDivElement>>(new Map());
   const audioEngineRef = useRef<AlphaPlayerAudioEngine | null>(null);
@@ -1569,6 +1625,125 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
     [allTracks, commitClips, notifyStatus]
   );
 
+  const handleSquashToUpperLayers = useCallback(
+    (clipIdOverride?: string) => {
+      const targetId = clipIdOverride ?? selectedClipId;
+      const curProj = projectRef.current;
+      const target = curProj.clips.find((c) => c.id === targetId);
+      if (!target || target.kind === 'audio') {
+        notifyStatus('Selecione um objeto visual para amassar');
+        return;
+      }
+      const ts = curProj.trackSettings ?? DEFAULT_TRACK_SETTINGS;
+      if (ts[target.track]?.locked) {
+        notifyStatus('Esta trilha está bloqueada');
+        return;
+      }
+
+      const order = getAllVisualTrackOrder(curProj.extraTracks);
+      const myIdx = order.indexOf(target.track);
+      if (myIdx < 0) return;
+
+      const upperTrackIds = new Set(order.slice(myIdx + 1));
+      const curTime = playheadRef.current;
+      const checkTime =
+        curTime >= target.start && curTime < target.start + target.duration
+          ? curTime
+          : target.start + Math.min(0.2, target.duration / 2);
+
+      const upperClips = curProj.clips.filter(
+        (c) =>
+          c.id !== target.id &&
+          upperTrackIds.has(c.track) &&
+          c.kind !== 'audio' &&
+          isTrackAudible(c.track, ts) &&
+          checkTime >= c.start &&
+          checkTime < c.start + c.duration
+      );
+
+      if (upperClips.length === 0) {
+        notifyStatus('Nenhum objeto nas camadas acima neste instante');
+        return;
+      }
+
+      let freeLeft = 0;
+      let freeRight = 100;
+      let freeTop = 0;
+      let freeBottom = 100;
+
+      for (const u of upperClips) {
+        if (u.kind === 'sticker' && u.stickerKind === 'frame-cinema') {
+          freeTop = Math.max(freeTop, 11);
+          freeBottom = Math.min(freeBottom, 89);
+          continue;
+        }
+        const b = getClipBoundsPct(u, aspectInfo.w, aspectInfo.h);
+        const uL = Math.max(0, Math.min(100, b.cx - b.halfW));
+        const uR = Math.max(0, Math.min(100, b.cx + b.halfW));
+        const uT = Math.max(0, Math.min(100, b.cy - b.halfH));
+        const uB = Math.max(0, Math.min(100, b.cy + b.halfH));
+
+        if (uR <= freeLeft || uL >= freeRight || uB <= freeTop || uT >= freeBottom) continue;
+
+        const candidates = [
+          { l: freeLeft, r: freeRight, t: freeTop, b: uT },
+          { l: freeLeft, r: freeRight, t: uB, b: freeBottom },
+          { l: freeLeft, r: uL, t: freeTop, b: freeBottom },
+          { l: uR, r: freeRight, t: freeTop, b: freeBottom },
+        ]
+          .map((rect) => ({
+            ...rect,
+            area: Math.max(0, rect.r - rect.l) * Math.max(0, rect.b - rect.t),
+          }))
+          .sort((a, b) => b.area - a.area);
+
+        const best = candidates[0];
+        if (best && best.area >= 40) {
+          freeLeft = best.l;
+          freeRight = best.r;
+          freeTop = best.t;
+          freeBottom = best.b;
+        }
+      }
+
+      const freeW = Math.max(8, freeRight - freeLeft);
+      const freeH = Math.max(8, freeBottom - freeTop);
+      const padX = Math.min(1.5, freeW * 0.05);
+      const padY = Math.min(1.5, freeH * 0.05);
+      const slotW = Math.max(6, freeW - padX * 2);
+      const slotH = Math.max(6, freeH - padY * 2);
+      const slotCx = freeLeft + freeW / 2;
+      const slotCy = freeTop + freeH / 2;
+
+      const myBase = getClipBoundsPct(
+        { ...target, scale: 1, scaleX: 1, scaleY: 1, posX: 0, posY: 0 },
+        aspectInfo.w,
+        aspectInfo.h
+      );
+      const baseW = Math.max(8, myBase.halfW * 2);
+      const baseH = Math.max(8, myBase.halfH * 2);
+
+      const nextScaleX = Math.max(0.1, Math.min(4, Number((slotW / baseW).toFixed(2))));
+      const nextScaleY = Math.max(0.1, Math.min(4, Number((slotH / baseH).toFixed(2))));
+      const nextPosX = Math.max(-100, Math.min(100, Math.round(slotCx - 50)));
+      const nextPosY = Math.max(-100, Math.min(100, Math.round(slotCy - 50)));
+
+      setHistory((h) => [...h.slice(-(maxUndoSteps - 1)), curProj.clips]);
+      setFuture([]);
+      updateClipLive(target.id, {
+        scale: 1,
+        scaleX: nextScaleX,
+        scaleY: nextScaleY,
+        posX: nextPosX,
+        posY: nextPosY,
+      });
+      notifyStatus(
+        `Amassado às camadas acima (${Math.round(nextScaleX * 100)}% × ${Math.round(nextScaleY * 100)}%)`
+      );
+    },
+    [aspectInfo.h, aspectInfo.w, maxUndoSteps, notifyStatus, selectedClipId, updateClipLive]
+  );
+
   const handleSetLoopToClip = useCallback(
     (clipId: string) => {
       const target = projectRef.current.clips.find((c) => c.id === clipId);
@@ -2083,20 +2258,64 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
       if (pDrag) {
         if (pDrag.mode === 'resize') {
           const dist = Math.hypot(e.clientX - pDrag.centerX, e.clientY - pDrag.centerY);
-          if (Math.abs(dist - pDrag.startDist) > 1.5) pDrag.moved = true;
+          if (Math.abs(dist - pDrag.startDist) > 1.5) {
+            if (!pDrag.undoPushed) {
+              pDrag.undoPushed = true;
+              setHistory((h) => [...h.slice(-(maxUndoSteps - 1)), projectRef.current.clips]);
+              setFuture([]);
+            }
+            pDrag.moved = true;
+          }
           const ratio = dist / Math.max(12, pDrag.startDist);
           const nextScale = Math.max(0.15, Math.min(4, Number((pDrag.origScale * ratio).toFixed(2))));
           updateClipLive(pDrag.clipId, { scale: nextScale });
+        } else if (pDrag.mode === 'squashX') {
+          const distX = Math.max(6, Math.abs(e.clientX - pDrag.centerX));
+          if (Math.abs(distX - pDrag.startDist) > 1.5) {
+            if (!pDrag.undoPushed) {
+              pDrag.undoPushed = true;
+              setHistory((h) => [...h.slice(-(maxUndoSteps - 1)), projectRef.current.clips]);
+              setFuture([]);
+            }
+            pDrag.moved = true;
+          }
+          const ratio = distX / Math.max(10, pDrag.startDist);
+          const nextScaleX = Math.max(0.1, Math.min(4, Number((pDrag.origScaleX * ratio).toFixed(2))));
+          updateClipLive(pDrag.clipId, { scaleX: nextScaleX });
+        } else if (pDrag.mode === 'squashY') {
+          const distY = Math.max(6, Math.abs(e.clientY - pDrag.centerY));
+          if (Math.abs(distY - pDrag.startDist) > 1.5) {
+            if (!pDrag.undoPushed) {
+              pDrag.undoPushed = true;
+              setHistory((h) => [...h.slice(-(maxUndoSteps - 1)), projectRef.current.clips]);
+              setFuture([]);
+            }
+            pDrag.moved = true;
+          }
+          const ratio = distY / Math.max(10, pDrag.startDist);
+          const nextScaleY = Math.max(0.1, Math.min(4, Number((pDrag.origScaleY * ratio).toFixed(2))));
+          updateClipLive(pDrag.clipId, { scaleY: nextScaleY });
         } else {
           const dx = ((e.clientX - pDrag.startX) / pDrag.rectW) * 100;
           const dy = ((e.clientY - pDrag.startY) / pDrag.rectH) * 100;
-          if (Math.abs(dx) > 0.3 || Math.abs(dy) > 0.3) pDrag.moved = true;
-          let nx = Math.max(-48, Math.min(48, Math.round(pDrag.origPosX + dx)));
-          let ny = Math.max(-48, Math.min(48, Math.round(pDrag.origPosY + dy)));
-          if (e.shiftKey) {
-            if (Math.abs(nx) <= 4) nx = 0;
-            if (Math.abs(ny) <= 4) ny = 0;
+          if (Math.abs(dx) > 0.3 || Math.abs(dy) > 0.3) {
+            if (!pDrag.undoPushed) {
+              pDrag.undoPushed = true;
+              setHistory((h) => [...h.slice(-(maxUndoSteps - 1)), projectRef.current.clips]);
+              setFuture([]);
+            }
+            pDrag.moved = true;
           }
+          let nx = Math.max(-100, Math.min(100, Math.round(pDrag.origPosX + dx)));
+          let ny = Math.max(-100, Math.min(100, Math.round(pDrag.origPosY + dy)));
+          const snapThresh = e.shiftKey ? 5 : 2;
+          const snapX = Math.abs(nx) <= snapThresh;
+          const snapY = Math.abs(ny) <= snapThresh;
+          if (snapX) nx = 0;
+          if (snapY) ny = 0;
+          setSnapGuides((prev) =>
+            prev.x === snapX && prev.y === snapY ? prev : { x: snapX, y: snapY }
+          );
           updateClipLive(pDrag.clipId, { posX: nx, posY: ny });
         }
         return;
@@ -2234,6 +2453,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
       dragStateRef.current = null;
       scrubbingRef.current = false;
       setDragOverTrack(null);
+      setSnapGuides((prev) => (prev.x || prev.y ? { x: false, y: false } : prev));
     };
 
     window.addEventListener('pointermove', onMove);
@@ -3963,18 +4183,66 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                 width={Math.max(320, Math.round(aspectInfo.w * (previewHalfRes ? 0.5 : 1)))}
                 height={Math.max(180, Math.round(aspectInfo.h * (previewHalfRes ? 0.5 : 1)))}
                 onPointerDown={(e) => {
-                  if (!previewDragMode || !selectedClip || selectedClip.kind === 'audio') return;
+                  if (!previewDragMode || e.button !== 0) return;
                   const rect = e.currentTarget.getBoundingClientRect();
+                  const pxPct = ((e.clientX - rect.left) / Math.max(1, rect.width)) * 100;
+                  const pyPct = ((e.clientY - rect.top) / Math.max(1, rect.height)) * 100;
+                  const curProj = projectRef.current;
+                  const ts = curProj.trackSettings ?? DEFAULT_TRACK_SETTINGS;
+                  const curTime = playheadRef.current;
+
+                  // Hit-test visible active clips top-to-bottom so clicking any object grabs it directly
+                  const orderDesc = [...getAllVisualTrackOrder(curProj.extraTracks)].reverse();
+                  let hit: ClipItem | null = null;
+                  for (const tid of orderDesc) {
+                    if (!isTrackAudible(tid, ts) || ts[tid]?.locked) continue;
+                    const candidates = curProj.clips
+                      .filter(
+                        (c) =>
+                          c.track === tid &&
+                          c.kind !== 'audio' &&
+                          curTime >= c.start &&
+                          curTime < c.start + c.duration
+                      )
+                      .sort((a, b) => b.start - a.start);
+                    for (const c of candidates) {
+                      const b = getClipBoundsPct(c, aspectInfo.w, aspectInfo.h);
+                      if (
+                        pxPct >= b.cx - b.halfW &&
+                        pxPct <= b.cx + b.halfW &&
+                        pyPct >= b.cy - b.halfH &&
+                        pyPct <= b.cy + b.halfH
+                      ) {
+                        hit = c;
+                        break;
+                      }
+                    }
+                    if (hit) break;
+                  }
+
+                  const target =
+                    hit ??
+                    (selectedClip &&
+                    selectedClip.kind !== 'audio' &&
+                    !(ts[selectedClip.track]?.locked)
+                      ? selectedClip
+                      : null);
+                  if (!target) return;
+                  if (target.id !== selectedClipId) {
+                    setSelectedClipId(target.id);
+                  }
                   previewDragRef.current = {
-                    clipId: selectedClip.id,
+                    clipId: target.id,
                     mode: 'move',
                     startX: e.clientX,
                     startY: e.clientY,
-                    origPosX: selectedClip.posX,
-                    origPosY: selectedClip.posY,
-                    origScale: selectedClip.scale,
-                    centerX: rect.left + rect.width * (0.5 + selectedClip.posX / 100),
-                    centerY: rect.top + rect.height * (0.5 + selectedClip.posY / 100),
+                    origPosX: target.posX,
+                    origPosY: target.posY,
+                    origScale: target.scale,
+                    origScaleX: target.scaleX ?? 1,
+                    origScaleY: target.scaleY ?? 1,
+                    centerX: rect.left + rect.width * (0.5 + target.posX / 100),
+                    centerY: rect.top + rect.height * (0.5 + target.posY / 100),
                     startDist: 1,
                     rectW: Math.max(1, rect.width),
                     rectH: Math.max(1, rect.height),
@@ -3990,6 +4258,9 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                   );
                   updateClipLive(selectedClip.id, { scale: nextScale });
                 }}
+                onDoubleClick={() => {
+                  setIsPlaying((p) => !p);
+                }}
                 onClick={() => {
                   if (previewDragMode) return;
                   setIsPlaying((p) => !p);
@@ -4003,61 +4274,49 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                   aspectRatio: `${aspectInfo.w} / ${aspectInfo.h}`,
                 }}
               />
+              {snapGuides.x && (
+                <div className="pointer-events-none absolute inset-y-0 left-1/2 z-20 w-[1.5px] -translate-x-1/2 bg-[#22d3ee]/90 shadow-[0_0_6px_rgba(34,211,238,0.85)]" />
+              )}
+              {snapGuides.y && (
+                <div className="pointer-events-none absolute inset-x-0 top-1/2 z-20 h-[1.5px] -translate-y-1/2 bg-[#22d3ee]/90 shadow-[0_0_6px_rgba(34,211,238,0.85)]" />
+              )}
               {previewDragMode && selectedClip && selectedClip.kind !== 'audio' && (() => {
-                const cx = 50 + selectedClip.posX;
-                const cy = 50 + selectedClip.posY;
-                const scale = Math.max(0.15, selectedClip.scale);
-                let baseW = 96;
-                let baseH = 96;
-                if (selectedClip.kind === 'text') {
-                  const txt = selectedClip.text || 'Texto';
-                  const lines = txt.split('\n');
-                  const maxLen = Math.max(4, ...lines.map((l) => l.length));
-                  const fs = selectedClip.fontSize ?? 48;
-                  baseW = Math.min(92, Math.max(18, (maxLen * fs * 0.62) / aspectInfo.w * 100 + 8));
-                  baseH = Math.min(82, Math.max(12, (lines.length * fs * 1.4) / aspectInfo.h * 100 + 6));
-                } else if (selectedClip.kind === 'sticker') {
-                  if (selectedClip.stickerKind === 'shape-line') {
-                    baseW = 46;
-                    baseH = 12;
-                  } else if (
-                    selectedClip.stickerKind === 'shape-rect' ||
-                    selectedClip.stickerKind === 'shape-rounded' ||
-                    selectedClip.stickerKind === 'shape-ellipse'
-                  ) {
-                    baseW = 44;
-                    baseH = 29;
-                  } else if (isGeometricShapeKind(selectedClip.stickerKind)) {
-                    baseW = 34;
-                    baseH = 34;
-                  } else {
-                    baseW = 36;
-                    baseH = 28;
-                  }
-                }
-                const halfW = (baseW * scale) / 2;
-                const halfH = (baseH * scale) / 2;
+                const { cx, cy, halfW, halfH } = getClipBoundsPct(
+                  selectedClip,
+                  aspectInfo.w,
+                  aspectInfo.h
+                );
                 const leftPct = Math.max(1.5, Math.min(92, cx - halfW));
                 const rightPct = Math.max(1.5, Math.min(92, 100 - (cx + halfW)));
                 const topPct = Math.max(1.5, Math.min(92, cy - halfH));
                 const bottomPct = Math.max(1.5, Math.min(92, 100 - (cy + halfH)));
 
-                const startCornerResize = (e: React.PointerEvent) => {
+                const startTransformHandle = (
+                  mode: 'resize' | 'squashX' | 'squashY',
+                  e: React.PointerEvent
+                ) => {
                   e.stopPropagation();
                   const canvasEl = canvasRef.current;
                   if (!canvasEl) return;
                   const rect = canvasEl.getBoundingClientRect();
                   const centerX = rect.left + rect.width * (0.5 + selectedClip.posX / 100);
                   const centerY = rect.top + rect.height * (0.5 + selectedClip.posY / 100);
-                  const startDist = Math.max(16, Math.hypot(e.clientX - centerX, e.clientY - centerY));
+                  const startDist =
+                    mode === 'squashX'
+                      ? Math.max(10, Math.abs(e.clientX - centerX))
+                      : mode === 'squashY'
+                        ? Math.max(10, Math.abs(e.clientY - centerY))
+                        : Math.max(16, Math.hypot(e.clientX - centerX, e.clientY - centerY));
                   previewDragRef.current = {
                     clipId: selectedClip.id,
-                    mode: 'resize',
+                    mode,
                     startX: e.clientX,
                     startY: e.clientY,
                     origPosX: selectedClip.posX,
                     origPosY: selectedClip.posY,
                     origScale: selectedClip.scale,
+                    origScaleX: selectedClip.scaleX ?? 1,
+                    origScaleY: selectedClip.scaleY ?? 1,
                     centerX,
                     centerY,
                     startDist,
@@ -4078,30 +4337,61 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                       }}
                       className="pointer-events-none absolute rounded border border-dashed border-[#a78bfa] shadow-[0_0_0_1px_rgba(0,0,0,0.45)]"
                     >
+                      {/* Corner proportional resize handles */}
                       <div
-                        onPointerDown={startCornerResize}
-                        title="Arrastar para ajustar tamanho"
+                        onPointerDown={(e) => startTransformHandle('resize', e)}
+                        title="Arrastar para ajustar tamanho proporcional"
                         className="pointer-events-auto absolute -left-1.5 -top-1.5 h-3 w-3 cursor-nwse-resize rounded-sm border border-[#7c5cff] bg-white shadow"
                       />
                       <div
-                        onPointerDown={startCornerResize}
-                        title="Arrastar para ajustar tamanho"
+                        onPointerDown={(e) => startTransformHandle('resize', e)}
+                        title="Arrastar para ajustar tamanho proporcional"
                         className="pointer-events-auto absolute -right-1.5 -top-1.5 h-3 w-3 cursor-nesw-resize rounded-sm border border-[#7c5cff] bg-white shadow"
                       />
                       <div
-                        onPointerDown={startCornerResize}
-                        title="Arrastar para ajustar tamanho"
+                        onPointerDown={(e) => startTransformHandle('resize', e)}
+                        title="Arrastar para ajustar tamanho proporcional"
                         className="pointer-events-auto absolute -bottom-1.5 -left-1.5 h-3 w-3 cursor-nesw-resize rounded-sm border border-[#7c5cff] bg-white shadow"
                       />
                       <div
-                        onPointerDown={startCornerResize}
-                        title="Arrastar para ajustar tamanho"
+                        onPointerDown={(e) => startTransformHandle('resize', e)}
+                        title="Arrastar para ajustar tamanho proporcional"
                         className="pointer-events-auto absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-sm border border-[#7c5cff] bg-white shadow"
                       />
+                      {/* Edge squash / stretch handles */}
+                      <div
+                        onPointerDown={(e) => startTransformHandle('squashY', e)}
+                        title="Amassar / esticar verticalmente (Altura Y)"
+                        className="pointer-events-auto absolute -top-1.5 left-1/2 h-2 w-7 -translate-x-1/2 cursor-ns-resize rounded-full border border-[#7c5cff] bg-[#c4b5fd] shadow"
+                      />
+                      <div
+                        onPointerDown={(e) => startTransformHandle('squashY', e)}
+                        title="Amassar / esticar verticalmente (Altura Y)"
+                        className="pointer-events-auto absolute -bottom-1.5 left-1/2 h-2 w-7 -translate-x-1/2 cursor-ns-resize rounded-full border border-[#7c5cff] bg-[#c4b5fd] shadow"
+                      />
+                      <div
+                        onPointerDown={(e) => startTransformHandle('squashX', e)}
+                        title="Amassar / esticar horizontalmente (Largura X)"
+                        className="pointer-events-auto absolute -left-1.5 top-1/2 h-7 w-2 -translate-y-1/2 cursor-ew-resize rounded-full border border-[#7c5cff] bg-[#c4b5fd] shadow"
+                      />
+                      <div
+                        onPointerDown={(e) => startTransformHandle('squashX', e)}
+                        title="Amassar / esticar horizontalmente (Largura X)"
+                        className="pointer-events-auto absolute -right-1.5 top-1/2 h-7 w-2 -translate-y-1/2 cursor-ew-resize rounded-full border border-[#7c5cff] bg-[#c4b5fd] shadow"
+                      />
+                      <div className="pointer-events-none absolute left-1/2 top-1/2 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#7c5cff] bg-white/90" />
                     </div>
-                    <div className="pointer-events-none absolute top-2 left-2 rounded bg-[#7c5cff]/95 px-2 py-0.5 font-mono text-[10px] font-semibold text-white shadow">
-                      Mover / Tamanho · X{selectedClip.posX}% Y{selectedClip.posY}% ·{' '}
-                      {Math.round(selectedClip.scale * 100)}%
+                    <div className="pointer-events-none absolute top-2 left-2 rounded bg-[#7c5cff]/90 px-2 py-0.5 font-mono text-[10px] font-semibold text-white shadow">
+                      X {selectedClip.posX}% · Y {selectedClip.posY}% · {Math.round(selectedClip.scale * 100)}%
+                      {((selectedClip.scaleX ?? 1) !== 1 || (selectedClip.scaleY ?? 1) !== 1) && (
+                        <span>
+                          {' '}· L{Math.round((selectedClip.scaleX ?? 1) * 100)}%×A
+                          {Math.round((selectedClip.scaleY ?? 1) * 100)}%
+                        </span>
+                      )}
+                      <span className="ml-2 font-sans font-normal text-white/80">
+                        Arraste para mover · Duplo clique: Play
+                      </span>
                     </div>
                   </>
                 );
@@ -4249,7 +4539,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
               <button
                 type="button"
                 onClick={() => setPreviewDragMode((v) => !v)}
-                title="Arrastar e redimensionar objeto pelas alças na prévia (Shift alinha ao centro · Scroll ajusta tamanho)"
+                title="Arrastar posição e redimensionar objetos com o mouse direto no vídeo (Duplo clique dá play/pause)"
                 className={`flex items-center gap-1 rounded px-1.5 py-1 text-[10px] font-medium transition-colors ${
                   previewDragMode
                     ? 'bg-[#7c5cff] text-white'
@@ -4257,7 +4547,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                 }`}
               >
                 <Move className="h-3.5 w-3.5" />
-                <span className="hidden lg:inline">Tamanho</span>
+                <span className="hidden lg:inline">Mover</span>
               </button>
               <button
                 type="button"
@@ -4726,34 +5016,133 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                               </span>
                             </button>
                           </div>
-                          <label className="flex flex-col gap-1">
-                            <div className="flex justify-between text-[11px] text-[#9ea3b5]">
+                          <div className="flex flex-col gap-1.5">
+                            <div className="flex items-center justify-between text-[11px] text-[#9ea3b5]">
                               <span>Posição X</span>
-                              <span className="tabular-nums">{selectedClip.posX}%</span>
+                              <div className="flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  min={-100}
+                                  max={100}
+                                  value={selectedClip.posX}
+                                  onChange={(e) => {
+                                    const v = Number(e.target.value);
+                                    if (!Number.isFinite(v)) return;
+                                    updateClipLive(selectedClip.id, {
+                                      posX: Math.max(-100, Math.min(100, Math.round(v))),
+                                    });
+                                  }}
+                                  className="h-5 w-12 rounded border border-[#323544] bg-[#101118] px-1 text-right font-mono text-[10px] tabular-nums text-white"
+                                />
+                                <span className="text-[10px] text-[#8e92a6]">%</span>
+                              </div>
                             </div>
                             <input
                               type="range"
-                              min={-45}
-                              max={45}
+                              min={-100}
+                              max={100}
                               value={selectedClip.posX}
                               onChange={(e) => updateClipLive(selectedClip.id, { posX: Number(e.target.value) })}
                               className="accent-[#7c5cff]"
                             />
-                          </label>
-                          <label className="flex flex-col gap-1">
-                            <div className="flex justify-between text-[11px] text-[#9ea3b5]">
+                          </div>
+                          <div className="flex flex-col gap-1.5">
+                            <div className="flex items-center justify-between text-[11px] text-[#9ea3b5]">
                               <span>Posição Y</span>
-                              <span className="tabular-nums">{selectedClip.posY}%</span>
+                              <div className="flex items-center gap-1">
+                                <input
+                                  type="number"
+                                  min={-100}
+                                  max={100}
+                                  value={selectedClip.posY}
+                                  onChange={(e) => {
+                                    const v = Number(e.target.value);
+                                    if (!Number.isFinite(v)) return;
+                                    updateClipLive(selectedClip.id, {
+                                      posY: Math.max(-100, Math.min(100, Math.round(v))),
+                                    });
+                                  }}
+                                  className="h-5 w-12 rounded border border-[#323544] bg-[#101118] px-1 text-right font-mono text-[10px] tabular-nums text-white"
+                                />
+                                <span className="text-[10px] text-[#8e92a6]">%</span>
+                              </div>
                             </div>
                             <input
                               type="range"
-                              min={-45}
-                              max={45}
+                              min={-100}
+                              max={100}
                               value={selectedClip.posY}
                               onChange={(e) => updateClipLive(selectedClip.id, { posY: Number(e.target.value) })}
                               className="accent-[#7c5cff]"
                             />
-                          </label>
+                            <button
+                              type="button"
+                              onClick={() => updateClipLive(selectedClip.id, { posX: 0, posY: 0 })}
+                              className="rounded border border-[#2f313f] bg-[#181922] py-1 text-[10px] font-medium text-[#c4b5fd] transition-colors hover:border-[#7c5cff] hover:text-white"
+                            >
+                              Centralizar (X 0% · Y 0%)
+                            </button>
+                          </div>
+
+                          <div className="flex flex-col gap-1.5 rounded-md border border-[#2f313f] bg-[#16171f] p-2">
+                            <div className="flex items-center justify-between text-[11px] font-medium text-[#e6e8f0]">
+                              <span>Amassar / Esticar</span>
+                              <button
+                                type="button"
+                                onClick={() => updateClipLive(selectedClip.id, { scaleX: 1, scaleY: 1 })}
+                                className="rounded px-1.5 py-0.5 text-[9px] text-[#9ea3b5] hover:bg-[#252734] hover:text-white"
+                              >
+                                Normal (100%)
+                              </button>
+                            </div>
+                            <label className="flex flex-col gap-0.5">
+                              <div className="flex justify-between text-[10px] text-[#9ea3b5]">
+                                <span>Largura (X)</span>
+                                <span className="font-mono tabular-nums">
+                                  {Math.round((selectedClip.scaleX ?? 1) * 100)}%
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0.1}
+                                max={4}
+                                step={0.05}
+                                value={selectedClip.scaleX ?? 1}
+                                onChange={(e) =>
+                                  updateClipLive(selectedClip.id, { scaleX: Number(e.target.value) })
+                                }
+                                className="accent-[#38bdf8]"
+                              />
+                            </label>
+                            <label className="flex flex-col gap-0.5">
+                              <div className="flex justify-between text-[10px] text-[#9ea3b5]">
+                                <span>Altura (Y)</span>
+                                <span className="font-mono tabular-nums">
+                                  {Math.round((selectedClip.scaleY ?? 1) * 100)}%
+                                </span>
+                              </div>
+                              <input
+                                type="range"
+                                min={0.1}
+                                max={4}
+                                step={0.05}
+                                value={selectedClip.scaleY ?? 1}
+                                onChange={(e) =>
+                                  updateClipLive(selectedClip.id, { scaleY: Number(e.target.value) })
+                                }
+                                className="accent-[#38bdf8]"
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => handleSquashToUpperLayers(selectedClip.id)}
+                              title="Comprime e ajusta automaticamente este objeto no espaço livre deixado pelas camadas acima"
+                              className="mt-0.5 flex items-center justify-center gap-1.5 rounded border border-[#7c5cff]/50 bg-[#231f3b] py-1.5 text-[10px] font-semibold text-[#ddd6fe] transition-colors hover:bg-[#312954] hover:text-white"
+                            >
+                              <Minimize2 className="h-3 w-3" />
+                              <span>Amassar às camadas acima</span>
+                            </button>
+                          </div>
                           <label className="flex flex-col gap-1">
                             <div className="flex justify-between text-[11px] text-[#9ea3b5]">
                               <span>Opacidade</span>
@@ -6040,6 +6429,19 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
               <Snowflake className="h-3 w-3 text-[#22d3ee]" />
               <span>Congelar quadro (3s)</span>
             </button>
+            {mc.kind !== 'audio' && (
+              <button
+                type="button"
+                onClick={() => {
+                  handleSquashToUpperLayers(mc.id);
+                  setClipMenu(null);
+                }}
+                className="flex items-center gap-2 px-3 py-1.5 text-left hover:bg-[#2a2d3d]"
+              >
+                <Minimize2 className="h-3 w-3 text-[#a78bfa]" />
+                <span>Amassar às camadas acima</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
