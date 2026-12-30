@@ -1,14 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  ArrowLeftToLine,
   Camera,
+  Captions,
   ChevronLeft,
+  ChevronRight,
   Clapperboard,
+  ClipboardPaste,
   Copy,
   Diamond,
   Download,
+  FileJson,
   Film,
   Flag,
+  FolderOpen,
   FolderPlus,
+  Grid3x3,
+  Keyboard,
   Layers,
   LayoutTemplate,
   Link2,
@@ -31,6 +42,7 @@ import {
   SkipBack,
   SkipForward,
   SlidersHorizontal,
+  Snowflake,
   Sparkles,
   Square,
   Trash2,
@@ -51,6 +63,13 @@ import {
   type ExportResult,
 } from '../lib/alphaPlayerV1/exporter';
 import { renderFrameToCanvas } from '../lib/alphaPlayerV1/renderer';
+import {
+  buildSubtitleClipsFromCues,
+  buildSubtitleClipsFromLines,
+  exportClipsToSrt,
+  parseSubtitleFile,
+  validateImportedProject,
+} from '../lib/alphaPlayerV1/subtitles';
 import {
   createDefaultProject,
   loadSavedProject,
@@ -110,6 +129,7 @@ import {
   VegasFxPanel,
   VegasKeyframesPanel,
   VegasRenderModal,
+  VegasShortcutsModal,
   VegasVuMeter,
 } from './VegasInspectorPanels';
 
@@ -151,6 +171,7 @@ type LeftTab =
   | 'record'
   | 'templates'
   | 'text'
+  | 'subtitles'
   | 'transitions'
   | 'filters'
   | 'music'
@@ -161,6 +182,7 @@ const LEFT_NAV: Array<{ id: LeftTab; label: string; icon: React.ReactNode }> = [
   { id: 'record', label: 'Gravar', icon: <Camera className="h-4 w-4" /> },
   { id: 'templates', label: 'Modelos', icon: <LayoutTemplate className="h-4 w-4" /> },
   { id: 'text', label: 'Texto', icon: <Type className="h-4 w-4" /> },
+  { id: 'subtitles', label: 'Legendas', icon: <Captions className="h-4 w-4" /> },
   { id: 'transitions', label: 'Transições', icon: <Wand2 className="h-4 w-4" /> },
   { id: 'filters', label: 'Filtros', icon: <Sparkles className="h-4 w-4" /> },
   { id: 'music', label: 'Música', icon: <Music className="h-4 w-4" /> },
@@ -244,9 +266,22 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
   const [recordError, setRecordError] = useState<string | null>(null);
   const [recordSeconds, setRecordSeconds] = useState(0);
 
+  // Studio enhancement state (guides, subtitles, clipboard & context menu)
+  const [showGuides, setShowGuides] = useState<'none' | 'thirds' | 'safe'>('none');
+  const [batchSubText, setBatchSubText] = useState('');
+  const [batchSubDuration, setBatchSubDuration] = useState(2.5);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [clipMenu, setClipMenu] = useState<{ clipId: string; x: number; y: number } | null>(null);
+  const [hasClipClipboard, setHasClipClipboard] = useState(false);
+  const [hasStyleClipboard, setHasStyleClipboard] = useState(false);
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const timelineScrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const subtitleFileInputRef = useRef<HTMLInputElement | null>(null);
+  const projectJsonInputRef = useRef<HTMLInputElement | null>(null);
+  const clipClipboardRef = useRef<ClipItem | null>(null);
+  const styleClipboardRef = useRef<Partial<ClipItem> | null>(null);
   const audioEngineRef = useRef<AlphaPlayerAudioEngine | null>(null);
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const videoCacheRef = useRef<Map<string, HTMLVideoElement>>(new Map());
@@ -596,6 +631,239 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
     [onDirtyChange]
   );
 
+  const handleUpdateMarkerLabel = useCallback(
+    (id: string, label: string) => {
+      setProject((prev) => ({
+        ...prev,
+        markers: (prev.markers ?? []).map((m) => (m.id === id ? { ...m, label } : m)),
+      }));
+      onDirtyChange?.(true);
+    },
+    [onDirtyChange]
+  );
+
+  const handleJumpMarker = useCallback(
+    (dir: -1 | 1) => {
+      const list = [...(projectRef.current.markers ?? [])].sort((a, b) => a.time - b.time);
+      if (list.length === 0) {
+        notifyStatus('Nenhum marcador na linha do tempo');
+        return;
+      }
+      const cur = playheadRef.current;
+      const target =
+        dir > 0
+          ? list.find((m) => m.time > cur + 0.08) ?? list[0]
+          : [...list].reverse().find((m) => m.time < cur - 0.08) ?? list[list.length - 1];
+      setIsPlaying(false);
+      setPlayhead(target.time);
+      notifyStatus(`Marcador: ${target.label}`);
+    },
+    [notifyStatus]
+  );
+
+  const handlePackTrackClips = useCallback(
+    (trackOverride?: TrackId) => {
+      const sel = projectRef.current.clips.find((c) => c.id === selectedClipId);
+      const targetTrack: TrackId = trackOverride ?? sel?.track ?? 'video';
+      const trackClips = projectRef.current.clips.filter((c) => c.track === targetTrack);
+      if (trackClips.length === 0) {
+        notifyStatus('Trilha vazia — nada para compactar');
+        return;
+      }
+      let cursor = 0;
+      const movedMap = new Map<string, number>();
+      [...trackClips]
+        .sort((a, b) => a.start - b.start)
+        .forEach((clip) => {
+          movedMap.set(clip.id, Number(cursor.toFixed(2)));
+          cursor += clip.duration;
+        });
+      const changed = trackClips.some(
+        (c) => Math.abs((movedMap.get(c.id) ?? c.start) - c.start) > 0.01
+      );
+      if (!changed) {
+        notifyStatus('Sem lacunas nesta trilha');
+        return;
+      }
+      commitClips((prev) =>
+        prev.map((c) => (movedMap.has(c.id) ? { ...c, start: movedMap.get(c.id)! } : c))
+      );
+      const label = TRACK_META.find((t) => t.id === targetTrack)?.label ?? targetTrack;
+      notifyStatus(`Lacunas fechadas na trilha ${label}`);
+    },
+    [commitClips, notifyStatus, selectedClipId]
+  );
+
+  const handleSnapshotPng = useCallback(
+    (addToMedia = false) => {
+      const canvas = canvasRef.current;
+      if (!canvas) {
+        notifyStatus('Canvas de prévia indisponível');
+        return;
+      }
+      const secTag = `${Math.floor(playheadRef.current)}s`;
+      const filename = sanitizeVideoFileName(`${projectRef.current.name || 'quadro'}_${secTag}`, 'png');
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            notifyStatus('Falha ao capturar quadro');
+            return;
+          }
+          const url = URL.createObjectURL(blob);
+          if (addToMedia) {
+            const id = uid('snap');
+            const img = new Image();
+            img.src = url;
+            imageCacheRef.current.set(id, img);
+            setAssets((prev) => [
+              {
+                id,
+                name: filename,
+                kind: 'image',
+                duration: 5,
+                url,
+                width: canvas.width,
+                height: canvas.height,
+                color: '#0ea5e9',
+              },
+              ...prev,
+            ]);
+            notifyStatus(`Quadro salvo na Mídia: ${filename}`);
+            return;
+          }
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = filename;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+          notifyStatus(`Snapshot exportado: ${filename}`);
+        },
+        'image/png'
+      );
+    },
+    [notifyStatus]
+  );
+
+  const handleImportSubtitleFile = useCallback(
+    async (file: File | null) => {
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const cues = parseSubtitleFile(text);
+        if (cues.length === 0) {
+          notifyStatus('Nenhuma legenda válida encontrada (.srt / .vtt)');
+          return;
+        }
+        const newClips = buildSubtitleClipsFromCues(cues);
+        commitClips((prev) => [...prev, ...newClips]);
+        setSelectedClipId(newClips[0]?.id ?? null);
+        notifyStatus(`${newClips.length} legendas importadas de ${file.name}`);
+      } catch {
+        notifyStatus('Erro ao ler arquivo de legenda');
+      }
+    },
+    [commitClips, notifyStatus]
+  );
+
+  const handleExportSrt = useCallback(() => {
+    const srt = exportClipsToSrt(projectRef.current.clips);
+    if (!srt.trim()) {
+      notifyStatus('Nenhum clipe de texto/legenda para exportar');
+      return;
+    }
+    const filename = sanitizeVideoFileName(projectRef.current.name || 'legendas', 'srt');
+    const blob = new Blob([srt], { type: 'application/x-subrip;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    notifyStatus(`Legendas exportadas: ${filename}`);
+  }, [notifyStatus]);
+
+  const handleAddQuickSubtitle = useCallback(() => {
+    const start = Number(playheadRef.current.toFixed(2));
+    const cues = buildSubtitleClipsFromCues([
+      {
+        start,
+        end: start + Math.max(0.8, batchSubDuration || 2.5),
+        text: 'Nova legenda',
+      },
+    ]);
+    commitClips((prev) => [...prev, ...cues]);
+    setSelectedClipId(cues[0]?.id ?? null);
+    setInspectorTab('edit');
+    setInspectorOpen(true);
+    notifyStatus('Legenda adicionada na agulha');
+  }, [batchSubDuration, commitClips, notifyStatus]);
+
+  const handleGenerateBatchSubtitles = useCallback(() => {
+    const newClips = buildSubtitleClipsFromLines(
+      batchSubText,
+      playheadRef.current,
+      batchSubDuration,
+      0.15
+    );
+    if (newClips.length === 0) {
+      notifyStatus('Digite pelo menos uma linha de legenda');
+      return;
+    }
+    commitClips((prev) => [...prev, ...newClips]);
+    setSelectedClipId(newClips[0]?.id ?? null);
+    setBatchSubText('');
+    notifyStatus(`${newClips.length} legendas adicionadas na linha do tempo`);
+  }, [batchSubDuration, batchSubText, commitClips, notifyStatus]);
+
+  const handleExportProjectJson = useCallback(() => {
+    const filename = sanitizeVideoFileName(projectRef.current.name || 'projeto', 'alpha.json');
+    const blob = new Blob([JSON.stringify(projectRef.current, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    notifyStatus(`Backup exportado: ${filename}`);
+  }, [notifyStatus]);
+
+  const handleImportProjectJson = useCallback(
+    async (file: File | null) => {
+      if (!file) return;
+      try {
+        const raw = JSON.parse(await file.text()) as unknown;
+        const parsed = validateImportedProject(raw);
+        if (!parsed) {
+          notifyStatus('Arquivo JSON de projeto inválido');
+          return;
+        }
+        setProject(parsed);
+        projectRef.current = parsed;
+        setHistory([]);
+        historyRef.current = [];
+        setFuture([]);
+        futureRef.current = [];
+        setPlayhead(0);
+        setIsPlaying(false);
+        setSelectedClipId(parsed.clips[0]?.id ?? null);
+        saveProject(parsed);
+        onDirtyChange?.(false);
+        notifyStatus(`Projeto carregado: ${parsed.name}`);
+      } catch {
+        notifyStatus('Erro ao importar arquivo JSON');
+      }
+    },
+    [notifyStatus, onDirtyChange]
+  );
+
   const handleSetLoopIn = useCallback(() => {
     const t = Number(playheadRef.current.toFixed(2));
     setProject((prev) => ({
@@ -751,6 +1019,419 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
     setSelectedClipId(null);
     notifyStatus(rippleEnabled ? 'Clipe removido (Ripple)' : 'Clipe removido');
   }, [commitClips, notifyStatus, rippleEnabled, selectedClipId]);
+
+  const handleCopyClip = useCallback(
+    (clipId?: string) => {
+      const targetId = clipId ?? selectedClipId;
+      const target = projectRef.current.clips.find((c) => c.id === targetId);
+      if (!target) {
+        notifyStatus('Selecione um clipe para copiar');
+        return;
+      }
+      clipClipboardRef.current = {
+        ...target,
+        adjustments: { ...target.adjustments },
+        vegasFx: target.vegasFx
+          ? {
+              ...target.vegasFx,
+              chromaKey: { ...target.vegasFx.chromaKey },
+            }
+          : undefined,
+        audioFx: target.audioFx ? { ...target.audioFx } : undefined,
+        keyframes: target.keyframes?.map((k) => ({ ...k })),
+      };
+      setHasClipClipboard(true);
+      notifyStatus(`Copiado: ${target.name}`);
+    },
+    [notifyStatus, selectedClipId]
+  );
+
+  const handleCutClip = useCallback(
+    (clipId?: string) => {
+      const targetId = clipId ?? selectedClipId;
+      const target = projectRef.current.clips.find((c) => c.id === targetId);
+      if (!target) return;
+      const ts = projectRef.current.trackSettings ?? DEFAULT_TRACK_SETTINGS;
+      if (ts[target.track].locked) {
+        notifyStatus('Esta trilha está bloqueada');
+        return;
+      }
+      handleCopyClip(target.id);
+      commitClips((prev) => {
+        const filtered = prev.filter((c) => c.id !== target.id);
+        if (rippleEnabled) {
+          return filtered.map((c) =>
+            c.track === target.track && c.start >= target.start + target.duration - 0.05
+              ? { ...c, start: Math.max(0, Number((c.start - target.duration).toFixed(2))) }
+              : c
+          );
+        }
+        return filtered;
+      });
+      setSelectedClipId(null);
+      notifyStatus(`Recortado: ${target.name}`);
+    },
+    [commitClips, handleCopyClip, notifyStatus, rippleEnabled, selectedClipId]
+  );
+
+  const handlePasteClipAtPlayhead = useCallback(() => {
+    const source = clipClipboardRef.current;
+    if (!source) {
+      notifyStatus('Área de transferência vazia');
+      return;
+    }
+    const ts = projectRef.current.trackSettings ?? DEFAULT_TRACK_SETTINGS;
+    if (ts[source.track].locked) {
+      notifyStatus('A trilha de destino está bloqueada');
+      return;
+    }
+    const newId = uid('clip');
+    const pasted: ClipItem = {
+      ...source,
+      id: newId,
+      start: Number(Math.max(0, playheadRef.current).toFixed(2)),
+      adjustments: { ...source.adjustments },
+      vegasFx: source.vegasFx
+        ? { ...source.vegasFx, chromaKey: { ...source.vegasFx.chromaKey } }
+        : undefined,
+      audioFx: source.audioFx ? { ...source.audioFx } : undefined,
+      keyframes: source.keyframes?.map((k) => ({ ...k, id: uid('kf') })),
+    };
+    commitClips((prev) => [...prev, pasted]);
+    setSelectedClipId(newId);
+    notifyStatus(`Colado na agulha: ${source.name}`);
+  }, [commitClips, notifyStatus]);
+
+  const handleCopyAttributes = useCallback(
+    (clipId?: string) => {
+      const targetId = clipId ?? selectedClipId;
+      const target = projectRef.current.clips.find((c) => c.id === targetId);
+      if (!target) {
+        notifyStatus('Selecione um clipe para copiar atributos');
+        return;
+      }
+      styleClipboardRef.current = {
+        filter: target.filter,
+        adjustments: { ...target.adjustments },
+        vegasFx: target.vegasFx
+          ? { ...target.vegasFx, chromaKey: { ...target.vegasFx.chromaKey } }
+          : undefined,
+        audioFx: target.audioFx ? { ...target.audioFx } : undefined,
+        scale: target.scale,
+        posX: target.posX,
+        posY: target.posY,
+        rotation: target.rotation,
+        flipH: target.flipH,
+        flipV: target.flipV,
+        opacity: target.opacity,
+        fadeIn: target.fadeIn,
+        fadeOut: target.fadeOut,
+        fadeCurve: target.fadeCurve,
+        transitionIn: target.transitionIn,
+        fontSize: target.fontSize,
+        textColor: target.textColor,
+        bgColor: target.bgColor,
+        textStyle: target.textStyle,
+        textAlign: target.textAlign,
+        textAnim: target.textAnim,
+      };
+      setHasStyleClipboard(true);
+      notifyStatus('Atributos copiados (Ctrl+Shift+V para colar)');
+    },
+    [notifyStatus, selectedClipId]
+  );
+
+  const handlePasteAttributes = useCallback(
+    (clipId?: string) => {
+      const attrs = styleClipboardRef.current;
+      if (!attrs) {
+        notifyStatus('Nenhum atributo copiado ainda');
+        return;
+      }
+      const targetId = clipId ?? selectedClipId;
+      const target = projectRef.current.clips.find((c) => c.id === targetId);
+      if (!target) {
+        notifyStatus('Selecione um clipe para colar atributos');
+        return;
+      }
+      commitClips((prev) =>
+        prev.map((c) => {
+          if (c.id !== target.id) return c;
+          const next: ClipItem = {
+            ...c,
+            filter: attrs.filter ?? c.filter,
+            adjustments: attrs.adjustments ? { ...attrs.adjustments } : c.adjustments,
+            vegasFx: attrs.vegasFx
+              ? { ...attrs.vegasFx, chromaKey: { ...attrs.vegasFx.chromaKey } }
+              : c.vegasFx,
+            audioFx: attrs.audioFx ? { ...attrs.audioFx } : c.audioFx,
+            fadeIn: attrs.fadeIn ?? c.fadeIn,
+            fadeOut: attrs.fadeOut ?? c.fadeOut,
+            fadeCurve: attrs.fadeCurve ?? c.fadeCurve,
+            transitionIn: attrs.transitionIn ?? c.transitionIn,
+          };
+          if (c.kind !== 'audio') {
+            next.scale = attrs.scale ?? c.scale;
+            next.posX = attrs.posX ?? c.posX;
+            next.posY = attrs.posY ?? c.posY;
+            next.rotation = attrs.rotation ?? c.rotation;
+            next.flipH = attrs.flipH ?? c.flipH;
+            next.flipV = attrs.flipV ?? c.flipV;
+            next.opacity = attrs.opacity ?? c.opacity;
+          }
+          if (c.kind === 'text') {
+            next.fontSize = attrs.fontSize ?? c.fontSize;
+            next.textColor = attrs.textColor ?? c.textColor;
+            next.bgColor = attrs.bgColor ?? c.bgColor;
+            next.textStyle = attrs.textStyle ?? c.textStyle;
+            next.textAlign = attrs.textAlign ?? c.textAlign;
+            next.textAnim = attrs.textAnim ?? c.textAnim;
+          }
+          return next;
+        })
+      );
+      notifyStatus(`Atributos colados em ${target.name}`);
+    },
+    [commitClips, notifyStatus, selectedClipId]
+  );
+
+  const handleFreezeFrame = useCallback(
+    (durationSec = 3) => {
+      const canvas = canvasRef.current;
+      if (!canvas) {
+        notifyStatus('Canvas indisponível para congelar quadro');
+        return;
+      }
+      const freezeAt = Number(Math.max(0, playheadRef.current).toFixed(2));
+      const dur = Math.max(0.5, durationSec);
+      canvas.toBlob(
+        (blob) => {
+          if (!blob) {
+            notifyStatus('Falha ao gerar quadro congelado');
+            return;
+          }
+          const url = URL.createObjectURL(blob);
+          const id = uid('frz');
+          const img = new Image();
+          img.src = url;
+          imageCacheRef.current.set(id, img);
+          const label = `Quadro congelado (${formatTimecode(freezeAt)})`;
+          setAssets((prev) => [
+            {
+              id,
+              name: label,
+              kind: 'image',
+              duration: dur,
+              url,
+              width: canvas.width,
+              height: canvas.height,
+              color: '#06b6d4',
+            },
+            ...prev,
+          ]);
+          const freezeClip: ClipItem = {
+            ...makeBaseClip({
+              id: uid('clip'),
+              track: 'video',
+              name: label,
+              kind: 'image',
+              start: freezeAt,
+              duration: dur,
+              assetId: id,
+              sourceUrl: url,
+              color: '#0891b2',
+            }),
+          };
+          commitClips((prev) => {
+            const out: ClipItem[] = [];
+            const activeTarget = prev.find(
+              (c) =>
+                c.track === 'video' &&
+                freezeAt > c.start + 0.15 &&
+                freezeAt < c.start + c.duration - 0.15
+            );
+            for (const c of prev) {
+              if (activeTarget && c.id === activeTarget.id) {
+                const leftDur = Number((freezeAt - c.start).toFixed(2));
+                const rightDur = Number((c.duration - leftDur).toFixed(2));
+                out.push({ ...c, duration: leftDur, fadeOut: 0 });
+                out.push(freezeClip);
+                out.push({
+                  ...c,
+                  id: uid('clip'),
+                  start: Number((freezeAt + dur).toFixed(2)),
+                  duration: rightDur,
+                  trimStart: c.trimStart + leftDur * c.speed,
+                  fadeIn: 0,
+                  transitionIn: 'none',
+                });
+              } else if (c.track === 'video' && c.start >= freezeAt - 0.05 && (activeTarget || rippleEnabled)) {
+                out.push({ ...c, start: Number((c.start + dur).toFixed(2)) });
+              } else {
+                out.push(c);
+              }
+            }
+            if (!activeTarget) {
+              out.push(freezeClip);
+            }
+            return out;
+          });
+          setSelectedClipId(freezeClip.id);
+          notifyStatus(`Quadro congelado por ${dur}s na agulha`);
+        },
+        'image/png'
+      );
+    },
+    [commitClips, notifyStatus, rippleEnabled]
+  );
+
+  const handleMoveClipToTrack = useCallback(
+    (clipId: string, track: TrackId) => {
+      const ts = projectRef.current.trackSettings ?? DEFAULT_TRACK_SETTINGS;
+      if (ts[track].locked) {
+        notifyStatus('A trilha de destino está bloqueada');
+        return;
+      }
+      commitClips((prev) => prev.map((c) => (c.id === clipId ? { ...c, track } : c)));
+      const label = TRACK_META.find((t) => t.id === track)?.label ?? track;
+      notifyStatus(`Clipe movido para trilha ${label}`);
+    },
+    [commitClips, notifyStatus]
+  );
+
+  const handleSetLoopToClip = useCallback(
+    (clipId: string) => {
+      const target = projectRef.current.clips.find((c) => c.id === clipId);
+      if (!target) return;
+      setProject((p) => ({
+        ...p,
+        loopStart: Number(target.start.toFixed(2)),
+        loopEnd: Number((target.start + target.duration).toFixed(2)),
+      }));
+      setLoopEnabled(true);
+      onDirtyChange?.(true);
+      notifyStatus(`Loop ajustado para: ${target.name}`);
+    },
+    [notifyStatus, onDirtyChange]
+  );
+
+  const handleApplyColorToAll = useCallback(() => {
+    const sel = projectRef.current.clips.find((c) => c.id === selectedClipId);
+    if (!sel) return;
+    const targets = projectRef.current.clips.filter(
+      (c) => c.kind === 'video' || c.kind === 'image' || c.kind === 'scene' || c.kind === 'sticker'
+    );
+    if (targets.length === 0) return;
+    commitClips((prev) =>
+      prev.map((c) =>
+        c.kind === 'video' || c.kind === 'image' || c.kind === 'scene' || c.kind === 'sticker'
+          ? { ...c, filter: sel.filter, adjustments: { ...sel.adjustments } }
+          : c
+      )
+    );
+    notifyStatus(`Cor e filtro aplicados em ${targets.length} clipes`);
+  }, [commitClips, notifyStatus, selectedClipId]);
+
+  const handleApplyFxToAll = useCallback(() => {
+    const sel = projectRef.current.clips.find((c) => c.id === selectedClipId);
+    if (!sel || !sel.vegasFx) {
+      notifyStatus('Nenhum efeito FX ativo neste clipe');
+      return;
+    }
+    const targets = projectRef.current.clips.filter((c) => c.kind !== 'audio');
+    commitClips((prev) =>
+      prev.map((c) =>
+        c.kind !== 'audio'
+          ? {
+              ...c,
+              vegasFx: {
+                ...sel.vegasFx!,
+                chromaKey: { ...sel.vegasFx!.chromaKey },
+              },
+            }
+          : c
+      )
+    );
+    notifyStatus(`FX aplicado em ${targets.length} clipes`);
+  }, [commitClips, notifyStatus, selectedClipId]);
+
+  const handleApplyFadeToAll = useCallback(() => {
+    const sel = projectRef.current.clips.find((c) => c.id === selectedClipId);
+    if (!sel) return;
+    commitClips((prev) =>
+      prev.map((c) => ({
+        ...c,
+        fadeIn: sel.fadeIn,
+        fadeOut: sel.fadeOut,
+        fadeCurve: sel.fadeCurve,
+        transitionIn: sel.transitionIn,
+      }))
+    );
+    notifyStatus('Fade e transição aplicados em todos os clipes');
+  }, [commitClips, notifyStatus, selectedClipId]);
+
+  const handleApplyAudioEqToAll = useCallback(() => {
+    const sel = projectRef.current.clips.find((c) => c.id === selectedClipId);
+    if (!sel || !sel.audioFx) {
+      notifyStatus('Ajuste o EQ antes de aplicar em todos');
+      return;
+    }
+    const targets = projectRef.current.clips.filter(
+      (c) => c.kind === 'audio' || c.kind === 'video'
+    );
+    commitClips((prev) =>
+      prev.map((c) =>
+        c.kind === 'audio' || c.kind === 'video'
+          ? { ...c, audioFx: { ...sel.audioFx! } }
+          : c
+      )
+    );
+    notifyStatus(`EQ de áudio aplicado em ${targets.length} clipes`);
+  }, [commitClips, notifyStatus, selectedClipId]);
+
+  const handleApplyTextStyleToAll = useCallback(() => {
+    const sel = projectRef.current.clips.find((c) => c.id === selectedClipId);
+    if (!sel || sel.kind !== 'text') return;
+    const textTargets = projectRef.current.clips.filter((c) => c.kind === 'text');
+    commitClips((prev) =>
+      prev.map((c) =>
+        c.kind === 'text'
+          ? {
+              ...c,
+              fontSize: sel.fontSize,
+              textColor: sel.textColor,
+              bgColor: sel.bgColor,
+              textStyle: sel.textStyle,
+              textAlign: sel.textAlign,
+              textAnim: sel.textAnim,
+              posY: sel.posY,
+            }
+          : c
+      )
+    );
+    notifyStatus(`Estilo aplicado em ${textTargets.length} texto(s)/legenda(s)`);
+  }, [commitClips, notifyStatus, selectedClipId]);
+
+  const handleFitTimeline = useCallback(() => {
+    const availW = Math.max(320, (timelineScrollRef.current?.clientWidth || 1000) - 180);
+    const fit = availW / Math.max(5, totalDuration + 4);
+    setPxPerSec(Math.max(TIMELINE_MIN_PX_PER_SEC, Math.min(safeMaxZoom, Number(fit.toFixed(2)))));
+  }, [safeMaxZoom, totalDuration]);
+
+  // Dismiss clip context menu on global click or Escape
+  useEffect(() => {
+    if (!clipMenu) return;
+    const close = () => setClipMenu(null);
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setClipMenu(null);
+    };
+    window.addEventListener('pointerdown', close);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      window.removeEventListener('pointerdown', close);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [clipMenu]);
 
   const drawCanvas = useCallback(
     (time: number) => {
@@ -1043,6 +1724,16 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
       } else if ((e.ctrlKey || e.metaKey) && lower === 'y') {
         e.preventDefault();
         handleRedo();
+      } else if ((e.ctrlKey || e.metaKey) && lower === 'c') {
+        e.preventDefault();
+        handleCopyClip();
+      } else if ((e.ctrlKey || e.metaKey) && lower === 'x') {
+        e.preventDefault();
+        handleCutClip();
+      } else if ((e.ctrlKey || e.metaKey) && lower === 'v') {
+        e.preventDefault();
+        if (e.shiftKey) handlePasteAttributes();
+        else handlePasteClipAtPlayhead();
       } else if ((e.ctrlKey || e.metaKey) && lower === 'd') {
         e.preventDefault();
         handleDuplicateSelected();
@@ -1053,14 +1744,35 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
         e.preventDefault();
         setJumpValue(formatRulerTime(playheadRef.current));
         setJumpOpen(true);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        setIsPlaying(false);
+        setPlayhead(0);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        setIsPlaying(false);
+        setPlayhead(totalDuration);
+      } else if (lower === 'f' && !e.ctrlKey && !e.metaKey) {
+        e.preventDefault();
+        handleFitTimeline();
+      } else if (e.key === '?') {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+      } else if (e.key === 'Escape' && shortcutsOpen) {
+        setShortcutsOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [
     handleAddMarker,
+    handleCopyClip,
+    handleCutClip,
     handleDeleteSelected,
     handleDuplicateSelected,
+    handleFitTimeline,
+    handlePasteAttributes,
+    handlePasteClipAtPlayhead,
     handleRedo,
     handleSave,
     handleSetLoopIn,
@@ -1069,6 +1781,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
     handleUndo,
     notifyStatus,
     selectedClipId,
+    shortcutsOpen,
     totalDuration,
   ]);
 
@@ -1785,6 +2498,40 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
           >
             <Redo2 className="h-4 w-4" />
           </button>
+          <input
+            ref={projectJsonInputRef}
+            type="file"
+            accept=".json,.alpha.json,application/json"
+            onChange={(e) => {
+              void handleImportProjectJson(e.target.files?.[0] ?? null);
+              e.target.value = '';
+            }}
+            className="hidden"
+          />
+          <button
+            type="button"
+            onClick={() => projectJsonInputRef.current?.click()}
+            title="Importar backup do projeto (.alpha.json)"
+            className="hidden rounded p-1.5 text-[#c8cbd8] transition-colors hover:bg-[#252734] hover:text-white sm:inline-flex"
+          >
+            <FolderOpen className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={handleExportProjectJson}
+            title="Exportar backup do projeto (.alpha.json)"
+            className="hidden rounded p-1.5 text-[#c8cbd8] transition-colors hover:bg-[#252734] hover:text-white sm:inline-flex"
+          >
+            <FileJson className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setShortcutsOpen(true)}
+            title="Atalhos de teclado (?)"
+            className="hidden rounded p-1.5 text-[#c8cbd8] transition-colors hover:bg-[#252734] hover:text-white md:inline-flex"
+          >
+            <Keyboard className="h-4 w-4" />
+          </button>
           <button
             type="button"
             onClick={handleSave}
@@ -2406,6 +3153,161 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                 );
               })()}
 
+              {activeTab === 'subtitles' && (() => {
+                const textClipCount = project.clips.filter(
+                  (c) => c.kind === 'text' && (c.text ?? '').trim().length > 0
+                ).length;
+                return (
+                  <div className="flex flex-col gap-3">
+                    <input
+                      ref={subtitleFileInputRef}
+                      type="file"
+                      accept=".srt,.vtt,.txt"
+                      onChange={(e) => {
+                        void handleImportSubtitleFile(e.target.files?.[0] ?? null);
+                        e.target.value = '';
+                      }}
+                      className="hidden"
+                    />
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => subtitleFileInputRef.current?.click()}
+                        className="flex items-center justify-center gap-1.5 rounded-md bg-[#7c5cff] px-2 py-2 text-[11px] font-semibold text-white transition-colors hover:bg-[#6a48f5]"
+                      >
+                        <Upload className="h-3.5 w-3.5" />
+                        <span>Importar SRT</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleExportSrt}
+                        disabled={textClipCount === 0}
+                        className="flex items-center justify-center gap-1.5 rounded-md border border-[#323544] bg-[#242632] px-2 py-2 text-[11px] font-medium text-[#e6e8f0] transition-colors hover:bg-[#2d303f] disabled:opacity-40"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Exportar ({textClipCount})</span>
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleAddQuickSubtitle}
+                      className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[#3a3d4d] bg-[#16171f] px-2.5 py-1.5 text-[11px] font-medium text-[#d5d7e0] hover:border-[#7c5cff] hover:text-white"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Legenda na agulha ({formatTimecode(playhead)})</span>
+                    </button>
+
+                    <div className="flex flex-col gap-1.5 rounded-md border border-[#2f313f] bg-[#16171f] p-2.5">
+                      <div className="flex items-center justify-between text-[11px] font-medium text-[#c8cbd8]">
+                        <span>Gerador em lote</span>
+                        <label className="flex items-center gap-1 text-[10px] text-[#9ea3b5]">
+                          <span>Seg/linha</span>
+                          <input
+                            type="number"
+                            min={0.5}
+                            max={15}
+                            step={0.5}
+                            value={batchSubDuration}
+                            onChange={(e) => setBatchSubDuration(Math.max(0.5, Number(e.target.value) || 2.5))}
+                            className="w-12 rounded border border-[#323544] bg-[#101118] px-1 py-0.5 text-center font-mono text-[10px] text-white"
+                          />
+                        </label>
+                      </div>
+                      <textarea
+                        rows={4}
+                        value={batchSubText}
+                        onChange={(e) => setBatchSubText(e.target.value)}
+                        placeholder={'Uma frase por linha...\nEx.: Bem-vindo ao vídeo!\nConfira os detalhes.'}
+                        className="rounded border border-[#323544] bg-[#101118] px-2 py-1.5 text-[11px] text-white placeholder-[#6b7085] focus:border-[#7c5cff] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleGenerateBatchSubtitles}
+                        className="rounded bg-[#2f294a] py-1.5 text-[11px] font-semibold text-[#c4b5fd] transition-colors hover:bg-[#3d3461]"
+                      >
+                        Inserir linhas na linha do tempo
+                      </button>
+                    </div>
+
+                    <div className="flex flex-col gap-1.5 border-t border-[#2a2c38] pt-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-semibold text-[#e6e8f0]">
+                          Marcadores ({markers.length})
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => handleJumpMarker(-1)}
+                            disabled={markers.length === 0}
+                            title="Marcador anterior"
+                            className="rounded p-1 text-[#9ea3b5] hover:bg-[#252734] hover:text-white disabled:opacity-35"
+                          >
+                            <ChevronLeft className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleJumpMarker(1)}
+                            disabled={markers.length === 0}
+                            title="Próximo marcador"
+                            className="rounded p-1 text-[#9ea3b5] hover:bg-[#252734] hover:text-white disabled:opacity-35"
+                          >
+                            <ChevronRight className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleAddMarker}
+                            title="Adicionar marcador na agulha (M)"
+                            className="rounded bg-[#2d2518] px-1.5 py-0.5 text-[10px] font-semibold text-[#fbbf24] hover:bg-[#3c301c]"
+                          >
+                            + M
+                          </button>
+                        </div>
+                      </div>
+                      {markers.length === 0 ? (
+                        <p className="text-[11px] text-[#7f8498]">
+                          Pressione <span className="font-mono text-[#fbbf24]">M</span> para marcar trechos do vídeo.
+                        </p>
+                      ) : (
+                        <div className="flex flex-col gap-1">
+                          {markers.map((mk) => (
+                            <div
+                              key={mk.id}
+                              className="flex items-center gap-1.5 rounded border border-[#2f313f] bg-[#242632] px-2 py-1"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setIsPlaying(false);
+                                  setPlayhead(mk.time);
+                                }}
+                                title="Ir para marcador"
+                                className="font-mono text-[10px] font-semibold text-[#fbbf24] hover:underline whitespace-nowrap"
+                              >
+                                {formatTimecode(mk.time)}
+                              </button>
+                              <input
+                                type="text"
+                                value={mk.label}
+                                onChange={(e) => handleUpdateMarkerLabel(mk.id, e.target.value)}
+                                className="min-w-0 flex-1 bg-transparent text-[11px] text-[#eceef4] outline-none focus:text-white"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveMarker(mk.id)}
+                                title="Remover marcador"
+                                className="rounded p-0.5 text-[#8e92a6] hover:text-[#fca5a5]"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {activeTab === 'elements' && (
                 <div className="flex flex-col gap-2">
                   {STICKER_PRESETS.map((st) => (
@@ -2437,16 +3339,37 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
         {/* Center Video Preview Stage */}
         <main className="flex min-w-0 flex-1 flex-col bg-[#0e0f14]">
           <div className="flex min-h-0 flex-1 items-center justify-center p-4">
-            <canvas
-              ref={canvasRef}
-              width={aspectInfo.w}
-              height={aspectInfo.h}
-              onClick={() => setIsPlaying((p) => !p)}
-              className="max-h-full max-w-full cursor-pointer rounded border border-[#2a2c38] bg-black shadow-2xl"
-              style={{
-                aspectRatio: `${aspectInfo.w} / ${aspectInfo.h}`,
-              }}
-            />
+            <div className="relative flex max-h-full max-w-full items-center justify-center">
+              <canvas
+                ref={canvasRef}
+                width={aspectInfo.w}
+                height={aspectInfo.h}
+                onClick={() => setIsPlaying((p) => !p)}
+                className="max-h-full max-w-full cursor-pointer rounded border border-[#2a2c38] bg-black shadow-2xl"
+                style={{
+                  aspectRatio: `${aspectInfo.w} / ${aspectInfo.h}`,
+                }}
+              />
+              {showGuides !== 'none' && (
+                <div className="pointer-events-none absolute inset-0 overflow-hidden rounded">
+                  {showGuides === 'thirds' ? (
+                    <>
+                      <div className="absolute inset-y-0 left-1/3 w-px bg-white/35" />
+                      <div className="absolute inset-y-0 left-2/3 w-px bg-white/35" />
+                      <div className="absolute inset-x-0 top-1/3 h-px bg-white/35" />
+                      <div className="absolute inset-x-0 top-2/3 h-px bg-white/35" />
+                      <div className="absolute left-1/2 top-1/2 h-3 w-px -translate-x-1/2 -translate-y-1/2 bg-[#fbbf24]/70" />
+                      <div className="absolute left-1/2 top-1/2 h-px w-3 -translate-x-1/2 -translate-y-1/2 bg-[#fbbf24]/70" />
+                    </>
+                  ) : (
+                    <>
+                      <div className="absolute inset-[5%] border border-dashed border-[#38bdf8]/60" />
+                      <div className="absolute inset-[10%] border border-dashed border-[#fbbf24]/70" />
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Playback Transport Strip (SMPTE + J/K/L Shuttle + Live Stereo VU Meter) */}
@@ -2567,6 +3490,34 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
 
             <div className="flex items-center gap-1.5">
               <VegasVuMeter levelL={vuLevels.l} levelR={vuLevels.r} />
+              <button
+                type="button"
+                onClick={() =>
+                  setShowGuides((g) => (g === 'none' ? 'thirds' : g === 'thirds' ? 'safe' : 'none'))
+                }
+                title={
+                  showGuides === 'none'
+                    ? 'Guias de composição: Desligadas (clique para Regra dos Terços)'
+                    : showGuides === 'thirds'
+                      ? 'Guias de composição: Regra dos Terços (clique para Zona Segura)'
+                      : 'Guias de composição: Zona Segura (clique para desligar)'
+                }
+                className={`rounded p-1.5 transition-colors ${
+                  showGuides !== 'none'
+                    ? 'bg-[#2f294a] text-[#38bdf8]'
+                    : 'text-[#9ea3b5] hover:bg-[#252734] hover:text-white'
+                }`}
+              >
+                <Grid3x3 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => handleSnapshotPng(e.shiftKey)}
+                title="Capturar Snapshot PNG do quadro atual (Shift: salvar direto na Mídia)"
+                className="rounded p-1.5 text-[#9ea3b5] transition-colors hover:bg-[#252734] hover:text-white"
+              >
+                <Camera className="h-3.5 w-3.5" />
+              </button>
               <button
                 type="button"
                 onClick={() => setLoopEnabled((v) => !v)}
@@ -2712,8 +3663,111 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                               className="accent-[#7c5cff]"
                             />
                           </label>
+                          <div className="grid grid-cols-2 gap-2">
+                            <label className="flex flex-col gap-1">
+                              <span className="text-[11px] text-[#9ea3b5]">Estilo</span>
+                              <select
+                                value={selectedClip.textStyle ?? 'clean'}
+                                onChange={(e) =>
+                                  updateClipLive(selectedClip.id, {
+                                    textStyle: e.target.value as ClipItem['textStyle'],
+                                  })
+                                }
+                                className="h-7 rounded border border-[#323544] bg-[#14151c] px-1.5 text-[11px] text-white"
+                              >
+                                <option value="clean">Limpo</option>
+                                <option value="box">Caixa (Legenda)</option>
+                                <option value="lowerThird">Lower Third</option>
+                                <option value="outline">Contorno</option>
+                                <option value="boldTitle">Título Bold</option>
+                              </select>
+                            </label>
+                            <div className="flex flex-col gap-1">
+                              <span className="text-[11px] text-[#9ea3b5]">Alinhamento</span>
+                              <div className="grid h-7 grid-cols-3 gap-1">
+                                {(
+                                  [
+                                    { id: 'left', icon: <AlignLeft className="h-3.5 w-3.5" /> },
+                                    { id: 'center', icon: <AlignCenter className="h-3.5 w-3.5" /> },
+                                    { id: 'right', icon: <AlignRight className="h-3.5 w-3.5" /> },
+                                  ] as const
+                                ).map((al) => (
+                                  <button
+                                    key={al.id}
+                                    type="button"
+                                    onClick={() => updateClipLive(selectedClip.id, { textAlign: al.id })}
+                                    className={`flex items-center justify-center rounded border ${
+                                      (selectedClip.textAlign ?? 'center') === al.id
+                                        ? 'border-[#7c5cff] bg-[#2f294a] text-white'
+                                        : 'border-[#323544] bg-[#14151c] text-[#9ea3b5] hover:text-white'
+                                    }`}
+                                  >
+                                    {al.icon}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          </div>
+                          {(selectedClip.textStyle === 'box' || selectedClip.textStyle === 'lowerThird') && (
+                            <label className="flex items-center justify-between text-[11px] text-[#9ea3b5]">
+                              <span>Cor da caixa</span>
+                              <input
+                                type="color"
+                                value={
+                                  selectedClip.bgColor?.startsWith('#')
+                                    ? selectedClip.bgColor
+                                    : '#0f111a'
+                                }
+                                onChange={(e) =>
+                                  updateClipLive(selectedClip.id, { bgColor: e.target.value })
+                                }
+                                className="h-6 w-14 cursor-pointer rounded border border-[#323544] bg-[#14151c]"
+                              />
+                            </label>
+                          )}
+                          <button
+                            type="button"
+                            onClick={handleApplyTextStyleToAll}
+                            className="flex items-center justify-center gap-1.5 rounded border border-[#7c5cff]/40 bg-[#231f3b] py-1.5 text-[10px] font-medium text-[#ddd6fe] hover:bg-[#2f294a]"
+                          >
+                            <Copy className="h-3 w-3" />
+                            <span>Aplicar estilo em todos os textos</span>
+                          </button>
                         </>
                       )}
+
+                      <div className="grid grid-cols-2 gap-2 rounded-md border border-[#2f313f] bg-[#16171f] p-2">
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] text-[#9ea3b5]">Início (s)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            step={0.1}
+                            value={Number(selectedClip.start.toFixed(2))}
+                            onChange={(e) =>
+                              updateClipLive(selectedClip.id, {
+                                start: Math.max(0, Number(e.target.value) || 0),
+                              })
+                            }
+                            className="h-7 rounded border border-[#323544] bg-[#101118] px-1.5 font-mono text-[11px] text-white"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] text-[#9ea3b5]">Duração (s)</span>
+                          <input
+                            type="number"
+                            min={0.2}
+                            step={0.1}
+                            value={Number(selectedClip.duration.toFixed(2))}
+                            onChange={(e) =>
+                              updateClipLive(selectedClip.id, {
+                                duration: Math.max(0.2, Number(e.target.value) || 0.2),
+                              })
+                            }
+                            className="h-7 rounded border border-[#323544] bg-[#101118] px-1.5 font-mono text-[11px] text-white"
+                          />
+                        </label>
+                      </div>
 
                       {selectedClip.kind !== 'audio' && (
                         <>
@@ -2808,6 +3862,22 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                               onChange={(e) => updateClipLive(selectedClip.id, { speed: Number(e.target.value) })}
                               className="accent-[#7c5cff]"
                             />
+                            <div className="flex items-center gap-1 pt-0.5">
+                              {[0.5, 1, 1.5, 2, 3].map((spd) => (
+                                <button
+                                  key={spd}
+                                  type="button"
+                                  onClick={() => updateClipLive(selectedClip.id, { speed: spd })}
+                                  className={`flex-1 rounded border py-0.5 font-mono text-[10px] transition-colors ${
+                                    Math.abs(selectedClip.speed - spd) < 0.03
+                                      ? 'border-[#7c5cff] bg-[#2f294a] text-white'
+                                      : 'border-[#323544] bg-[#181922] text-[#9ea3b5] hover:text-white'
+                                  }`}
+                                >
+                                  {spd}x
+                                </button>
+                              ))}
+                            </div>
                           </label>
                           <label className="flex flex-col gap-1">
                             <div className="flex justify-between text-[11px] text-[#9ea3b5]">
@@ -2827,19 +3897,34 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                         </>
                       )}
 
-                      <div className="flex items-center gap-2 pt-1">
+                      <div className="flex items-center gap-1.5 pt-1">
                         {selectedClip.kind !== 'audio' && (
-                          <button
-                            type="button"
-                            onClick={() => updateClipLive(selectedClip.id, { flipH: !selectedClip.flipH })}
-                            className={`flex-1 rounded border py-1.5 text-[11px] font-medium ${
-                              selectedClip.flipH
-                                ? 'border-[#7c5cff] bg-[#2f294a] text-white'
-                                : 'border-[#323544] bg-[#242632] text-[#c8cbd8]'
-                            }`}
-                          >
-                            Espelhar H
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => updateClipLive(selectedClip.id, { flipH: !selectedClip.flipH })}
+                              title="Espelhar horizontalmente"
+                              className={`flex-1 rounded border py-1.5 text-[11px] font-medium ${
+                                selectedClip.flipH
+                                  ? 'border-[#7c5cff] bg-[#2f294a] text-white'
+                                  : 'border-[#323544] bg-[#242632] text-[#c8cbd8]'
+                              }`}
+                            >
+                              Esp. H
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => updateClipLive(selectedClip.id, { flipV: !selectedClip.flipV })}
+                              title="Espelhar verticalmente"
+                              className={`flex-1 rounded border py-1.5 text-[11px] font-medium ${
+                                selectedClip.flipV
+                                  ? 'border-[#7c5cff] bg-[#2f294a] text-white'
+                                  : 'border-[#323544] bg-[#242632] text-[#c8cbd8]'
+                              }`}
+                            >
+                              Esp. V
+                            </button>
+                          </>
                         )}
                         <button
                           type="button"
@@ -2850,9 +3935,30 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                               : 'border-[#323544] bg-[#242632] text-[#c8cbd8]'
                           }`}
                         >
-                          {selectedClip.muted ? 'Silenciado' : 'Silenciar'}
+                          {selectedClip.muted ? 'Mudo' : 'Silenciar'}
                         </button>
                       </div>
+
+                      {selectedClip.kind !== 'audio' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateClipLive(selectedClip.id, {
+                              scale: 1,
+                              posX: 0,
+                              posY: 0,
+                              rotation: 0,
+                              flipH: false,
+                              flipV: false,
+                              opacity: 1,
+                            })
+                          }
+                          className="flex items-center justify-center gap-1.5 rounded border border-[#323544] bg-[#242632] py-1.5 text-[11px] font-medium text-[#d5d7e0] hover:bg-[#2d303f]"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>Centralizar / Resetar posição</span>
+                        </button>
+                      )}
 
                       {selectedClip.kind !== 'audio' && (
                         <VegasKeyframesPanel
@@ -2921,6 +4027,33 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                           />
                         </label>
                       ))}
+                      <div className="grid grid-cols-2 gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyAttributes(selectedClip.id)}
+                          className="flex items-center justify-center gap-1 rounded border border-[#323544] bg-[#242632] py-1.5 text-[10px] font-medium text-[#d5d7e0] hover:bg-[#2d303f]"
+                        >
+                          <Copy className="h-3 w-3" />
+                          <span>Copiar estilo</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handlePasteAttributes(selectedClip.id)}
+                          disabled={!hasStyleClipboard}
+                          className="flex items-center justify-center gap-1 rounded border border-[#323544] bg-[#242632] py-1.5 text-[10px] font-medium text-[#d5d7e0] hover:bg-[#2d303f] disabled:opacity-40"
+                        >
+                          <ClipboardPaste className="h-3 w-3" />
+                          <span>Colar estilo</span>
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleApplyColorToAll}
+                        className="flex items-center justify-center gap-1.5 rounded border border-[#7c5cff]/40 bg-[#231f3b] py-1.5 text-[11px] font-medium text-[#ddd6fe] hover:bg-[#2f294a]"
+                      >
+                        <Sparkles className="h-3 w-3" />
+                        <span>Aplicar cor em todos os clipes</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() =>
@@ -2929,7 +4062,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                             adjustments: { ...DEFAULT_ADJUSTMENTS },
                           })
                         }
-                        className="mt-1 flex items-center justify-center gap-1.5 rounded border border-[#323544] bg-[#242632] py-1.5 text-[11px] font-medium text-[#d5d7e0] hover:bg-[#2d303f]"
+                        className="flex items-center justify-center gap-1.5 rounded border border-[#323544] bg-[#242632] py-1.5 text-[11px] font-medium text-[#d5d7e0] hover:bg-[#2d303f]"
                       >
                         <RotateCcw className="h-3 w-3" />
                         <span>Redefinir cor</span>
@@ -2941,6 +4074,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                     <VegasFxPanel
                       clip={selectedClip}
                       onUpdate={(patch) => updateClipLive(selectedClip.id, patch)}
+                      onApplyToAll={handleApplyFxToAll}
                     />
                   )}
 
@@ -3008,6 +4142,31 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                           className="accent-[#7c5cff]"
                         />
                       </label>
+                      <div className="grid grid-cols-4 gap-1 pt-0.5">
+                        {[
+                          { label: 'Sem', v: 0 },
+                          { label: '0.2s', v: 0.2 },
+                          { label: '0.5s', v: 0.5 },
+                          { label: '1.2s', v: 1.2 },
+                        ].map((p) => (
+                          <button
+                            key={p.label}
+                            type="button"
+                            onClick={() => updateClipLive(selectedClip.id, { fadeIn: p.v, fadeOut: p.v })}
+                            className="rounded border border-[#323544] bg-[#21232f] py-1 font-mono text-[10px] text-[#d5d7e0] hover:border-[#7c5cff] hover:text-white"
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleApplyFadeToAll}
+                        className="mt-0.5 flex items-center justify-center gap-1.5 rounded border border-[#7c5cff]/40 bg-[#231f3b] py-1.5 text-[11px] font-medium text-[#ddd6fe] hover:bg-[#2f294a]"
+                      >
+                        <Copy className="h-3 w-3" />
+                        <span>Aplicar fade em todos</span>
+                      </button>
                     </>
                   )}
 
@@ -3015,13 +4174,90 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                     <VegasAudioPanel
                       clip={selectedClip}
                       onUpdate={(patch) => updateClipLive(selectedClip.id, patch)}
+                      onApplyToAll={handleApplyAudioEqToAll}
                     />
                   )}
                 </div>
               </>
             ) : (
-              <div className="flex flex-1 flex-col items-center justify-center p-4 text-center text-xs text-[#8e92a6]">
-                Selecione um clipe na linha do tempo para ajustar cor, movimento, velocidade e áudio.
+              <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-3 text-xs">
+                <p className="text-[11px] leading-relaxed text-[#9ea3b5]">
+                  Nenhum clipe selecionado. Ajuste opções globais do projeto ou clique em um clipe na linha do tempo.
+                </p>
+
+                <label className="flex flex-col gap-1.5 rounded-md border border-[#2f313f] bg-[#16171f] p-2.5">
+                  <div className="flex items-center justify-between text-[11px] text-[#c8cbd8]">
+                    <span>Cor de fundo do canvas</span>
+                    <span className="font-mono text-[10px] text-[#8e92a6]">{project.bgColor}</span>
+                  </div>
+                  <input
+                    type="color"
+                    value={project.bgColor || '#09090b'}
+                    onChange={(e) => {
+                      setProject((p) => ({ ...p, bgColor: e.target.value, updatedAt: Date.now() }));
+                      onDirtyChange?.(true);
+                    }}
+                    className="h-7 w-full cursor-pointer rounded border border-[#323544] bg-[#101118]"
+                  />
+                </label>
+
+                <div className="flex flex-col gap-1.5 rounded-md border border-[#2f313f] bg-[#16171f] p-2.5">
+                  <div className="flex items-center justify-between text-[11px] text-[#c8cbd8]">
+                    <span>Marcadores</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleJumpMarker(-1)}
+                        disabled={markers.length === 0}
+                        className="rounded p-0.5 text-[#9ea3b5] hover:bg-[#252734] disabled:opacity-35"
+                      >
+                        <ChevronLeft className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleJumpMarker(1)}
+                        disabled={markers.length === 0}
+                        className="rounded p-0.5 text-[#9ea3b5] hover:bg-[#252734] disabled:opacity-35"
+                      >
+                        <ChevronRight className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleAddMarker}
+                        className="rounded bg-[#2d2518] px-1.5 py-0.5 text-[10px] font-semibold text-[#fbbf24]"
+                      >
+                        + M
+                      </button>
+                    </div>
+                  </div>
+                  <div className="text-[10px] text-[#8e92a6]">
+                    {markers.length === 0
+                      ? 'Nenhum marcador criado.'
+                      : `${markers.length} marcador(es) — abra Legendas para renomear.`}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1.5 rounded-md border border-[#2f313f] bg-[#16171f] p-2.5">
+                  <span className="text-[11px] font-medium text-[#c8cbd8]">Backup do projeto</span>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleExportProjectJson}
+                      className="flex items-center justify-center gap-1 rounded border border-[#323544] bg-[#242632] py-1.5 text-[10px] font-medium text-[#e6e8f0] hover:bg-[#2d303f]"
+                    >
+                      <FileJson className="h-3 w-3" />
+                      <span>Exportar JSON</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => projectJsonInputRef.current?.click()}
+                      className="flex items-center justify-center gap-1 rounded border border-[#323544] bg-[#242632] py-1.5 text-[10px] font-medium text-[#e6e8f0] hover:bg-[#2d303f]"
+                    >
+                      <FolderOpen className="h-3 w-3" />
+                      <span>Importar JSON</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </aside>
@@ -3128,6 +4364,15 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
               <Link2 className="h-3.5 w-3.5" />
               <span className="hidden lg:inline">Ripple</span>
             </button>
+            <button
+              type="button"
+              onClick={() => handlePackTrackClips()}
+              title="Fechar lacunas na trilha do clipe selecionado (ou Vídeo)"
+              className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] font-medium text-[#9ea3b5] transition-colors hover:bg-[#252734] hover:text-white"
+            >
+              <ArrowLeftToLine className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">Compactar</span>
+            </button>
           </div>
 
           <div className="flex shrink-0 items-center gap-2 text-[11px] text-[#9ea3b5]">
@@ -3166,13 +4411,8 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
             />
             <button
               type="button"
-              onClick={() => {
-                const availW = Math.max(320, (timelineScrollRef.current?.clientWidth || 1000) - 180);
-                const fit = availW / Math.max(5, totalDuration + 4);
-                setPxPerSec(
-                  Math.max(TIMELINE_MIN_PX_PER_SEC, Math.min(safeMaxZoom, Number(fit.toFixed(2))))
-                );
-              }}
+              onClick={handleFitTimeline}
+              title="Ajustar zoom à duração do vídeo (F)"
               className="rounded px-1.5 py-0.5 text-[11px] text-[#d5d7e0] hover:bg-[#252734]"
             >
               Ajustar
@@ -3392,6 +4632,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                             backgroundColor: clip.color,
                           }}
                           onPointerDown={(e) => {
+                            if (e.button === 2) return;
                             e.stopPropagation();
                             setSelectedClipId(clip.id);
                             if (ts.locked) return;
@@ -3403,6 +4644,16 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                               origDuration: clip.duration,
                               origTrimStart: clip.trimStart,
                             };
+                          }}
+                          onContextMenu={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setSelectedClipId(clip.id);
+                            const menuW = 224;
+                            const menuH = 360;
+                            const x = Math.min(e.clientX, window.innerWidth - menuW - 8);
+                            const y = Math.min(e.clientY, window.innerHeight - menuH - 8);
+                            setClipMenu({ clipId: clip.id, x: Math.max(8, x), y: Math.max(8, y) });
                           }}
                           className={`group absolute top-1 bottom-1 flex flex-col justify-center overflow-hidden rounded-md px-2 ${
                             ts.locked ? 'cursor-not-allowed' : 'cursor-grab active:cursor-grabbing'
@@ -3598,6 +4849,168 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
           onResetResult={() => setExportResult(null)}
         />
       )}
+      {/* Timeline Clip Context Menu */}
+      {clipMenu && (() => {
+        const mc = project.clips.find((c) => c.id === clipMenu.clipId);
+        if (!mc) return null;
+        return (
+          <div
+            style={{ left: `${clipMenu.x}px`, top: `${clipMenu.y}px` }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="fixed z-50 flex w-56 flex-col overflow-hidden rounded-lg border border-[#323544] bg-[#1b1c26] py-1 text-[11px] text-[#e6e8f0] shadow-2xl"
+          >
+            <div className="truncate border-b border-[#2a2c38] px-3 py-1.5 text-[10px] font-semibold text-[#c4b5fd]">
+              {mc.name}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                handleSplitAtPlayhead(false);
+                setClipMenu(null);
+              }}
+              className="flex items-center justify-between px-3 py-1.5 text-left hover:bg-[#2a2d3d]"
+            >
+              <span className="flex items-center gap-2"><Scissors className="h-3 w-3" />Dividir na agulha</span>
+              <span className="font-mono text-[9px] text-[#8e92a6]">S</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                handleCopyClip(mc.id);
+                setClipMenu(null);
+              }}
+              className="flex items-center justify-between px-3 py-1.5 text-left hover:bg-[#2a2d3d]"
+            >
+              <span className="flex items-center gap-2"><Copy className="h-3 w-3" />Copiar clipe</span>
+              <span className="font-mono text-[9px] text-[#8e92a6]">Ctrl+C</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                handleCutClip(mc.id);
+                setClipMenu(null);
+              }}
+              className="flex items-center justify-between px-3 py-1.5 text-left hover:bg-[#2a2d3d]"
+            >
+              <span className="flex items-center gap-2"><Scissors className="h-3 w-3 text-[#f59e0b]" />Recortar clipe</span>
+              <span className="font-mono text-[9px] text-[#8e92a6]">Ctrl+X</span>
+            </button>
+            <button
+              type="button"
+              disabled={!hasClipClipboard}
+              onClick={() => {
+                handlePasteClipAtPlayhead();
+                setClipMenu(null);
+              }}
+              className="flex items-center justify-between px-3 py-1.5 text-left hover:bg-[#2a2d3d] disabled:opacity-35"
+            >
+              <span className="flex items-center gap-2"><ClipboardPaste className="h-3 w-3" />Colar na agulha</span>
+              <span className="font-mono text-[9px] text-[#8e92a6]">Ctrl+V</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                handleDuplicateSelected();
+                setClipMenu(null);
+              }}
+              className="flex items-center justify-between px-3 py-1.5 text-left hover:bg-[#2a2d3d]"
+            >
+              <span className="flex items-center gap-2"><Copy className="h-3 w-3 text-[#a78bfa]" />Duplicar</span>
+              <span className="font-mono text-[9px] text-[#8e92a6]">Ctrl+D</span>
+            </button>
+            <div className="my-1 border-t border-[#2a2c38]" />
+            <button
+              type="button"
+              onClick={() => {
+                handleCopyAttributes(mc.id);
+                setClipMenu(null);
+              }}
+              className="flex items-center justify-between px-3 py-1.5 text-left hover:bg-[#2a2d3d]"
+            >
+              <span className="flex items-center gap-2"><Sparkles className="h-3 w-3 text-[#38bdf8]" />Copiar atributos</span>
+            </button>
+            <button
+              type="button"
+              disabled={!hasStyleClipboard}
+              onClick={() => {
+                handlePasteAttributes(mc.id);
+                setClipMenu(null);
+              }}
+              className="flex items-center justify-between px-3 py-1.5 text-left hover:bg-[#2a2d3d] disabled:opacity-35"
+            >
+              <span className="flex items-center gap-2"><ClipboardPaste className="h-3 w-3 text-[#38bdf8]" />Colar atributos</span>
+              <span className="font-mono text-[9px] text-[#8e92a6]">⌃⇧V</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                handleFreezeFrame(3);
+                setClipMenu(null);
+              }}
+              className="flex items-center gap-2 px-3 py-1.5 text-left hover:bg-[#2a2d3d]"
+            >
+              <Snowflake className="h-3 w-3 text-[#22d3ee]" />
+              <span>Congelar quadro (3s)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                handleSetLoopToClip(mc.id);
+                setClipMenu(null);
+              }}
+              className="flex items-center gap-2 px-3 py-1.5 text-left hover:bg-[#2a2d3d]"
+            >
+              <Repeat className="h-3 w-3 text-[#fbbf24]" />
+              <span>Definir loop neste clipe</span>
+            </button>
+            {mc.kind !== 'audio' && (
+              <div className="flex items-center gap-1 px-3 py-1.5 text-[10px] text-[#9ea3b5]">
+                <span>Mover:</span>
+                {(['text', 'overlay', 'video'] as TrackId[]).map((tr) => (
+                  <button
+                    key={tr}
+                    type="button"
+                    disabled={mc.track === tr}
+                    onClick={() => {
+                      handleMoveClipToTrack(mc.id, tr);
+                      setClipMenu(null);
+                    }}
+                    className="rounded border border-[#323544] bg-[#242632] px-1.5 py-0.5 text-[9px] text-[#e6e8f0] hover:border-[#7c5cff] disabled:opacity-35"
+                  >
+                    {tr === 'text' ? 'Txt' : tr === 'overlay' ? 'Elem' : 'Víd'}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="my-1 border-t border-[#2a2c38]" />
+            <button
+              type="button"
+              onClick={() => {
+                updateClipLive(mc.id, { muted: !mc.muted });
+                setClipMenu(null);
+              }}
+              className="flex items-center gap-2 px-3 py-1.5 text-left hover:bg-[#2a2d3d]"
+            >
+              {mc.muted ? <Volume2 className="h-3 w-3" /> : <VolumeX className="h-3 w-3" />}
+              <span>{mc.muted ? 'Ativar áudio do clipe' : 'Silenciar clipe'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                handleDeleteSelected();
+                setClipMenu(null);
+              }}
+              className="flex items-center justify-between px-3 py-1.5 text-left text-[#fca5a5] hover:bg-[#3b1d22]"
+            >
+              <span className="flex items-center gap-2"><Trash2 className="h-3 w-3" />Excluir clipe</span>
+              <span className="font-mono text-[9px]">Del</span>
+            </button>
+          </div>
+        );
+      })()}
+
+      {/* Keyboard Shortcuts Modal */}
+      {shortcutsOpen && <VegasShortcutsModal onClose={() => setShortcutsOpen(false)} />}
     </div>
   );
 };

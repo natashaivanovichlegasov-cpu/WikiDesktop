@@ -277,6 +277,7 @@ export interface ClipItem {
   posY: number; // -100..100 (% of frame)
   rotation: number; // degrees
   flipH: boolean;
+  flipV?: boolean;
   opacity: number; // 0..1
   speed: number; // 0.25..4
   volume: number; // 0..1.5

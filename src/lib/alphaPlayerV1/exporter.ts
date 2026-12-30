@@ -20,6 +20,124 @@ import {
 export type ExportFormat = 'mp4' | 'webm';
 export type ExportResolution = '480p' | '720p' | '1080p' | '1440p';
 
+export const WAZZIMA_OUTRO_DURATION_SEC = 3.0;
+const WAZZIMA_OUTRO_LOGO_SRC = '/assets/aistudio/image_b79d9098.png';
+const WAZZIMA_OUTRO_TEXT = "Ecossistema WazzimaGiygg. Don't Play fool, Chronus!";
+
+let cachedOutroLogo: HTMLImageElement | null = null;
+
+function loadOutroLogoImage(): Promise<HTMLImageElement | null> {
+  if (cachedOutroLogo && cachedOutroLogo.complete && cachedOutroLogo.naturalWidth > 0) {
+    return Promise.resolve(cachedOutroLogo);
+  }
+  return new Promise((resolve) => {
+    const img = new Image();
+    let settled = false;
+    const finish = (result: HTMLImageElement | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = window.setTimeout(() => finish(null), 4000);
+    img.onload = () => {
+      cachedOutroLogo = img;
+      finish(img);
+    };
+    img.onerror = () => finish(null);
+    img.src = WAZZIMA_OUTRO_LOGO_SRC;
+  });
+}
+
+function renderWazzimaOutroFrame(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  elapsedSec: number,
+  durationSec: number,
+  logoImg: HTMLImageElement | null
+): void {
+  ctx.save();
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, w, h);
+
+  const safeDur = Math.max(0.5, durationSec);
+  const clamped = Math.max(0, Math.min(safeDur, elapsedSec));
+  const fadeInSec = Math.min(0.5, safeDur * 0.2);
+  const fadeOutSec = Math.min(0.45, safeDur * 0.18);
+
+  let alpha = 1;
+  if (clamped < fadeInSec) {
+    const p = clamped / Math.max(0.001, fadeInSec);
+    alpha = 1 - Math.pow(1 - p, 3);
+  } else if (clamped > safeDur - fadeOutSec) {
+    const p = (safeDur - clamped) / Math.max(0.001, fadeOutSec);
+    alpha = Math.max(0, Math.pow(p, 2));
+  }
+
+  const progress = clamped / safeDur;
+  const zoom = 0.97 + 0.03 * progress;
+
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.translate(w / 2, h / 2);
+  ctx.scale(zoom, zoom);
+  ctx.translate(-w / 2, -h / 2);
+
+  const minDim = Math.min(w, h);
+  const isPortrait = h > w * 1.1;
+  const fontSize = Math.max(14, Math.round(minDim * (isPortrait ? 0.052 : 0.044)));
+  const maxTextW = Math.round(w * 0.88);
+  const lineGap = Math.round(fontSize * 1.28);
+
+  ctx.font = `700 ${fontSize}px "Plus Jakarta Sans", system-ui, -apple-system, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  const singleLineWidth = ctx.measureText(WAZZIMA_OUTRO_TEXT).width;
+  const lines =
+    singleLineWidth <= maxTextW
+      ? [WAZZIMA_OUTRO_TEXT]
+      : ['Ecossistema WazzimaGiygg.', "Don't Play fool, Chronus!"];
+
+  const textBlockH = lines.length * lineGap;
+  const padY = Math.round(h * 0.07);
+  const gapBetween = Math.round(Math.max(14, h * 0.035));
+
+  if (logoImg && logoImg.naturalWidth > 0 && logoImg.naturalHeight > 0) {
+    const maxLogoW = w * (isPortrait ? 0.78 : 0.56);
+    const maxLogoH = Math.max(60, h - padY * 2 - textBlockH - gapBetween);
+    const scale = Math.min(maxLogoW / logoImg.naturalWidth, maxLogoH / logoImg.naturalHeight);
+    const drawW = Math.round(logoImg.naturalWidth * scale);
+    const drawH = Math.round(logoImg.naturalHeight * scale);
+    const totalGroupH = drawH + gapBetween + textBlockH;
+    const startY = Math.round((h - totalGroupH) / 2);
+
+    ctx.drawImage(logoImg, Math.round((w - drawW) / 2), startY, drawW, drawH);
+
+    const textStartY = startY + drawH + gapBetween + lineGap / 2;
+    ctx.fillStyle = '#ffffff';
+    lines.forEach((line, idx) => {
+      if (idx === 1) {
+        ctx.font = `600 ${Math.round(fontSize * 0.9)}px "Plus Jakarta Sans", system-ui, -apple-system, sans-serif`;
+        ctx.fillStyle = '#e2e8f0';
+      }
+      ctx.fillText(line, w / 2, textStartY + idx * lineGap, maxTextW);
+    });
+  } else {
+    const textStartY = (h - textBlockH) / 2 + lineGap / 2;
+    ctx.fillStyle = '#ffffff';
+    lines.forEach((line, idx) => {
+      if (idx === 1) {
+        ctx.font = `600 ${Math.round(fontSize * 0.9)}px "Plus Jakarta Sans", system-ui, -apple-system, sans-serif`;
+        ctx.fillStyle = '#e2e8f0';
+      }
+      ctx.fillText(line, w / 2, textStartY + idx * lineGap, maxTextW);
+    });
+  }
+
+  ctx.restore();
+}
+
 export interface ExportOptions {
   format: ExportFormat;
   width: number;
@@ -691,7 +809,9 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
   const h = Math.max(16, Math.round(opts.height / 2) * 2);
   const startSec = Math.max(0, opts.startSec);
   const duration = Math.max(0.5, opts.endSec - startSec);
-  const totalFrames = Math.max(1, Math.ceil(duration * opts.fps));
+  const contentFrames = Math.max(1, Math.ceil(duration * opts.fps));
+  const outroFrames = Math.max(1, Math.round(WAZZIMA_OUTRO_DURATION_SEC * opts.fps));
+  const totalFrames = contentFrames + outroFrames;
   const bitrate = Math.round(opts.bitrateMbps * 1_000_000);
 
   const off = document.createElement('canvas');
@@ -707,14 +827,13 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
     percent: 1,
     frame: 0,
     totalFrames,
-    stage: 'Preparando vídeos e mixando áudio…',
+    stage: 'Preparando vídeos, logotipo final e mixando áudio…',
   });
 
-  const { exportVideos, dispose: disposeVideos } = await prepareExportVideos(
-    visibleClips,
-    assetMap,
-    opts.videos
-  );
+  const [{ exportVideos, dispose: disposeVideos }, outroLogo] = await Promise.all([
+    prepareExportVideos(visibleClips, assetMap, opts.videos),
+    loadOutroLogoImage(),
+  ]);
 
   const mediaCtx: RenderContextAssets = {
     assets: assetMap,
@@ -1008,22 +1127,36 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
                 if (videoEncoderError) throw videoEncoderError;
                 if (diskWriteError) throw diskWriteError;
 
-                const t = Math.min(endSec - 0.0005, startSec + i / opts.fps);
+                const isOutroFrame = i >= contentFrames;
                 const ts = Math.round((i * 1_000_000) / opts.fps);
 
-                // Lazily mix & encode the next audio window just ahead of the current video frame
-                if (
-                  useStreamingAudio &&
-                  streamAudioEncoder &&
-                  !streamAudioError &&
-                  nextAudioWindowStart < endSec &&
-                  t + 3 >= nextAudioWindowStart
-                ) {
-                  await pumpAudioWindow();
-                }
+                if (!isOutroFrame) {
+                  const t = Math.min(endSec - 0.0005, startSec + i / opts.fps);
 
-                await syncExportVideosForTime(visibleClips, exportVideos, t);
-                renderFrameToCanvas(ctx, w, h, visibleClips, opts.bgColor, t, mediaCtx);
+                  // Lazily mix & encode the next audio window just ahead of the current video frame
+                  if (
+                    useStreamingAudio &&
+                    streamAudioEncoder &&
+                    !streamAudioError &&
+                    nextAudioWindowStart < endSec &&
+                    t + 3 >= nextAudioWindowStart
+                  ) {
+                    await pumpAudioWindow();
+                  }
+
+                  await syncExportVideosForTime(visibleClips, exportVideos, t);
+                  renderFrameToCanvas(ctx, w, h, visibleClips, opts.bgColor, t, mediaCtx);
+                } else {
+                  const outroElapsed = (i - contentFrames) / opts.fps;
+                  renderWazzimaOutroFrame(
+                    ctx,
+                    w,
+                    h,
+                    outroElapsed,
+                    WAZZIMA_OUTRO_DURATION_SEC,
+                    outroLogo
+                  );
+                }
 
                 const dur = Math.max(1, Math.round(((i + 1) * 1_000_000) / opts.fps) - ts);
                 const frame = new VideoFrame(off, {
@@ -1086,11 +1219,14 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
                   percent: pct,
                   frame: i + 1,
                   totalFrames,
-                  stage: diskWritable
-                    ? `Gravando no disco (MP4) · Frame ${i + 1}/${totalFrames}`
-                    : useFragmented
-                      ? `MP4 Stream · Frame ${i + 1}/${totalFrames}`
-                      : `Codificando MP4 (H.264) · Frame ${i + 1}/${totalFrames}`,
+                  stage:
+                    i >= contentFrames
+                      ? `Adicionando logotipo Ecossistema WazzimaGiygg… (${i - contentFrames + 1}/${outroFrames})`
+                      : diskWritable
+                        ? `Gravando no disco (MP4) · Frame ${i + 1}/${totalFrames}`
+                        : useFragmented
+                          ? `MP4 Stream · Frame ${i + 1}/${totalFrames}`
+                          : `Codificando MP4 (H.264) · Frame ${i + 1}/${totalFrames}`,
                 });
 
                 if (i % 4 === 0) {
@@ -1336,16 +1472,31 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
           throw new Error('EXPORT_CANCELLED');
         }
 
-        const t = Math.min(startSec + duration - 0.0005, startSec + i / opts.fps);
-        await syncExportVideosForTime(visibleClips, exportVideos, t);
-        renderFrameToCanvas(ctx, w, h, visibleClips, opts.bgColor, t, mediaCtx);
+        const isOutroFrame = i >= contentFrames;
+        if (!isOutroFrame) {
+          const t = Math.min(startSec + duration - 0.0005, startSec + i / opts.fps);
+          await syncExportVideosForTime(visibleClips, exportVideos, t);
+          renderFrameToCanvas(ctx, w, h, visibleClips, opts.bgColor, t, mediaCtx);
+        } else {
+          const outroElapsed = (i - contentFrames) / opts.fps;
+          renderWazzimaOutroFrame(
+            ctx,
+            w,
+            h,
+            outroElapsed,
+            WAZZIMA_OUTRO_DURATION_SEC,
+            outroLogo
+          );
+        }
         videoTrack?.requestFrame?.();
 
         opts.onProgress({
           percent: Math.min(98, Math.round(((i + 1) / totalFrames) * 100)),
           frame: i + 1,
           totalFrames,
-          stage: `Renderizando ${ext.toUpperCase()} · Frame ${i + 1}/${totalFrames}`,
+          stage: isOutroFrame
+            ? `Adicionando logotipo Ecossistema WazzimaGiygg… (${i - contentFrames + 1}/${outroFrames})`
+            : `Renderizando ${ext.toUpperCase()} · Frame ${i + 1}/${totalFrames}`,
         });
 
         // Pace loop in real time so audio and video maintain exact 1:1 duration & sync

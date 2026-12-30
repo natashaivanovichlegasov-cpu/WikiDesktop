@@ -1815,7 +1815,7 @@ export function renderFrameToCanvas(
           sctx.filter = buildFilterString(clip);
           sctx.translate(width * (0.5 + kf.posX / 100) + transX, height * (0.5 + kf.posY / 100));
           sctx.rotate((kf.rotation * Math.PI) / 180);
-          sctx.scale(kf.scale * transScale * (clip.flipH ? -1 : 1), kf.scale * transScale);
+          sctx.scale(kf.scale * transScale * (clip.flipH ? -1 : 1), kf.scale * transScale * (clip.flipV ? -1 : 1));
           drawVisualContent(sctx, width, height);
           sctx.restore();
 
@@ -1865,7 +1865,7 @@ export function renderFrameToCanvas(
         ctx.filter = buildFilterString(clip);
         ctx.translate(width * (0.5 + kf.posX / 100) + transX, height * (0.5 + kf.posY / 100));
         ctx.rotate((kf.rotation * Math.PI) / 180);
-        ctx.scale(kf.scale * transScale * (clip.flipH ? -1 : 1), kf.scale * transScale);
+        ctx.scale(kf.scale * transScale * (clip.flipH ? -1 : 1), kf.scale * transScale * (clip.flipV ? -1 : 1));
         drawVisualContent(ctx, width, height);
         ctx.restore();
       }

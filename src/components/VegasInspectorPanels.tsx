@@ -2,9 +2,11 @@ import React from 'react';
 import {
   Check,
   ChevronRight,
+  Copy,
   Diamond,
   Download,
   Film,
+  Keyboard,
   Plus,
   RotateCcw,
   Sparkles,
@@ -15,6 +17,7 @@ import {
 import {
   detectBestMp4Engine,
   formatBytes,
+  WAZZIMA_OUTRO_DURATION_SEC,
   type ExportFormat,
   type ExportResolution,
   type ExportResult,
@@ -89,7 +92,8 @@ export const VegasVuMeter: React.FC<{ levelL: number; levelR: number }> = ({
 export const VegasFxPanel: React.FC<{
   clip: ClipItem;
   onUpdate: (patch: Partial<ClipItem>) => void;
-}> = ({ clip, onUpdate }) => {
+  onApplyToAll?: () => void;
+}> = ({ clip, onUpdate, onApplyToAll }) => {
   const fx: VegasFxSettings = clip.vegasFx
     ? {
         ...DEFAULT_VEGAS_FX,
@@ -236,6 +240,17 @@ export const VegasFxPanel: React.FC<{
           />
         </label>
       ))}
+
+      {onApplyToAll && (
+        <button
+          type="button"
+          onClick={onApplyToAll}
+          className="mt-1 flex items-center justify-center gap-1.5 rounded border border-[#f59e0b]/40 bg-[#2d2518] py-1.5 text-[11px] font-medium text-[#fde68a] transition-colors hover:bg-[#3c301c]"
+        >
+          <Copy className="h-3 w-3" />
+          <span>Aplicar FX em todos os clipes</span>
+        </button>
+      )}
     </div>
   );
 };
@@ -429,7 +444,8 @@ export const VegasKeyframesPanel: React.FC<{
 export const VegasAudioPanel: React.FC<{
   clip: ClipItem;
   onUpdate: (patch: Partial<ClipItem>) => void;
-}> = ({ clip, onUpdate }) => {
+  onApplyToAll?: () => void;
+}> = ({ clip, onUpdate, onApplyToAll }) => {
   const afx: AudioFxSettings = clip.audioFx
     ? { ...DEFAULT_AUDIO_FX, ...clip.audioFx }
     : { ...DEFAULT_AUDIO_FX };
@@ -520,9 +536,137 @@ export const VegasAudioPanel: React.FC<{
           className="accent-[#a855f7]"
         />
       </label>
+
+      <div className="flex flex-col gap-1 border-t border-[#262834] pt-2">
+        <span className="text-[10px] font-medium text-[#9ea3b5]">Presets rápidos de nível / voz</span>
+        <div className="grid grid-cols-2 gap-1">
+          {[
+            { label: 'Mudo (0%)', volume: 0, muted: true },
+            { label: 'Fundo (25%)', volume: 0.25, muted: false },
+            { label: 'Normal (100%)', volume: 1, muted: false },
+            { label: 'Boost (135%)', volume: 1.35, muted: false },
+          ].map((p) => (
+            <button
+              key={p.label}
+              type="button"
+              onClick={() => onUpdate({ volume: p.volume, muted: p.muted })}
+              className="rounded border border-[#323544] bg-[#21232f] py-1 text-[10px] text-[#d5d7e0] transition-colors hover:border-[#38bdf8] hover:text-white"
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {onApplyToAll && (
+        <button
+          type="button"
+          onClick={onApplyToAll}
+          className="flex items-center justify-center gap-1.5 rounded border border-[#38bdf8]/40 bg-[#14232e] py-1.5 text-[10px] font-medium text-[#bae6fd] transition-colors hover:bg-[#1a3040]"
+        >
+          <Copy className="h-3 w-3" />
+          <span>Aplicar EQ em todos os áudios</span>
+        </button>
+      )}
     </div>
   );
 };
+
+/* ── Keyboard Shortcuts Cheat Sheet Modal ─────────────────────────────────── */
+const SHORTCUT_GROUPS: Array<{
+  title: string;
+  items: Array<{ keys: string; desc: string }>;
+}> = [
+  {
+    title: 'Reprodução e navegação',
+    items: [
+      { keys: 'Espaço / K', desc: 'Reproduzir ou pausar' },
+      { keys: 'J / L', desc: 'Shuttle reverso / acelerado (-4x a +4x)' },
+      { keys: '← / →', desc: 'Avançar ou voltar 1 quadro' },
+      { keys: 'Home / End', desc: 'Ir ao início ou fim do projeto' },
+      { keys: 'Ctrl + G', desc: 'Ir para timecode específico' },
+    ],
+  },
+  {
+    title: 'Linha do tempo',
+    items: [
+      { keys: 'S', desc: 'Dividir clipe selecionado na agulha' },
+      { keys: 'Shift + S', desc: 'Dividir todas as trilhas na agulha' },
+      { keys: 'M', desc: 'Adicionar / remover marcador na agulha' },
+      { keys: 'I / O', desc: 'Definir início e fim da região de loop' },
+      { keys: 'Ctrl + L', desc: 'Alternar modo Auto-Ripple' },
+      { keys: 'F', desc: 'Ajustar zoom à duração do vídeo' },
+    ],
+  },
+  {
+    title: 'Edição e área de transferência',
+    items: [
+      { keys: 'Ctrl + C', desc: 'Copiar clipe selecionado' },
+      { keys: 'Ctrl + X', desc: 'Recortar clipe selecionado' },
+      { keys: 'Ctrl + V', desc: 'Colar clipe na posição da agulha' },
+      { keys: 'Ctrl + Shift + V', desc: 'Colar atributos (cor, FX, transform, EQ)' },
+      { keys: 'Ctrl + D', desc: 'Duplicar clipe logo após ele' },
+      { keys: 'Del / Backspace', desc: 'Excluir clipe selecionado' },
+    ],
+  },
+  {
+    title: 'Projeto',
+    items: [
+      { keys: 'Ctrl + Z / Ctrl + Y', desc: 'Desfazer / Refazer' },
+      { keys: 'Ctrl + S', desc: 'Salvar projeto localmente' },
+      { keys: '?', desc: 'Abrir ou fechar este guia de atalhos' },
+    ],
+  },
+];
+
+export const VegasShortcutsModal: React.FC<{ onClose: () => void }> = ({ onClose }) => (
+  <div
+    className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+    onClick={onClose}
+  >
+    <div
+      onClick={(e) => e.stopPropagation()}
+      className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[#323544] bg-[#181922] text-[#f1f2f6] shadow-2xl"
+    >
+      <div className="flex items-center justify-between border-b border-[#2a2c38] px-4 py-3">
+        <div className="flex items-center gap-2">
+          <Keyboard className="h-4 w-4 text-[#a78bfa]" />
+          <h3 className="text-sm font-semibold">Atalhos do Alpha Player V1</h3>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fechar atalhos"
+          className="rounded p-1 text-[#9ea3b5] hover:bg-[#252734] hover:text-white"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+      <div className="grid gap-4 overflow-y-auto p-4 sm:grid-cols-2">
+        {SHORTCUT_GROUPS.map((group) => (
+          <div
+            key={group.title}
+            className="flex flex-col gap-2 rounded-lg border border-[#2a2c38] bg-[#12131a] p-3"
+          >
+            <h4 className="text-[11px] font-semibold uppercase tracking-wide text-[#c4b5fd]">
+              {group.title}
+            </h4>
+            <div className="flex flex-col gap-1.5">
+              {group.items.map((item) => (
+                <div key={item.keys} className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="text-[#c8cbd8]">{item.desc}</span>
+                  <kbd className="shrink-0 rounded border border-[#383b4d] bg-[#1e202b] px-1.5 py-0.5 font-mono text-[10px] text-[#fbbf24]">
+                    {item.keys}
+                  </kbd>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  </div>
+);
 
 /**
  * Sanitizes a user-provided video title into a safe cross-platform filename
@@ -582,7 +726,8 @@ export const VegasRenderModal: React.FC<{
     props.exportLoopOnly && props.hasLoopRegion && props.loopStart != null && props.loopEnd != null
       ? Math.max(0.5, props.loopEnd - props.loopStart)
       : props.totalDuration;
-  const estBytes = estimateExportBytes(renderDur, props.exportBitrate, props.exportIncludeAudio);
+  const totalExportDur = renderDur + WAZZIMA_OUTRO_DURATION_SEC;
+  const estBytes = estimateExportBytes(totalExportDur, props.exportBitrate, props.exportIncludeAudio);
   const useStreamMode =
     props.exportFormat === 'mp4' && shouldUseFragmentedStream(estBytes, memProfile);
 
@@ -806,7 +951,14 @@ export const VegasRenderModal: React.FC<{
           {/* Summary Bar */}
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-[#14151c] px-3 py-2 text-[11px] text-[#a3a7b8]">
             <span>
-              Duração: <strong className="font-mono text-white">{formatTimecodeSMPTE(renderDur, props.exportFps)}</strong> · {props.aspectRatio}
+              Duração:{' '}
+              <strong className="font-mono text-white">
+                {formatTimecodeSMPTE(totalExportDur, props.exportFps)}
+              </strong>{' '}
+              <span className="text-[10px] text-[#8e92a6]">
+                (inclui +{WAZZIMA_OUTRO_DURATION_SEC}s logo final)
+              </span>{' '}
+              · {props.aspectRatio}
             </span>
             <span className="tabular-nums">
               ≈ {formatBytes(estBytes)}
