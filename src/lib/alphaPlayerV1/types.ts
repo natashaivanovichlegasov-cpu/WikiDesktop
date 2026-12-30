@@ -1,6 +1,14 @@
 export type AspectRatioId = '16:9' | '9:16' | '1:1' | '4:5' | '21:9';
 
-export type TrackId = 'text' | 'video' | 'overlay' | 'audio';
+export type BaseTrackId = 'text' | 'video' | 'overlay' | 'audio';
+
+export type TrackId = BaseTrackId | (string & {});
+
+export interface CustomTrackDef {
+  id: string;
+  label: string;
+  kind: BaseTrackId;
+}
 
 export type BlendModeId = 'source-over' | 'lighter' | 'multiply' | 'screen' | 'overlay';
 
@@ -183,7 +191,23 @@ export type StickerKind =
   | 'frame-cinema'
   | 'arrow-right'
   | 'star-burst'
-  | 'progress-bar';
+  | 'progress-bar'
+  | 'shape-rect'
+  | 'shape-rounded'
+  | 'shape-circle'
+  | 'shape-ellipse'
+  | 'shape-triangle'
+  | 'shape-diamond'
+  | 'shape-pentagon'
+  | 'shape-hexagon'
+  | 'shape-star'
+  | 'shape-heart'
+  | 'shape-arrow'
+  | 'shape-line';
+
+export function isGeometricShapeKind(kind?: StickerKind): boolean {
+  return Boolean(kind && kind.startsWith('shape-'));
+}
 
 export interface MediaAsset {
   id: string;
@@ -287,6 +311,7 @@ export interface ClipItem {
   fadeOut: number;
   fadeCurve?: FadeCurveId;
   transitionIn: TransitionId;
+  transitionOut?: TransitionId;
   filter: FilterPresetId;
   adjustments: ClipAdjustments;
   // Sony Vegas Pro extensions
@@ -302,6 +327,11 @@ export interface ClipItem {
   textStyle?: 'clean' | 'box' | 'lowerThird' | 'outline' | 'boldTitle';
   textAlign?: 'left' | 'center' | 'right';
   textAnim?: TextAnimId;
+  // Geometric shape styling
+  shapeFill?: string;
+  shapeStroke?: string;
+  shapeStrokeWidth?: number;
+  shapeFilled?: boolean;
   waveform?: number[];
 }
 
@@ -311,12 +341,14 @@ export interface AlphaPlayerProject {
   aspectRatio: AspectRatioId;
   bgColor: string;
   fps: number;
+  letterbox?: boolean;
   updatedAt: number;
   clips: ClipItem[];
   markers?: TimelineMarker[];
   loopStart?: number | null;
   loopEnd?: number | null;
   trackSettings?: Record<TrackId, TrackSettings>;
+  extraTracks?: CustomTrackDef[];
 }
 
 export const DEFAULT_ADJUSTMENTS: ClipAdjustments = {
@@ -350,12 +382,47 @@ export const DEFAULT_AUDIO_FX: AudioFxSettings = {
   pitch: 0,
 };
 
-export const DEFAULT_TRACK_SETTINGS: Record<TrackId, TrackSettings> = {
-  text: { muted: false, solo: false, locked: false, volume: 1, blendMode: 'source-over' },
-  overlay: { muted: false, solo: false, locked: false, volume: 1, blendMode: 'source-over' },
-  video: { muted: false, solo: false, locked: false, volume: 1, blendMode: 'source-over' },
-  audio: { muted: false, solo: false, locked: false, volume: 1, blendMode: 'source-over' },
+export const BASE_TRACK_IDS: BaseTrackId[] = ['text', 'overlay', 'video', 'audio'];
+
+export const DEFAULT_TRACK_SETTING: TrackSettings = {
+  muted: false,
+  solo: false,
+  locked: false,
+  volume: 1,
+  blendMode: 'source-over',
 };
+
+export const DEFAULT_TRACK_SETTINGS: Record<TrackId, TrackSettings> = {
+  text: { ...DEFAULT_TRACK_SETTING },
+  overlay: { ...DEFAULT_TRACK_SETTING },
+  video: { ...DEFAULT_TRACK_SETTING },
+  audio: { ...DEFAULT_TRACK_SETTING },
+};
+
+export function getTrackKind(trackId: TrackId, extraTracks?: CustomTrackDef[]): BaseTrackId {
+  if (trackId === 'text' || trackId === 'overlay' || trackId === 'video' || trackId === 'audio') {
+    return trackId as BaseTrackId;
+  }
+  const found = extraTracks?.find((t) => t.id === trackId);
+  if (found) return found.kind;
+  if (trackId.startsWith('text')) return 'text';
+  if (trackId.startsWith('overlay')) return 'overlay';
+  if (trackId.startsWith('audio')) return 'audio';
+  return 'video';
+}
+
+export function isAudioTrack(trackId: TrackId, extraTracks?: CustomTrackDef[]): boolean {
+  return getTrackKind(trackId, extraTracks) === 'audio';
+}
+
+/** Returns visual tracks in bottom-to-top render order (video -> overlay -> text). */
+export function getAllVisualTrackOrder(extraTracks?: CustomTrackDef[]): TrackId[] {
+  const extras = extraTracks ?? [];
+  const videoExtras = extras.filter((t) => t.kind === 'video').map((t) => t.id);
+  const overlayExtras = extras.filter((t) => t.kind === 'overlay').map((t) => t.id);
+  const textExtras = extras.filter((t) => t.kind === 'text').map((t) => t.id);
+  return ['video', ...videoExtras, 'overlay', ...overlayExtras, 'text', ...textExtras];
+}
 
 export const BLEND_MODE_LABELS: Record<BlendModeId, string> = {
   'source-over': 'Normal',

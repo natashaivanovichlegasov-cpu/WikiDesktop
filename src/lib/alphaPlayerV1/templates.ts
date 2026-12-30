@@ -2,15 +2,19 @@ import { AUDIO_SYNTH_LIBRARY } from './audio';
 import {
   DEFAULT_ADJUSTMENTS,
   DEFAULT_AUDIO_FX,
+  DEFAULT_TRACK_SETTING,
   DEFAULT_TRACK_SETTINGS,
   DEFAULT_VEGAS_FX,
   uid,
   type AspectRatioId,
   type AlphaPlayerProject,
   type ClipItem,
+  type CustomTrackDef,
   type ProceduralSceneId,
   type StickerKind,
   type TextAnimId,
+  type TrackId,
+  type TrackSettings,
 } from './types';
 
 export interface ScenePresetDef {
@@ -359,6 +363,38 @@ export const STICKER_PRESETS: StickerPresetDef[] = [
   { id: 'progress-bar', label: 'Barra de Progresso', desc: 'Linha animada na base', color: '#6d4aff' },
   { id: 'arrow-right', label: 'Seta Animada', desc: 'Destaque direcional', color: '#f59e0b' },
   { id: 'star-burst', label: 'Selo Estrela', desc: 'Destaque giratório', color: '#eab308' },
+];
+
+export interface GeometricShapePresetDef {
+  id: StickerKind;
+  label: string;
+  shortLabel: string;
+}
+
+export const GEOMETRIC_SHAPE_PRESETS: GeometricShapePresetDef[] = [
+  { id: 'shape-rect', label: 'Retângulo', shortLabel: 'Retâng.' },
+  { id: 'shape-rounded', label: 'Retângulo Arred.', shortLabel: 'Arred.' },
+  { id: 'shape-circle', label: 'Círculo', shortLabel: 'Círculo' },
+  { id: 'shape-ellipse', label: 'Elipse', shortLabel: 'Elipse' },
+  { id: 'shape-triangle', label: 'Triângulo', shortLabel: 'Triâng.' },
+  { id: 'shape-diamond', label: 'Losango', shortLabel: 'Losango' },
+  { id: 'shape-pentagon', label: 'Pentágono', shortLabel: 'Pentág.' },
+  { id: 'shape-hexagon', label: 'Hexágono', shortLabel: 'Hexág.' },
+  { id: 'shape-star', label: 'Estrela', shortLabel: 'Estrela' },
+  { id: 'shape-heart', label: 'Coração', shortLabel: 'Coração' },
+  { id: 'shape-arrow', label: 'Seta', shortLabel: 'Seta' },
+  { id: 'shape-line', label: 'Linha', shortLabel: 'Linha' },
+];
+
+export const SHAPE_COLOR_SWATCHES: string[] = [
+  '#7c5cff',
+  '#38bdf8',
+  '#10b981',
+  '#f59e0b',
+  '#ef4444',
+  '#ec4899',
+  '#ffffff',
+  '#0f172a',
 ];
 
 export function makeBaseClip(partial: Partial<ClipItem> & Pick<ClipItem, 'track' | 'name' | 'kind' | 'start' | 'duration' | 'color'>): ClipItem {
@@ -4656,24 +4692,37 @@ export function loadSavedProject(): AlphaPlayerProject {
     if (!raw) return createDefaultProject();
     const parsed = JSON.parse(raw) as AlphaPlayerProject;
     if (!parsed || !Array.isArray(parsed.clips)) return createDefaultProject();
+    const extraTracks: CustomTrackDef[] = Array.isArray(parsed.extraTracks)
+      ? parsed.extraTracks.filter(
+          (t): t is CustomTrackDef =>
+            Boolean(
+              t &&
+                typeof t.id === 'string' &&
+                t.id.trim().length > 0 &&
+                typeof t.label === 'string' &&
+                (t.kind === 'text' || t.kind === 'overlay' || t.kind === 'video' || t.kind === 'audio')
+            )
+        )
+      : [];
+    const hydratedSettings: Record<TrackId, TrackSettings> = {
+      text: { ...DEFAULT_TRACK_SETTINGS.text, ...parsed.trackSettings?.text },
+      overlay: { ...DEFAULT_TRACK_SETTINGS.overlay, ...parsed.trackSettings?.overlay },
+      video: { ...DEFAULT_TRACK_SETTINGS.video, ...parsed.trackSettings?.video },
+      audio: { ...DEFAULT_TRACK_SETTINGS.audio, ...parsed.trackSettings?.audio },
+    };
+    for (const et of extraTracks) {
+      hydratedSettings[et.id] = {
+        ...DEFAULT_TRACK_SETTING,
+        ...(parsed.trackSettings?.[et.id] ?? {}),
+      };
+    }
     return {
       ...parsed,
       markers: Array.isArray(parsed.markers) ? parsed.markers : [],
       loopStart: typeof parsed.loopStart === 'number' ? parsed.loopStart : null,
       loopEnd: typeof parsed.loopEnd === 'number' ? parsed.loopEnd : null,
-      trackSettings: parsed.trackSettings
-        ? {
-            text: { ...DEFAULT_TRACK_SETTINGS.text, ...parsed.trackSettings.text },
-            overlay: { ...DEFAULT_TRACK_SETTINGS.overlay, ...parsed.trackSettings.overlay },
-            video: { ...DEFAULT_TRACK_SETTINGS.video, ...parsed.trackSettings.video },
-            audio: { ...DEFAULT_TRACK_SETTINGS.audio, ...parsed.trackSettings.audio },
-          }
-        : {
-            text: { ...DEFAULT_TRACK_SETTINGS.text },
-            overlay: { ...DEFAULT_TRACK_SETTINGS.overlay },
-            video: { ...DEFAULT_TRACK_SETTINGS.video },
-            audio: { ...DEFAULT_TRACK_SETTINGS.audio },
-          },
+      extraTracks,
+      trackSettings: hydratedSettings,
       clips: parsed.clips
         .filter(
           (c) =>

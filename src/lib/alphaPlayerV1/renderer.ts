@@ -1,9 +1,12 @@
 import {
   applyFadeCurve,
   FILTER_PRESETS,
+  getAllVisualTrackOrder,
   interpolateClipTransform,
+  isGeometricShapeKind,
   type BlendModeId,
   type ClipItem,
+  type CustomTrackDef,
   type MediaAsset,
   type ProceduralSceneId,
   type StickerKind,
@@ -1520,6 +1523,161 @@ function drawSticker(
   ctx.restore();
 }
 
+function drawPolygonPath(
+  ctx: CanvasRenderingContext2D,
+  sides: number,
+  radius: number,
+  startAngle = -Math.PI / 2
+): void {
+  ctx.beginPath();
+  for (let i = 0; i < sides; i++) {
+    const a = startAngle + (i * Math.PI * 2) / sides;
+    const x = Math.cos(a) * radius;
+    const y = Math.sin(a) * radius;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+}
+
+function drawGeometricShape(
+  ctx: CanvasRenderingContext2D,
+  clip: ClipItem,
+  w: number,
+  h: number,
+  kf: { scale: number; posX: number; posY: number; rotation: number; opacity: number },
+  transX: number,
+  transScale: number,
+  blendMode: BlendModeId
+): void {
+  const kind = clip.stickerKind!;
+  const unit = Math.min(w, h) / 100;
+  const r = unit * 16;
+  const filled = clip.shapeFilled !== false;
+  const fillCol = clip.shapeFill || clip.color || '#7c5cff';
+  const strokeCol = clip.shapeStroke || '#ffffff';
+  const strokeW = Math.max(0, Number(clip.shapeStrokeWidth ?? (filled ? 0 : 4))) * (unit / 7.2);
+
+  ctx.save();
+  ctx.globalCompositeOperation = blendMode;
+  ctx.globalAlpha = Math.max(0, Math.min(1, kf.opacity));
+  ctx.translate(w * (0.5 + kf.posX / 100) + transX, h * (0.5 + kf.posY / 100));
+  ctx.rotate((kf.rotation * Math.PI) / 180);
+  ctx.scale(
+    kf.scale * transScale * (clip.flipH ? -1 : 1),
+    kf.scale * transScale * (clip.flipV ? -1 : 1)
+  );
+
+  ctx.fillStyle = fillCol;
+  ctx.strokeStyle = strokeCol;
+  ctx.lineWidth = Math.max(1, strokeW || unit * 0.6);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+
+  const applyPaint = (isStrokeOnly = false) => {
+    if (!isStrokeOnly && filled) ctx.fill();
+    if (isStrokeOnly || !filled || (clip.shapeStrokeWidth ?? 0) > 0) {
+      if (isStrokeOnly && filled && (clip.shapeStrokeWidth ?? 0) === 0) {
+        ctx.strokeStyle = fillCol;
+        ctx.lineWidth = Math.max(2, unit * 1.4);
+      }
+      ctx.stroke();
+    }
+  };
+
+  switch (kind) {
+    case 'shape-rect':
+      ctx.beginPath();
+      ctx.rect(-r * 1.35, -r * 0.85, r * 2.7, r * 1.7);
+      applyPaint();
+      break;
+    case 'shape-rounded':
+      ctx.beginPath();
+      ctx.roundRect(-r * 1.35, -r * 0.85, r * 2.7, r * 1.7, r * 0.32);
+      applyPaint();
+      break;
+    case 'shape-circle':
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      applyPaint();
+      break;
+    case 'shape-ellipse':
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * 1.4, r * 0.82, 0, 0, Math.PI * 2);
+      applyPaint();
+      break;
+    case 'shape-triangle':
+      drawPolygonPath(ctx, 3, r * 1.15);
+      applyPaint();
+      break;
+    case 'shape-diamond':
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 1.15);
+      ctx.lineTo(r * 0.95, 0);
+      ctx.lineTo(0, r * 1.15);
+      ctx.lineTo(-r * 0.95, 0);
+      ctx.closePath();
+      applyPaint();
+      break;
+    case 'shape-pentagon':
+      drawPolygonPath(ctx, 5, r * 1.05);
+      applyPaint();
+      break;
+    case 'shape-hexagon':
+      drawPolygonPath(ctx, 6, r * 1.05, 0);
+      applyPaint();
+      break;
+    case 'shape-star': {
+      const outer = r * 1.12;
+      const inner = r * 0.48;
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const a = -Math.PI / 2 + (i * Math.PI) / 5;
+        const rr = i % 2 === 0 ? outer : inner;
+        const x = Math.cos(a) * rr;
+        const y = Math.sin(a) * rr;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      applyPaint();
+      break;
+    }
+    case 'shape-heart': {
+      ctx.beginPath();
+      const s = r * 0.95;
+      ctx.moveTo(0, s * 0.92);
+      ctx.bezierCurveTo(-s * 1.4, s * 0.15, -s * 1.25, -s * 0.95, 0, -s * 0.3);
+      ctx.bezierCurveTo(s * 1.25, -s * 0.95, s * 1.4, s * 0.15, 0, s * 0.92);
+      ctx.closePath();
+      applyPaint();
+      break;
+    }
+    case 'shape-arrow':
+      ctx.beginPath();
+      ctx.moveTo(-r * 1.25, -r * 0.35);
+      ctx.lineTo(r * 0.25, -r * 0.35);
+      ctx.lineTo(r * 0.25, -r * 0.85);
+      ctx.lineTo(r * 1.25, 0);
+      ctx.lineTo(r * 0.25, r * 0.85);
+      ctx.lineTo(r * 0.25, r * 0.35);
+      ctx.lineTo(-r * 1.25, r * 0.35);
+      ctx.closePath();
+      applyPaint();
+      break;
+    case 'shape-line':
+      ctx.beginPath();
+      ctx.moveTo(-r * 1.4, 0);
+      ctx.lineTo(r * 1.4, 0);
+      applyPaint(true);
+      break;
+    default:
+      break;
+  }
+
+  ctx.restore();
+}
+
 function drawTextOverlay(
   ctx: CanvasRenderingContext2D,
   clip: ClipItem,
@@ -1699,6 +1857,8 @@ export interface RenderContextAssets {
   images: Map<string, HTMLImageElement>;
   videos: Map<string, HTMLVideoElement>;
   trackSettings?: Record<TrackId, TrackSettings>;
+  extraTracks?: CustomTrackDef[];
+  letterbox?: boolean;
 }
 
 export function renderFrameToCanvas(
@@ -1714,7 +1874,7 @@ export function renderFrameToCanvas(
   ctx.fillStyle = bgColor || '#09090d';
   ctx.fillRect(0, 0, width, height);
 
-  const trackOrder: TrackId[] = ['video', 'overlay', 'text'];
+  const trackOrder: TrackId[] = getAllVisualTrackOrder(media.extraTracks);
   for (const track of trackOrder) {
     const blendMode: BlendModeId = media.trackSettings?.[track]?.blendMode ?? 'source-over';
     const trackClipsAll = clips.filter((c) => c.track === track);
@@ -1758,17 +1918,50 @@ export function renderFrameToCanvas(
         }
       }
 
+      // Transition out transform (symmetric exit transition)
+      const transOut = clip.transitionOut ?? 'none';
+      const remaining = clip.duration - localT;
+      if (transOut !== 'none' && remaining < tDur && remaining >= 0) {
+        const p = Math.max(0, Math.min(1, remaining / Math.max(0.01, tDur)));
+        const ease = 1 - Math.pow(1 - p, 3);
+        if (transOut === 'fade' || transOut === 'dissolve') {
+          alpha *= ease;
+        } else if (transOut === 'slideLeft') {
+          transX -= (1 - ease) * width;
+        } else if (transOut === 'slideRight') {
+          transX += (1 - ease) * width;
+        } else if (transOut === 'zoomIn') {
+          transScale *= 1 + (1 - ease) * 0.25;
+          alpha *= ease;
+        } else if (transOut === 'flash') {
+          flashAlpha = Math.max(flashAlpha, Math.max(0, 1 - p * 1.4));
+        }
+      }
+
       if (clip.kind === 'text') {
         drawTextOverlay(ctx, clip, width, height, localT, { ...kf, opacity: alpha }, blendMode);
         continue;
       }
 
       if (clip.kind === 'sticker' && clip.stickerKind) {
-        ctx.save();
-        ctx.globalCompositeOperation = blendMode;
-        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-        drawSticker(ctx, clip.stickerKind, width, height, localT, clip.duration);
-        ctx.restore();
+        if (isGeometricShapeKind(clip.stickerKind)) {
+          drawGeometricShape(
+            ctx,
+            clip,
+            width,
+            height,
+            { ...kf, opacity: alpha },
+            transX,
+            transScale,
+            blendMode
+          );
+        } else {
+          ctx.save();
+          ctx.globalCompositeOperation = blendMode;
+          ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+          drawSticker(ctx, clip.stickerKind, width, height, localT, clip.duration);
+          ctx.restore();
+        }
         continue;
       }
 
@@ -1936,6 +2129,19 @@ export function renderFrameToCanvas(
         ctx.fillRect(0, 0, width, height);
         ctx.restore();
       }
+    }
+  }
+
+  // Authentic 2.39:1 Anamorphic Cinema Letterbox bars
+  if (media.letterbox) {
+    const targetH = width / 2.39;
+    if (height > targetH + 4) {
+      const barH = Math.round((height - targetH) / 2);
+      ctx.save();
+      ctx.fillStyle = '#000000';
+      ctx.fillRect(0, 0, width, barH);
+      ctx.fillRect(0, height - barH, width, barH);
+      ctx.restore();
     }
   }
 

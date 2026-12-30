@@ -1,11 +1,15 @@
 import {
   ASPECT_RATIOS,
+  BASE_TRACK_IDS,
   DEFAULT_ADJUSTMENTS,
+  DEFAULT_TRACK_SETTING,
   DEFAULT_TRACK_SETTINGS,
   uid,
   type AlphaPlayerProject,
   type AspectRatioId,
+  type BaseTrackId,
   type ClipItem,
+  type CustomTrackDef,
   type TimelineMarker,
   type TrackId,
   type TrackSettings,
@@ -17,7 +21,7 @@ export interface ParsedSubtitleCue {
   text: string;
 }
 
-const VALID_TRACKS = new Set<TrackId>(['text', 'video', 'overlay', 'audio']);
+const VALID_BASE_TRACKS = new Set<BaseTrackId>(BASE_TRACK_IDS);
 const VALID_KINDS = new Set<ClipItem['kind']>([
   'video',
   'image',
@@ -232,11 +236,29 @@ export function validateImportedProject(raw: unknown): AlphaPlayerProject | null
   const fpsNum = Number(obj.fps);
   const fps = Number.isFinite(fpsNum) && fpsNum >= 12 && fpsNum <= 120 ? Math.round(fpsNum) : 30;
 
+  const extraTracks: CustomTrackDef[] = [];
+  const validTrackIds = new Set<string>(BASE_TRACK_IDS);
+  if (Array.isArray(obj.extraTracks)) {
+    for (const rawTrack of obj.extraTracks) {
+      if (!rawTrack || typeof rawTrack !== 'object') continue;
+      const t = rawTrack as Record<string, unknown>;
+      const id = typeof t.id === 'string' ? t.id.trim() : '';
+      const kind = typeof t.kind === 'string' ? (t.kind as BaseTrackId) : null;
+      if (!id || validTrackIds.has(id) || !kind || !VALID_BASE_TRACKS.has(kind)) continue;
+      const label =
+        typeof t.label === 'string' && t.label.trim().length > 0
+          ? t.label.trim().slice(0, 40)
+          : `${kind} ${extraTracks.length + 2}`;
+      extraTracks.push({ id, label, kind });
+      validTrackIds.add(id);
+    }
+  }
+
   const clips: ClipItem[] = [];
   for (const item of obj.clips) {
     if (!item || typeof item !== 'object') continue;
     const c = item as Record<string, unknown>;
-    const track = typeof c.track === 'string' && VALID_TRACKS.has(c.track as TrackId)
+    const track = typeof c.track === 'string' && validTrackIds.has(c.track)
       ? (c.track as TrackId)
       : null;
     const kind = typeof c.kind === 'string' && VALID_KINDS.has(c.kind as ClipItem['kind'])
@@ -314,17 +336,23 @@ export function validateImportedProject(raw: unknown): AlphaPlayerProject | null
       ? obj.loopEnd
       : null;
 
-  let trackSettings: Record<TrackId, TrackSettings> = {
+  const trackSettings: Record<TrackId, TrackSettings> = {
     text: { ...DEFAULT_TRACK_SETTINGS.text },
     overlay: { ...DEFAULT_TRACK_SETTINGS.overlay },
     video: { ...DEFAULT_TRACK_SETTINGS.video },
     audio: { ...DEFAULT_TRACK_SETTINGS.audio },
   };
+  for (const et of extraTracks) {
+    trackSettings[et.id] = { ...DEFAULT_TRACK_SETTING };
+  }
   if (obj.trackSettings && typeof obj.trackSettings === 'object') {
     const rawTs = obj.trackSettings as Partial<Record<TrackId, Partial<TrackSettings>>>;
-    for (const tr of ['text', 'overlay', 'video', 'audio'] as TrackId[]) {
+    for (const tr of validTrackIds) {
       if (rawTs[tr] && typeof rawTs[tr] === 'object') {
-        trackSettings[tr] = { ...DEFAULT_TRACK_SETTINGS[tr], ...rawTs[tr] };
+        trackSettings[tr] = {
+          ...(trackSettings[tr] ?? DEFAULT_TRACK_SETTING),
+          ...rawTs[tr],
+        };
       }
     }
   }
@@ -335,11 +363,13 @@ export function validateImportedProject(raw: unknown): AlphaPlayerProject | null
     aspectRatio,
     bgColor,
     fps,
+    letterbox: Boolean(obj.letterbox),
     updatedAt: Date.now(),
     clips,
     markers,
     loopStart,
     loopEnd,
+    extraTracks,
     trackSettings,
   };
 }

@@ -10,8 +10,10 @@ import {
 import { renderFrameToCanvas, type RenderContextAssets } from './renderer';
 import {
   DEFAULT_TRACK_SETTINGS,
+  isAudioTrack,
   type AudioFxSettings,
   type ClipItem,
+  type CustomTrackDef,
   type MediaAsset,
   type TrackId,
   type TrackSettings,
@@ -148,11 +150,13 @@ export interface ExportOptions {
   endSec: number;
   includeAudio: boolean;
   bgColor: string;
+  letterbox?: boolean;
   clips: ClipItem[];
   assets: MediaAsset[];
   images: Map<string, HTMLImageElement>;
   videos: Map<string, HTMLVideoElement>;
   trackSettings: Record<TrackId, TrackSettings>;
+  extraTracks?: CustomTrackDef[];
   streamToDisk?: boolean;
   suggestedFileName?: string;
   onProgress: (info: { percent: number; frame: number; totalFrames: number; stage: string }) => void;
@@ -173,9 +177,10 @@ export function isTrackAudible(
   track: TrackId,
   settings: Record<TrackId, TrackSettings> = DEFAULT_TRACK_SETTINGS
 ): boolean {
-  const anySolo = (Object.keys(settings) as TrackId[]).some((k) => settings[k].solo);
-  if (anySolo) return settings[track].solo && !settings[track].muted;
-  return !settings[track].muted;
+  const anySolo = (Object.keys(settings) as TrackId[]).some((k) => Boolean(settings[k]?.solo));
+  const entry = settings[track];
+  if (anySolo) return Boolean(entry?.solo) && !Boolean(entry?.muted);
+  return !Boolean(entry?.muted);
 }
 
 export function isTrackVisible(
@@ -262,7 +267,7 @@ async function renderAudioMixOffline(
 
   const audioClips = clips.filter(
     (c) =>
-      (c.track === 'audio' || c.kind === 'audio' || c.kind === 'video') &&
+      (isAudioTrack(c.track) || c.kind === 'audio' || c.kind === 'video') &&
       !c.muted &&
       isTrackAudible(c.track, trackSettings) &&
       c.start + c.duration > startSec &&
@@ -840,6 +845,8 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
     images: opts.images,
     videos: exportVideos,
     trackSettings: opts.trackSettings,
+    extraTracks: opts.extraTracks,
+    letterbox: opts.letterbox,
   };
 
   try {
@@ -881,7 +888,7 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
       opts.includeAudio &&
       opts.clips.some(
         (c) =>
-          (c.track === 'audio' || c.kind === 'audio' || c.kind === 'video') &&
+          (isAudioTrack(c.track, opts.extraTracks) || c.kind === 'audio' || c.kind === 'video') &&
           !c.muted &&
           isTrackAudible(c.track, opts.trackSettings) &&
           c.start + c.duration > startSec &&
@@ -917,7 +924,7 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
             if (!streamAudioCfg) {
               const hasSynthOrAudioClip = opts.clips.some(
                 (c) =>
-                  (c.track === 'audio' || c.kind === 'audio') &&
+                  (isAudioTrack(c.track, opts.extraTracks) || c.kind === 'audio') &&
                   !c.muted &&
                   isTrackAudible(c.track, opts.trackSettings) &&
                   c.start + c.duration > startSec &&
@@ -964,7 +971,7 @@ export async function exportProjectToVideo(opts: ExportOptions): Promise<ExportR
             if (!encodedAudio) {
               const hasSynthOrAudioClip = opts.clips.some(
                 (c) =>
-                  (c.track === 'audio' || c.kind === 'audio') &&
+                  (isAudioTrack(c.track, opts.extraTracks) || c.kind === 'audio') &&
                   !c.muted &&
                   isTrackAudible(c.track, opts.trackSettings) &&
                   c.start + c.duration > startSec &&

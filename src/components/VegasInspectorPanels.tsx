@@ -668,6 +668,148 @@ export const VegasShortcutsModal: React.FC<{ onClose: () => void }> = ({ onClose
   </div>
 );
 
+/* ── Multi-Project Library Modal ──────────────────────────────────────────── */
+export interface ProjectLibraryItem {
+  id: string;
+  name: string;
+  aspectRatio: AspectRatioId;
+  fps: number;
+  clipCount: number;
+  durationSec: number;
+  updatedAt: number;
+}
+
+export const VegasProjectsModal: React.FC<{
+  activeId: string;
+  items: ProjectLibraryItem[];
+  onSaveCurrent: () => void;
+  onCreateNew: () => void;
+  onOpen: (id: string) => void;
+  onDuplicate: (id: string) => void;
+  onDelete: (id: string) => void;
+  onClose: () => void;
+}> = ({
+  activeId,
+  items,
+  onSaveCurrent,
+  onCreateNew,
+  onOpen,
+  onDuplicate,
+  onDelete,
+  onClose,
+}) => (
+  <div
+    className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+    onClick={onClose}
+  >
+    <div
+      onClick={(e) => e.stopPropagation()}
+      className="flex max-h-[85vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-[#323544] bg-[#181922] text-[#f1f2f6] shadow-2xl"
+    >
+      <div className="flex items-center justify-between border-b border-[#2a2c38] px-4 py-3">
+        <div className="flex items-center gap-2">
+          <Film className="h-4 w-4 text-[#a78bfa]" />
+          <h3 className="text-sm font-semibold">Biblioteca de Projetos ({items.length})</h3>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fechar biblioteca"
+          className="rounded p-1 text-[#9ea3b5] hover:bg-[#252734] hover:text-white"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#262834] bg-[#13141c] px-4 py-2.5">
+        <button
+          type="button"
+          onClick={onSaveCurrent}
+          className="flex items-center gap-1.5 rounded-md bg-[#7c5cff] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#6a48f5]"
+        >
+          <Check className="h-3.5 w-3.5" />
+          <span>Salvar projeto atual</span>
+        </button>
+        <button
+          type="button"
+          onClick={onCreateNew}
+          className="flex items-center gap-1.5 rounded-md border border-[#323544] bg-[#22242e] px-3 py-1.5 text-xs font-medium text-[#e6e8f0] hover:bg-[#2c2f3c]"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>Novo projeto</span>
+        </button>
+      </div>
+      <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-4">
+        {items.length === 0 ? (
+          <p className="py-6 text-center text-xs text-[#8e92a6]">
+            Nenhum projeto salvo ainda. Clique em Salvar projeto atual para iniciar sua biblioteca.
+          </p>
+        ) : (
+          items.map((item) => {
+            const isActive = item.id === activeId;
+            const dateStr = new Date(item.updatedAt).toLocaleString('pt-BR', {
+              day: '2-digit',
+              month: '2-digit',
+              hour: '2-digit',
+              minute: '2-digit',
+            });
+            return (
+              <div
+                key={item.id}
+                className={`flex items-center justify-between gap-3 rounded-lg border p-3 transition-colors ${
+                  isActive
+                    ? 'border-[#7c5cff] bg-[#231f3b]'
+                    : 'border-[#2b2d3b] bg-[#12131a] hover:border-[#3e4257]'
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-xs font-semibold text-white">{item.name}</span>
+                    {isActive && (
+                      <span className="shrink-0 rounded bg-[#7c5cff]/30 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-[#ddd6fe]">
+                        Aberto
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 font-mono text-[10px] text-[#9ea3b5]">
+                    {item.aspectRatio} · {item.fps} fps · {item.clipCount} clipe(s) · {item.durationSec.toFixed(1)}s · {dateStr}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  {!isActive && (
+                    <button
+                      type="button"
+                      onClick={() => onOpen(item.id)}
+                      className="rounded border border-[#7c5cff]/50 bg-[#2f294a] px-2.5 py-1 text-[11px] font-medium text-[#e9e5ff] hover:bg-[#3f3666]"
+                    >
+                      Abrir
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onDuplicate(item.id)}
+                    title="Duplicar projeto"
+                    className="rounded border border-[#323544] bg-[#22242e] p-1.5 text-[#c8cbd8] hover:text-white"
+                  >
+                    <Copy className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDelete(item.id)}
+                    title="Excluir projeto"
+                    className="rounded border border-[#3f2328] bg-[#2a171b] p-1.5 text-[#fca5a5] hover:bg-[#3b1d22]"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })
+        )}
+      </div>
+    </div>
+  </div>
+);
+
 /**
  * Sanitizes a user-provided video title into a safe cross-platform filename
  * while keeping accents, spaces, hyphens, underscores, and parentheses.
