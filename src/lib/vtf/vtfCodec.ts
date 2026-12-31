@@ -349,10 +349,6 @@ export interface EncodeVtfOptions {
   includeLowRes?: boolean;
   /** Optional explicit mipmap count (capped to valid chain length). */
   maxMipmapCount?: number;
-  /** Propagates RGB from visible pixels into alpha=0 pixels to prevent dark/white halos during DXT compression & filtering. */
-  bleedAlpha?: boolean;
-  /** Automatically renormalizes tangent-space normal vectors on downsampled mipmap levels when NORMAL flag is set. */
-  normalizeNormalMips?: boolean;
 }
 
 export function isPowerOfTwo(n: number): boolean {
@@ -582,7 +578,7 @@ export function resampleRgba(
     return dst;
   }
 
-  // Alpha-weighted bilinear resampling prevents dark/white halos around transparent edges
+  // Bilinear
   for (let y = 0; y < dstH; y++) {
     const gy = ((y + 0.5) * srcH) / dstH - 0.5;
     const y0 = Math.max(0, Math.min(srcH - 1, Math.floor(gy)));
@@ -601,133 +597,15 @@ export function resampleRgba(
       const w10 = fx * (1 - fy);
       const w01 = (1 - fx) * fy;
       const w11 = fx * fy;
-
-      const a00 = src[i00 + 3];
-      const a10 = src[i10 + 3];
-      const a01 = src[i01 + 3];
-      const a11 = src[i11 + 3];
-      const alphaSum = a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11;
       const di = (y * dstW + x) * 4;
-
-      if (alphaSum > 0.0001) {
-        const wa00 = a00 * w00;
-        const wa10 = a10 * w10;
-        const wa01 = a01 * w01;
-        const wa11 = a11 * w11;
-        dst[di] = Math.round((src[i00] * wa00 + src[i10] * wa10 + src[i01] * wa01 + src[i11] * wa11) / alphaSum);
-        dst[di + 1] = Math.round((src[i00 + 1] * wa00 + src[i10 + 1] * wa10 + src[i01 + 1] * wa01 + src[i11 + 1] * wa11) / alphaSum);
-        dst[di + 2] = Math.round((src[i00 + 2] * wa00 + src[i10 + 2] * wa10 + src[i01 + 2] * wa01 + src[i11 + 2] * wa11) / alphaSum);
-      } else {
-        dst[di] = Math.round(src[i00] * w00 + src[i10] * w10 + src[i01] * w01 + src[i11] * w11);
-        dst[di + 1] = Math.round(src[i00 + 1] * w00 + src[i10 + 1] * w10 + src[i01 + 1] * w01 + src[i11 + 1] * w11);
-        dst[di + 2] = Math.round(src[i00 + 2] * w00 + src[i10 + 2] * w10 + src[i01 + 2] * w01 + src[i11 + 2] * w11);
+      for (let c = 0; c < 4; c++) {
+        dst[di + c] = Math.round(
+          src[i00 + c] * w00 + src[i10 + c] * w10 + src[i01 + c] * w01 + src[i11 + c] * w11
+        );
       }
-      dst[di + 3] = Math.round(alphaSum);
     }
   }
   return dst;
-}
-
-/**
- * Propagates RGB values from visible pixels (alpha > 0) into adjacent fully
- * transparent pixels (alpha === 0). Leaves alpha and all visible pixels untouched.
- * Eliminates dark/white fringe halos during mipmapping, bilinear filtering, and DXT compression.
- */
-export function bleedAlphaColors(
-  rgba: Uint8ClampedArray,
-  width: number,
-  height: number,
-  iterations = 4
-): Uint8ClampedArray {
-  const out = new Uint8ClampedArray(rgba);
-  const pxCount = width * height;
-  if (pxCount === 0 || out.length < pxCount * 4) return out;
-
-  // Quick exit if no transparent or no visible pixels
-  let hasZero = false;
-  let hasVisible = false;
-  for (let i = 3; i < pxCount * 4; i += 4) {
-    if (out[i] === 0) hasZero = true;
-    else hasVisible = true;
-    if (hasZero && hasVisible) break;
-  }
-  if (!hasZero || !hasVisible) return out;
-
-  const filled = new Uint8Array(pxCount);
-  for (let i = 0; i < pxCount; i++) {
-    if (out[i * 4 + 3] > 0) filled[i] = 1;
-  }
-  const nextFilled = new Uint8Array(filled);
-  const temp = new Uint8ClampedArray(out);
-  const maxPass = Math.max(1, Math.min(16, Math.round(iterations)));
-
-  for (let pass = 0; pass < maxPass; pass++) {
-    let changed = false;
-    for (let y = 0; y < height; y++) {
-      const yMin = y > 0 ? y - 1 : 0;
-      const yMax = y < height - 1 ? y + 1 : height - 1;
-      for (let x = 0; x < width; x++) {
-        const idx = y * width + x;
-        if (filled[idx]) continue;
-
-        let rSum = 0;
-        let gSum = 0;
-        let bSum = 0;
-        let n = 0;
-        const xMin = x > 0 ? x - 1 : 0;
-        const xMax = x < width - 1 ? x + 1 : width - 1;
-        for (let ny = yMin; ny <= yMax; ny++) {
-          for (let nx = xMin; nx <= xMax; nx++) {
-            const ni = ny * width + nx;
-            if (!filled[ni]) continue;
-            const np = ni * 4;
-            rSum += out[np];
-            gSum += out[np + 1];
-            bSum += out[np + 2];
-            n += 1;
-          }
-        }
-        if (n > 0) {
-          const p = idx * 4;
-          temp[p] = Math.round(rSum / n);
-          temp[p + 1] = Math.round(gSum / n);
-          temp[p + 2] = Math.round(bSum / n);
-          temp[p + 3] = 0;
-          nextFilled[idx] = 1;
-          changed = true;
-        }
-      }
-    }
-    if (!changed) break;
-    out.set(temp);
-    filled.set(nextFilled);
-  }
-
-  return out;
-}
-
-/**
- * Renormalizes tangent-space normal map pixels so vector length stays 1.0
- * after downsampling/filtering. Preserves the alpha channel (e.g. height/gloss).
- */
-export function normalizeNormalMapRgba(rgba: Uint8ClampedArray): Uint8ClampedArray {
-  const out = new Uint8ClampedArray(rgba);
-  for (let i = 0; i < out.length; i += 4) {
-    const nx = out[i] / 127.5 - 1;
-    const ny = out[i + 1] / 127.5 - 1;
-    const nz = out[i + 2] / 127.5 - 1;
-    const len = Math.hypot(nx, ny, nz);
-    if (len < 1e-4) {
-      out[i] = 128;
-      out[i + 1] = 128;
-      out[i + 2] = 255;
-    } else {
-      out[i] = Math.max(0, Math.min(255, Math.round((nx / len) * 127.5 + 127.5)));
-      out[i + 1] = Math.max(0, Math.min(255, Math.round((ny / len) * 127.5 + 127.5)));
-      out[i + 2] = Math.max(0, Math.min(255, Math.round((nz / len) * 127.5 + 127.5)));
-    }
-  }
-  return out;
 }
 
 export function generateMipmapChain(
@@ -736,8 +614,7 @@ export function generateMipmapChain(
   height: number,
   mipmapCount: number,
   filter: MipmapFilterMode = 'box',
-  overrides?: Record<number, Uint8ClampedArray>,
-  normalizeNormals = false
+  overrides?: Record<number, Uint8ClampedArray>
 ): Uint8ClampedArray[] {
   const levels: Uint8ClampedArray[] = [];
   for (let lvl = 0; lvl < mipmapCount; lvl++) {
@@ -750,8 +627,7 @@ export function generateMipmapChain(
       levels.push(new Uint8ClampedArray(baseRgba));
     } else {
       const prevDim = computeMipmapSize(width, height, lvl - 1);
-      const down = resampleRgba(levels[lvl - 1], prevDim.width, prevDim.height, dim.width, dim.height, filter);
-      levels.push(normalizeNormals ? normalizeNormalMapRgba(down) : down);
+      levels.push(resampleRgba(levels[lvl - 1], prevDim.width, prevDim.height, dim.width, dim.height, filter));
     }
   }
   return levels;
@@ -777,7 +653,7 @@ function unpackRgb565(value: number): [number, number, number] {
   ];
 }
 
-function perceptualColorDistSq(
+function colorDistSq(
   r1: number,
   g1: number,
   b1: number,
@@ -788,8 +664,7 @@ function perceptualColorDistSq(
   const dr = r1 - r2;
   const dg = g1 - g2;
   const db = b1 - b2;
-  // Weighted RGB sensitivity matching human eye luminance response (green sharpest)
-  return 2 * dr * dr + 4 * dg * dg + 3 * db * db;
+  return dr * dr + dg * dg + db * db;
 }
 
 function encodeDxtColorBlock(
@@ -798,19 +673,15 @@ function encodeDxtColorBlock(
   offset: number,
   oneBitAlpha: boolean
 ): void {
-  // Collect visible pixels: skip a < 128 for DXT1α, and skip a === 0 for DXT3/DXT5
-  // so garbage RGB hidden inside fully transparent regions never pollutes the palette.
-  let hasTransparent = false;
-  const visIdx: number[] = [];
-  let sumR = 0;
-  let sumG = 0;
-  let sumB = 0;
+  // Bounding box endpoints with small inset for better visual fidelity
   let minR = 255;
   let minG = 255;
   let minB = 255;
   let maxR = 0;
   let maxG = 0;
   let maxB = 0;
+  let hasTransparent = false;
+  let opaqueCount = 0;
 
   for (let i = 0; i < 16; i++) {
     const p = i * 4;
@@ -819,16 +690,10 @@ function encodeDxtColorBlock(
       hasTransparent = true;
       continue;
     }
-    if (!oneBitAlpha && a === 0) {
-      continue;
-    }
+    opaqueCount += 1;
     const r = pixels[p];
     const g = pixels[p + 1];
     const b = pixels[p + 2];
-    visIdx.push(i);
-    sumR += r;
-    sumG += g;
-    sumB += b;
     if (r < minR) minR = r;
     if (g < minG) minG = g;
     if (b < minB) minB = b;
@@ -837,124 +702,31 @@ function encodeDxtColorBlock(
     if (b > maxB) maxB = b;
   }
 
-  if (visIdx.length === 0) {
-    if (oneBitAlpha) {
-      // Fully transparent block in DXT1 alpha mode
-      out[offset] = 0;
-      out[offset + 1] = 0;
-      out[offset + 2] = 0;
-      out[offset + 3] = 0;
-      out[offset + 4] = 0xff;
-      out[offset + 5] = 0xff;
-      out[offset + 6] = 0xff;
-      out[offset + 7] = 0xff;
-      return;
-    }
-    // DXT3/DXT5 fully transparent block: fall back to raw pixel RGB
-    for (let i = 0; i < 16; i++) {
-      const p = i * 4;
-      const r = pixels[p];
-      const g = pixels[p + 1];
-      const b = pixels[p + 2];
-      visIdx.push(i);
-      sumR += r;
-      sumG += g;
-      sumB += b;
-      if (r < minR) minR = r;
-      if (g < minG) minG = g;
-      if (b < minB) minB = b;
-      if (r > maxR) maxR = r;
-      if (g > maxG) maxG = g;
-      if (b > maxB) maxB = b;
-    }
+  if (opaqueCount === 0) {
+    // Fully transparent block in DXT1 alpha mode
+    out[offset] = 0;
+    out[offset + 1] = 0;
+    out[offset + 2] = 0;
+    out[offset + 3] = 0;
+    out[offset + 4] = 0xff;
+    out[offset + 5] = 0xff;
+    out[offset + 6] = 0xff;
+    out[offset + 7] = 0xff;
+    return;
   }
 
-  let end0R = maxR;
-  let end0G = maxG;
-  let end0B = maxB;
-  let end1R = minR;
-  let end1G = minG;
-  let end1B = minB;
+  const insetR = (maxR - minR) >> 4;
+  const insetG = (maxG - minG) >> 4;
+  const insetB = (maxB - minB) >> 4;
+  minR = Math.min(255, minR + insetR);
+  minG = Math.min(255, minG + insetG);
+  minB = Math.min(255, minB + insetB);
+  maxR = Math.max(0, maxR - insetR);
+  maxG = Math.max(0, maxG - insetG);
+  maxB = Math.max(0, maxB - insetB);
 
-  // Principal-axis (PCA via covariance power iteration) endpoint selection avoids
-  // magenta/black hue shifts on contrasting blocks (e.g. red + blue edges).
-  if (visIdx.length > 1 && (maxR !== minR || maxG !== minG || maxB !== minB)) {
-    const count = visIdx.length;
-    const mR = sumR / count;
-    const mG = sumG / count;
-    const mB = sumB / count;
-    let cRR = 0, cRG = 0, cRB = 0, cGG = 0, cGB = 0, cBB = 0;
-    for (let k = 0; k < count; k++) {
-      const p = visIdx[k] * 4;
-      const dR = pixels[p] - mR;
-      const dG = pixels[p + 1] - mG;
-      const dB = pixels[p + 2] - mB;
-      cRR += dR * dR;
-      cRG += dR * dG;
-      cRB += dR * dB;
-      cGG += dG * dG;
-      cGB += dG * dB;
-      cBB += dB * dB;
-    }
-
-    // Seed with the visible pixel farthest from the mean so power iteration
-    // can never start orthogonal to the true principal axis (e.g. red vs blue).
-    let ax = 0;
-    let ay = 0;
-    let az = 0;
-    let bestDistSq = -1;
-    for (let k = 0; k < count; k++) {
-      const p = visIdx[k] * 4;
-      const dR = pixels[p] - mR;
-      const dG = pixels[p + 1] - mG;
-      const dB = pixels[p + 2] - mB;
-      const d2 = dR * dR + dG * dG + dB * dB;
-      if (d2 > bestDistSq) {
-        bestDistSq = d2;
-        ax = dR;
-        ay = dG;
-        az = dB;
-      }
-    }
-    const len = Math.hypot(ax, ay, az);
-    if (len > 1e-6) {
-      ax /= len;
-      ay /= len;
-      az /= len;
-      for (let it = 0; it < 6; it++) {
-        const nx = cRR * ax + cRG * ay + cRB * az;
-        const ny = cRG * ax + cGG * ay + cGB * az;
-        const nz = cRB * ax + cGB * ay + cBB * az;
-        const nLen = Math.hypot(nx, ny, nz);
-        if (nLen < 1e-6) break;
-        ax = nx / nLen;
-        ay = ny / nLen;
-        az = nz / nLen;
-      }
-
-      let minProj = Infinity;
-      let maxProj = -Infinity;
-      for (let k = 0; k < count; k++) {
-        const p = visIdx[k] * 4;
-        const proj = (pixels[p] - mR) * ax + (pixels[p + 1] - mG) * ay + (pixels[p + 2] - mB) * az;
-        if (proj < minProj) {
-          minProj = proj;
-          end1R = pixels[p];
-          end1G = pixels[p + 1];
-          end1B = pixels[p + 2];
-        }
-        if (proj > maxProj) {
-          maxProj = proj;
-          end0R = pixels[p];
-          end0G = pixels[p + 1];
-          end0B = pixels[p + 2];
-        }
-      }
-    }
-  }
-
-  let c0 = packRgb565(end0R, end0G, end0B);
-  let c1 = packRgb565(end1R, end1G, end1B);
+  let c0 = packRgb565(maxR, maxG, maxB);
+  let c1 = packRgb565(minR, minG, minB);
 
   if (oneBitAlpha && hasTransparent) {
     if (c0 > c1) {
@@ -967,7 +739,7 @@ function encodeDxtColorBlock(
     c0 = c1;
     c1 = tmp;
   } else if (c0 === c1 && !oneBitAlpha) {
-    // Guarantee strict 4-color mode (c0 > c1) so DXT1 never creates accidental transparent holes
+    // Ensure 4-color mode when possible
     if (c0 > 0) c1 = c0 - 1;
     else c0 = 1;
   }
@@ -1019,7 +791,7 @@ function encodeDxtColorBlock(
       const b = pixels[pi + 2];
       let bestDist = Infinity;
       for (let k = 0; k < searchCount; k++) {
-        const d = perceptualColorDistSq(r, g, b, palette[k][0], palette[k][1], palette[k][2]);
+        const d = colorDistSq(r, g, b, palette[k][0], palette[k][1], palette[k][2]);
         if (d < bestDist) {
           bestDist = d;
           bestIdx = k;
@@ -1656,24 +1428,12 @@ export function encodeVtf(options: EncodeVtfOptions): Uint8Array {
   const bumpmapScale = Number.isFinite(options.bumpmapScale) ? Number(options.bumpmapScale) : 1.0;
 
   // Build mip chains per frame (index 0 = full res, mipmapCount-1 = smallest)
-  const isNormalMap = (flags & VTF_FLAGS.NORMAL) !== 0;
-  const shouldNormalizeNormals = options.normalizeNormalMips ?? isNormalMap;
-  const shouldBleedAlpha = Boolean(options.bleedAlpha) && !isNormalMap && hasTranslucentAlpha;
   const mipFilter: MipmapFilterMode = options.mipmapFilter ?? 'box';
   const frameMipChains: Uint8ClampedArray[][] = [];
   for (let f = 0; f < frameCount; f++) {
     const srcFrame = options.frames[f];
-    const baseRgba = shouldBleedAlpha ? bleedAlphaColors(srcFrame.rgba, width, height, 4) : srcFrame.rgba;
     frameMipChains.push(
-      generateMipmapChain(
-        baseRgba,
-        width,
-        height,
-        mipmapCount,
-        mipFilter,
-        srcFrame.mipOverrides,
-        shouldNormalizeNormals
-      )
+      generateMipmapChain(srcFrame.rgba, width, height, mipmapCount, mipFilter, srcFrame.mipOverrides)
     );
   }
 
@@ -1948,55 +1708,22 @@ export function decodeVtf(input: Uint8Array): DecodedVtf {
   };
 }
 
-export type VmtShaderKind =
-  | 'UnlitGeneric'
-  | 'LightmappedGeneric'
-  | 'VertexLitGeneric'
-  | 'WorldVertexTransition'
-  | 'DecalModulate'
-  | 'Modulate'
-  | 'Sprite'
-  | 'Cable';
+export type VmtShaderKind = 'UnlitGeneric' | 'LightmappedGeneric' | 'VertexLitGeneric';
 
 export interface VmtOptions {
   shader: VmtShaderKind;
   texturePath: string;
   translucent: boolean;
   alphaTest: boolean;
-  alphaTestReference?: number;
   noCull: boolean;
   noDecal: boolean;
   ignoreZ: boolean;
   additive: boolean;
   surfaceProp?: string;
-  /** Optional Hammer Texture Browser search keywords (comma-separated). */
-  keywords?: string;
-  /** Optional paired normal/bump map path (e.g. "custom/parede_normal"). */
-  bumpMapPath?: string;
-  /** Emit "$envmap" "env_cubemap" reflection parameter. */
-  envMap?: boolean;
-  /** Emit "$selfillum" "1" glowing mask parameter. */
-  selfIllum?: boolean;
-  /** Emit "$decal" "1" for world decals. */
-  decal?: boolean;
-  /** Emit "$model" "1" for prop/model materials. */
-  model?: boolean;
-  /** Emit Portal 2 "%noportal" "1". */
-  noPortal?: boolean;
-  /** Emit "$phong" "1" (+ exponent/boost) for VertexLitGeneric. */
-  phong?: boolean;
-  phongExponent?: number;
-  phongBoost?: number;
-  /** Optional Source "$color2" tint, e.g. "{255 200 120}" or "{1.00 0.80 0.50}". */
-  color2?: string;
   /** When > 1, emits an AnimatedTexture proxy matching TF2/Source conventions. */
   animatedFrameCount?: number;
   /** Playback rate in frames per second for AnimatedTexture proxy. */
   animatedFps?: number;
-  /** Optional TextureScroll proxy rate (0 disables). */
-  scrollRate?: number;
-  /** Optional TextureScroll proxy angle in degrees (0..360). */
-  scrollAngle?: number;
 }
 
 export function normalizeVmtTexturePath(rawPath: string, fallback = 'custom/textura'): string {
@@ -2020,71 +1747,26 @@ export function generateVmtContent(opts: VmtOptions): string {
     '{',
     `\t"$basetexture" "${cleanPath}"`,
   ];
-  if (opts.bumpMapPath && opts.bumpMapPath.trim()) {
-    const cleanBump = normalizeVmtTexturePath(opts.bumpMapPath, '');
-    if (cleanBump) lines.push(`\t"$bumpmap" "${cleanBump}"`);
-  }
   if (opts.translucent) lines.push('\t"$translucent" "1"');
-  if (opts.alphaTest) {
-    lines.push('\t"$alphatest" "1"');
-    if (opts.alphaTestReference !== undefined && Number.isFinite(opts.alphaTestReference)) {
-      const ref = Math.max(0.05, Math.min(0.95, opts.alphaTestReference)).toFixed(2);
-      if (ref !== '0.50') lines.push(`\t"$alphatestreference" "${ref}"`);
-    }
-  }
+  if (opts.alphaTest) lines.push('\t"$alphatest" "1"');
   if (opts.noCull) lines.push('\t"$nocull" "1"');
   if (opts.noDecal) lines.push('\t"$nodecal" "1"');
-  if (opts.decal) lines.push('\t"$decal" "1"');
-  if (opts.model) lines.push('\t"$model" "1"');
   if (opts.ignoreZ) lines.push('\t"$ignorez" "1"');
   if (opts.additive) lines.push('\t"$additive" "1"');
-  if (opts.selfIllum) lines.push('\t"$selfillum" "1"');
-  if (opts.envMap) lines.push('\t"$envmap" "env_cubemap"');
-  if (opts.noPortal) lines.push('\t"%noportal" "1"');
-  if (opts.color2 && opts.color2.trim()) {
-    const safeColor = opts.color2.trim().replace(/[^0-9.\s{}]/g, '');
-    if (safeColor) lines.push(`\t"$color2" "${safeColor}"`);
-  }
-  if (opts.phong) {
-    lines.push('\t"$phong" "1"');
-    const exp = Math.max(1, Math.min(150, Math.round(opts.phongExponent ?? 20)));
-    const boost = Math.max(0.1, Math.min(20, Number((opts.phongBoost ?? 1).toFixed(2))));
-    lines.push(`\t"$phongexponent" "${exp}"`);
-    lines.push(`\t"$phongboost" "${boost}"`);
-  }
   if (opts.surfaceProp && opts.surfaceProp.trim()) {
     const safeProp = opts.surfaceProp.trim().replace(/[^a-zA-Z0-9_-]/g, '');
     if (safeProp) lines.push(`\t"$surfaceprop" "${safeProp}"`);
   }
-  if (opts.keywords && opts.keywords.trim()) {
-    const safeKw = opts.keywords.trim().replace(/["\r\n]/g, '').slice(0, 80);
-    if (safeKw) lines.push(`\t"%keywords" "${safeKw}"`);
-  }
-
-  const hasAnimProxy = Boolean(opts.animatedFrameCount && opts.animatedFrameCount > 1);
-  const hasScrollProxy = Boolean(opts.scrollRate && Math.abs(opts.scrollRate) > 0.001);
-  if (hasAnimProxy || hasScrollProxy) {
+  if (opts.animatedFrameCount && opts.animatedFrameCount > 1) {
+    const fps = Math.max(1, Math.min(60, Math.round(opts.animatedFps ?? 10)));
     lines.push('\t"Proxies"');
     lines.push('\t{');
-    if (hasAnimProxy) {
-      const fps = Math.max(1, Math.min(60, Math.round(opts.animatedFps ?? 10)));
-      lines.push('\t\t"AnimatedTexture"');
-      lines.push('\t\t{');
-      lines.push('\t\t\t"animatedTextureVar" "$basetexture"');
-      lines.push('\t\t\t"animatedTextureFrameNumVar" "$frame"');
-      lines.push(`\t\t\t"animatedTextureFrameRate" "${fps}"`);
-      lines.push('\t\t}');
-    }
-    if (hasScrollProxy) {
-      const rate = Number((opts.scrollRate ?? 0).toFixed(2));
-      const angle = Math.round(opts.scrollAngle ?? 0);
-      lines.push('\t\t"TextureScroll"');
-      lines.push('\t\t{');
-      lines.push('\t\t\t"textureScrollVar" "$basetexturetransform"');
-      lines.push(`\t\t\t"textureScrollRate" "${rate}"`);
-      lines.push(`\t\t\t"textureScrollAngle" "${angle}"`);
-      lines.push('\t\t}');
-    }
+    lines.push('\t\t"AnimatedTexture"');
+    lines.push('\t\t{');
+    lines.push('\t\t\t"animatedTextureVar" "$basetexture"');
+    lines.push('\t\t\t"animatedTextureFrameNumVar" "$frame"');
+    lines.push(`\t\t\t"animatedTextureFrameRate" "${fps}"`);
+    lines.push('\t\t}');
     lines.push('\t}');
   }
   lines.push('}');
@@ -2165,27 +1847,12 @@ export interface VtfDiagnosticsInput {
   vmtPath: string;
   vmtTranslucent: boolean;
   vmtAlphaTest: boolean;
-  vmtPhong?: boolean;
-  vmtModel?: boolean;
-  vmtNoPortal?: boolean;
   includeAnimatedProxy: boolean;
   alphaStats: RgbaAlphaStats;
-  /** Optional target Source game constraints for multi-game validation. */
-  gameName?: string;
-  recommendedVersion?: VtfVersionString;
-  supportedVersions?: VtfVersionString[];
-  maxRecommendedDim?: number;
-  sprayLimitBytes?: number | null;
-  supportsNoPortal?: boolean;
 }
 
 export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssue[] {
   const issues: VtfDiagnosticIssue[] = [];
-  const gameLabel = input.gameName ?? 'TF2 / Hammer';
-  const recVersion = input.recommendedVersion ?? '7.2';
-  const supportedVersions = input.supportedVersions ?? ['7.1', '7.2'];
-  const maxDim = input.maxRecommendedDim ?? 2048;
-  const sprayLimit = input.sprayLimitBytes !== undefined ? input.sprayLimitBytes : 512 * 1024;
   const cleanBaseName =
     input.fileName.trim().replace(/\.vtf$/i, '').replace(/[^a-zA-Z0-9_\-]/g, '_') || 'textura';
   const normalizedPath = normalizeVmtTexturePath(input.vmtPath, '');
@@ -2197,7 +1864,7 @@ export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssu
       id: 'blank-image',
       severity: 'error',
       title: 'Imagem completamente transparente',
-      detail: `Todos os pixels possuem alfa 0 — ficará invisível em ${gameLabel}.`,
+      detail: 'Todos os pixels possuem alfa 0 — ficará invisível no TF2/Hammer.',
     });
   } else if (input.alphaStats.allWhite) {
     issues.push({
@@ -2214,13 +1881,6 @@ export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssu
       severity: 'error',
       title: 'Dimensão não é potência de 2',
       detail: `O Source Engine exige potências de 2 (ex.: 256×256, 512×512). Atual: ${input.width}×${input.height}.`,
-    });
-  } else if (input.width > maxDim || input.height > maxDim) {
-    issues.push({
-      id: 'dim-over-limit',
-      severity: 'warn',
-      title: `Resolução acima do recomendado para ${gameLabel}`,
-      detail: `Dimensão atual ${input.width}×${input.height} supera o limite recomendado (${maxDim}×${maxDim}).`,
     });
   }
 
@@ -2245,7 +1905,7 @@ export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssu
         id: 'vmt-spaces',
         severity: 'error',
         title: 'Espaços no caminho do material',
-        detail: `Evite espaços no nome da pasta ou arquivo .vtf/.vmt para compatibilidade com ${gameLabel}.`,
+        detail: 'Evite espaços no nome da pasta ou arquivo .vtf/.vmt para compatibilidade com TF2 e Hammer.',
       });
     }
     if (pathBaseName && pathBaseName.toLowerCase() !== cleanBaseName.toLowerCase()) {
@@ -2261,7 +1921,7 @@ export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssu
         id: 'hammer-logos-path',
         severity: 'warn',
         title: 'Shader LightmappedGeneric apontando para vgui/logos/',
-        detail: 'Para texturas de mapa no Hammer, use uma pasta própria (ex.: custom/ ou wzzm/) igual ao diretório real.',
+        detail: 'Se a textura for colocada em tf/materials/wzzm/ ou custom/, altere a pasta do .VMT para corresponder exatamente à pasta real.',
       });
     }
   }
@@ -2307,33 +1967,6 @@ export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssu
     });
   }
 
-  if (input.vmtPhong && input.vmtShader !== 'VertexLitGeneric') {
-    issues.push({
-      id: 'phong-shader',
-      severity: 'warn',
-      title: '$phong exige VertexLitGeneric',
-      detail: 'Troque o shader para VertexLitGeneric (ou desative $phong) para reflexos especulares funcionarem em modelos.',
-    });
-  }
-
-  if (input.vmtModel && input.vmtShader !== 'VertexLitGeneric') {
-    issues.push({
-      id: 'model-shader',
-      severity: 'warn',
-      title: '$model "1" com shader de mapa',
-      detail: 'Use VertexLitGeneric para props/modelos no GMod, SFM ou TF2.',
-    });
-  }
-
-  if (input.vmtNoPortal && input.supportsNoPortal === false) {
-    issues.push({
-      id: 'noportal-game',
-      severity: 'warn',
-      title: '%noportal é exclusivo de Portal / Portal 2',
-      detail: `Ignorado ou desnecessário em ${gameLabel}.`,
-    });
-  }
-
   if (
     (!input.generateMipmaps || (input.flags & VTF_FLAGS.NOMIP) !== 0) &&
     (input.flags & VTF_FLAGS.TRILINEAR) !== 0
@@ -2342,7 +1975,7 @@ export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssu
       id: 'nomip-trilinear',
       severity: 'warn',
       title: 'TRILINEAR ativo sem Mipmaps',
-      detail: `Ative mipmaps ou desmarque TRILINEAR para evitar filtragem inconsistente em ${gameLabel}.`,
+      detail: 'Ative mipmaps ou desmarque TRILINEAR para evitar filtragem inconsistente no TF2.',
     });
   }
 
@@ -2351,29 +1984,25 @@ export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssu
       id: 'anim-no-proxy',
       severity: 'warn',
       title: 'Textura animada sem proxy no .VMT',
-      detail: 'Para animar os quadros no jogo/Hammer, ative o proxy "AnimatedTexture" no gerador .VMT.',
+      detail: 'Para animar os quadros no Hammer/TF2, ative o proxy "AnimatedTexture" no gerador .VMT.',
     });
   }
 
-  if (!supportedVersions.includes(input.version)) {
+  if (input.version !== '7.2' && input.version !== '7.1') {
     issues.push({
       id: 'version-compat',
       severity: 'warn',
-      title: `Versão VTF ${input.version} não é ideal para ${gameLabel}`,
-      detail: `Recomendado VTF v${recVersion} (suportadas: ${supportedVersions.join(', ')}).`,
+      title: `Versão VTF ${input.version} usa tabela de recursos`,
+      detail: 'Para máxima compatibilidade com TF2, Hammer e VTFEdit clássico, recomenda-se VTF v7.2.',
     });
   }
 
-  if (
-    sprayLimit !== null &&
-    input.estimatedBytes > sprayLimit &&
-    normalizedPath.toLowerCase().startsWith('vgui/logos/')
-  ) {
+  if (input.estimatedBytes > 512 * 1024 && normalizedPath.toLowerCase().startsWith('vgui/logos/')) {
     issues.push({
       id: 'spray-size',
       severity: 'warn',
-      title: `Acima do limite de ${formatVtfBytes(sprayLimit)} para sprays`,
-      detail: `Tamanho estimado: ${formatVtfBytes(input.estimatedBytes)}. Reduza para 256×256 ou use DXT1.`,
+      title: 'Acima do limite de 512 KB para sprays TF2',
+      detail: `Tamanho estimado: ${formatVtfBytes(input.estimatedBytes)}. Reduza para 256×256 ou use DXT1 para sprays.`,
     });
   }
 
@@ -2381,8 +2010,8 @@ export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssu
     issues.push({
       id: 'all-good',
       severity: 'ok',
-      title: `Pronto para ${gameLabel}`,
-      detail: `Cabeçalho v${input.version}, dimensões, flags e caminho $basetexture consistentes.`,
+      title: 'Pronto para TF2 / Hammer / VTFEdit',
+      detail: 'Cabeçalho v7.2, dimensões, flags e caminho $basetexture consistentes.',
     });
   }
 
@@ -2501,256 +2130,4 @@ export function formatVtfBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-// ---------- Image Quality Metrics & Strict Binary Verification ----------
-
-export type VtfQualityRating = 'excellent' | 'good' | 'fair' | 'poor';
-
-export interface VtfQualityMetrics {
-  /** Peak signal-to-noise ratio in dB across RGB (Infinity when lossless). */
-  psnrDb: number;
-  /** Mean squared error across RGB (0..65025). */
-  mse: number;
-  /** Root mean squared error in 0..255 channel units. */
-  rmseRgb: number;
-  /** Worst single-pixel RGB channel difference (0..255). */
-  maxChannelError: number;
-  /** Worst single-pixel alpha difference (0..255). */
-  maxAlphaError: number;
-  /** Qualitative grade matching human-perceived texture fidelity. */
-  rating: VtfQualityRating;
-}
-
-export function computeImageQualityMetrics(
-  original: Uint8ClampedArray,
-  decoded: Uint8ClampedArray
-): VtfQualityMetrics {
-  const pxCount = Math.min(Math.floor(original.length / 4), Math.floor(decoded.length / 4));
-  if (pxCount <= 0) {
-    return {
-      psnrDb: 0,
-      mse: 0,
-      rmseRgb: 0,
-      maxChannelError: 0,
-      maxAlphaError: 0,
-      rating: 'poor',
-    };
-  }
-
-  let sqSum = 0;
-  let maxChannelError = 0;
-  let maxAlphaError = 0;
-  let comparedSamples = 0;
-
-  for (let i = 0; i < pxCount * 4; i += 4) {
-    const oa = original[i + 3];
-    const da = decoded[i + 3];
-    const alphaErr = Math.abs(oa - da);
-    if (alphaErr > maxAlphaError) maxAlphaError = alphaErr;
-
-    // Ignore RGB error only when both original and decoded pixels are completely invisible
-    if (oa === 0 && da === 0) continue;
-    const dr = Math.abs(original[i] - decoded[i]);
-    const dg = Math.abs(original[i + 1] - decoded[i + 1]);
-    const db = Math.abs(original[i + 2] - decoded[i + 2]);
-    if (dr > maxChannelError) maxChannelError = dr;
-    if (dg > maxChannelError) maxChannelError = dg;
-    if (db > maxChannelError) maxChannelError = db;
-    sqSum += dr * dr + dg * dg + db * db;
-    comparedSamples += 3;
-  }
-
-  if (comparedSamples === 0) {
-    const lossless = maxAlphaError === 0;
-    return {
-      psnrDb: lossless ? Infinity : 0,
-      mse: 0,
-      rmseRgb: 0,
-      maxChannelError: 0,
-      maxAlphaError,
-      rating: lossless ? 'excellent' : 'fair',
-    };
-  }
-
-  const mse = sqSum / comparedSamples;
-  const rmseRgb = Math.sqrt(mse);
-  const psnrDb = mse <= 1e-6 ? Infinity : 10 * Math.log10((255 * 255) / mse);
-
-  let rating: VtfQualityRating = 'excellent';
-  if (psnrDb < 26 || maxAlphaError > 96) rating = 'poor';
-  else if (psnrDb < 32 || maxAlphaError > 48) rating = 'fair';
-  else if (psnrDb < 38 || maxAlphaError > 16) rating = 'good';
-
-  return {
-    psnrDb,
-    mse,
-    rmseRgb,
-    maxChannelError,
-    maxAlphaError,
-    rating,
-  };
-}
-
-/**
- * Generates an amplified RGB+Alpha difference heatmap between source and decoded VTF
- * so users can visually spot DXT compression banding, color shifts, or alpha loss.
- */
-export function buildDiffHeatmapRgba(
-  original: Uint8ClampedArray,
-  decoded: Uint8ClampedArray,
-  gain = 4
-): Uint8ClampedArray {
-  const len = Math.min(original.length, decoded.length);
-  const out = new Uint8ClampedArray(len);
-  const safeGain = Math.max(1, gain);
-  for (let i = 0; i < len; i += 4) {
-    const da = Math.abs(original[i + 3] - decoded[i + 3]);
-    const dr = Math.abs(original[i] - decoded[i]);
-    const dg = Math.abs(original[i + 1] - decoded[i + 1]);
-    const db = Math.abs(original[i + 2] - decoded[i + 2]);
-    const mag = Math.min(255, Math.round(Math.max(dr, dg, db, da) * safeGain));
-    if (mag < 8) {
-      // Near-exact match -> subtle deep slate
-      out[i] = 10;
-      out[i + 1] = 22;
-      out[i + 2] = 36;
-    } else if (mag < 85) {
-      out[i] = 0;
-      out[i + 1] = Math.round(mag * 3);
-      out[i + 2] = 255 - mag * 2;
-    } else if (mag < 170) {
-      const t = mag - 85;
-      out[i] = Math.round(t * 3);
-      out[i + 1] = 255;
-      out[i + 2] = 0;
-    } else {
-      const t = mag - 170;
-      out[i] = 255;
-      out[i + 1] = Math.max(0, 255 - Math.round(t * 3));
-      out[i + 2] = Math.min(255, Math.round(da * safeGain));
-    }
-    out[i + 3] = 255;
-  }
-  return out;
-}
-
-export interface VtfBinaryVerificationResult {
-  ok: boolean;
-  errors: string[];
-  warnings: string[];
-  decoded: DecodedVtf | null;
-  expectedByteSize: number;
-  actualByteSize: number;
-}
-
-export interface VtfBinaryExpectations {
-  width?: number;
-  height?: number;
-  frames?: number;
-  version?: VtfVersionString;
-  rejectAllBlank?: boolean;
-}
-
-/**
- * Performs strict post-encode verification on a VTF binary buffer before export.
- * Checks signature, header size, resource directory offsets, exact payload size,
- * mipmap integrity, and optional expected metadata.
- */
-export function verifyVtfBinary(
-  bytes: Uint8Array,
-  expected?: VtfBinaryExpectations
-): VtfBinaryVerificationResult {
-  const errors: string[] = [];
-  const warnings: string[] = [];
-  let decoded: DecodedVtf | null = null;
-  let expectedByteSize = 0;
-
-  try {
-    decoded = decodeVtf(bytes);
-  } catch (err) {
-    return {
-      ok: false,
-      errors: [err instanceof Error ? err.message : 'Falha desconhecida ao decodificar VTF.'],
-      warnings,
-      decoded: null,
-      expectedByteSize: 0,
-      actualByteSize: bytes.byteLength,
-    };
-  }
-
-  const h = decoded.header;
-  if (h.versionMinor < 1 || h.versionMinor > 5) {
-    warnings.push(`Versão VTF ${h.versionString} fora do intervalo recomendado (7.1–7.5).`);
-  }
-  if (!isPowerOfTwo(h.width) || !isPowerOfTwo(h.height)) {
-    errors.push(`Dimensões ${h.width}×${h.height} não são potência de 2.`);
-  }
-  const minHeader = h.versionMinor <= 1 ? 64 : 80 + h.numResources * 8;
-  if (h.headerSize < minHeader || h.headerSize > bytes.byteLength) {
-    errors.push(`Tamanho de cabeçalho inválido (${h.headerSize} B, mínimo ${minHeader} B).`);
-  }
-
-  const expectedLowRes =
-    h.lowResFormat !== VtfImageFormat.NONE && h.lowResWidth > 0 && h.lowResHeight > 0
-      ? computeImageByteSize(h.lowResWidth, h.lowResHeight, h.lowResFormat)
-      : 0;
-  let expectedHighRes = 0;
-  for (let lvl = 0; lvl < h.mipmapCount; lvl++) {
-    const dim = computeMipmapSize(h.width, h.height, lvl);
-    expectedHighRes += computeImageByteSize(dim.width, dim.height, h.highResFormat) * h.frames * decoded.faceCount * h.depth;
-  }
-  expectedByteSize = h.headerSize + expectedLowRes + expectedHighRes;
-
-  if (bytes.byteLength < expectedByteSize) {
-    errors.push(`Arquivo truncado: esperado ${expectedByteSize} B, encontrado ${bytes.byteLength} B.`);
-  } else if (bytes.byteLength > expectedByteSize) {
-    warnings.push(`Bytes extras ao final do arquivo (${bytes.byteLength - expectedByteSize} B além do esperado).`);
-  }
-
-  if (decoded.warnings.length > 0) {
-    for (const w of decoded.warnings) {
-      if (w.includes('incompletos')) errors.push(w);
-      else warnings.push(w);
-    }
-  }
-
-  if (expected) {
-    if (expected.width !== undefined && h.width !== expected.width) {
-      errors.push(`Largura divergente no cabeçalho (${h.width} ≠ ${expected.width}).`);
-    }
-    if (expected.height !== undefined && h.height !== expected.height) {
-      errors.push(`Altura divergente no cabeçalho (${h.height} ≠ ${expected.height}).`);
-    }
-    if (expected.frames !== undefined && h.frames !== expected.frames) {
-      errors.push(`Contagem de quadros divergente (${h.frames} ≠ ${expected.frames}).`);
-    }
-    if (expected.version !== undefined && h.versionString !== expected.version) {
-      errors.push(`Versão divergente no cabeçalho (v${h.versionString} ≠ v${expected.version}).`);
-    }
-  }
-
-  if (expected?.rejectAllBlank !== false) {
-    const firstMip = decoded.mips[0];
-    if (firstMip && firstMip.frames.length > 0) {
-      const anyVisible = firstMip.frames.some((frame) => {
-        for (let i = 3; i < frame.length; i += 4) {
-          if (frame[i] > 0) return true;
-        }
-        return false;
-      });
-      if (!anyVisible) {
-        errors.push('Todos os quadros decodificados estão completamente transparentes (alfa 0).');
-      }
-    }
-  }
-
-  return {
-    ok: errors.length === 0,
-    errors,
-    warnings,
-    decoded,
-    expectedByteSize,
-    actualByteSize: bytes.byteLength,
-  };
 }
