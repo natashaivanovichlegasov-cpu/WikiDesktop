@@ -18,6 +18,7 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { formatFirestoreDelta, recordSyncedData } from '../lib/promptwLogger';
 import { BLUEPRINT_LIMITS, makeSafeDocId, slugify, truncate } from '../lib/validation';
 import type { ExtensionApp } from '../types/wiki';
 import { isUserAdminEmail } from './wikiService';
@@ -293,6 +294,18 @@ export function subscribeExtensions(
         list.push({ id: d.id, ...(d.data() as Omit<ExtensionApp, 'id'>) });
       });
       list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+      recordSyncedData('firestore:extensions', 'Extensões e aplicativos sincronizados', {
+        label: 'Extensões do Sistema',
+        source: 'firestore',
+        count: list.length,
+        delta: formatFirestoreDelta(snap.docChanges()),
+        preview: list.slice(0, 12).map((e) => ({
+          id: e.id,
+          name: e.name,
+          version: e.version,
+          enabled: Boolean(e.enabled),
+        })),
+      });
       onData(list);
     },
     (error) => handleFirestoreError(error, OperationType.LIST, path)

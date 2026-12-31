@@ -13,6 +13,7 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { formatFirestoreDelta, recordSyncedData } from '../lib/promptwLogger';
 import {
   buildFirestorePaintPayload,
   clampPaintHeight,
@@ -73,7 +74,19 @@ export function subscribeWikiImages(
         const list = snap.docs.map((d) =>
           mapWikiImage(d.id, d.data() as Record<string, unknown>)
         );
-        onData(sortByUpdatedDesc(list));
+        const sorted = sortByUpdatedDesc(list);
+        recordSyncedData('firestore:wikiImages', 'Imagens JSON (wikiImages) sincronizadas', {
+          label: 'Imagens JSON (Admin)',
+          source: 'firestore',
+          count: sorted.length,
+          delta: formatFirestoreDelta(snap.docChanges()),
+          preview: sorted.slice(0, 10).map((img) => ({
+            id: img.id,
+            title: img.title,
+            published: Boolean(img.published),
+          })),
+        });
+        onData(sorted);
       },
       (err) => handleFirestoreError(err, OperationType.LIST, COLLECTION_NAME)
     );
@@ -105,6 +118,16 @@ export function subscribeWikiImages(
       publishedMap = new Map(
         snap.docs.map((d) => [d.id, mapWikiImage(d.id, d.data() as Record<string, unknown>)])
       );
+      recordSyncedData('firestore:wikiImages:pub', 'Imagens JSON públicas sincronizadas', {
+        label: 'Imagens JSON (Públicas)',
+        source: 'firestore',
+        count: publishedMap.size,
+        delta: formatFirestoreDelta(snap.docChanges()),
+        preview: Array.from(publishedMap.values()).slice(0, 10).map((img) => ({
+          id: img.id,
+          title: img.title,
+        })),
+      });
       emit();
     },
     (err) => handleFirestoreError(err, OperationType.LIST, COLLECTION_NAME)
@@ -116,6 +139,17 @@ export function subscribeWikiImages(
       ownMap = new Map(
         snap.docs.map((d) => [d.id, mapWikiImage(d.id, d.data() as Record<string, unknown>)])
       );
+      recordSyncedData('firestore:wikiImages:own', 'Minhas imagens JSON sincronizadas', {
+        label: 'Imagens JSON (Próprias)',
+        source: 'firestore',
+        count: ownMap.size,
+        delta: formatFirestoreDelta(snap.docChanges()),
+        preview: Array.from(ownMap.values()).slice(0, 10).map((img) => ({
+          id: img.id,
+          title: img.title,
+          published: Boolean(img.published),
+        })),
+      });
       emit();
     },
     (err) => handleFirestoreError(err, OperationType.LIST, COLLECTION_NAME)

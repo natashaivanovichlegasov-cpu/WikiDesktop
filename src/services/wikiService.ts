@@ -24,6 +24,11 @@ import {
   withFirestoreRetry,
 } from '../lib/firebase';
 import {
+  estimateApproxBytes,
+  formatFirestoreDelta,
+  recordSyncedData,
+} from '../lib/promptwLogger';
+import {
   BLUEPRINT_LIMITS,
   formatSafeBannerUrl,
   formatSafePhotoUrl,
@@ -412,6 +417,20 @@ export function subscribePublicPages(
         list.push({ id: d.id, ...(d.data() as Omit<WikiPage, 'id'>) });
       });
       list.sort((a, b) => a.title.localeCompare(b.title, 'pt-BR'));
+      recordSyncedData('firestore:pages', `Páginas públicas sincronizadas`, {
+        label: 'Páginas Públicas (Wiki)',
+        source: 'firestore',
+        count: list.length,
+        sizeBytes: estimateApproxBytes(list.map((p) => p.title)),
+        delta: formatFirestoreDelta(snap.docChanges()),
+        preview: list.slice(0, 12).map((p) => ({
+          id: p.id,
+          title: p.title,
+          status: p.status,
+          namespace: p.namespace,
+          views: p.viewsCount ?? 0,
+        })),
+      });
       onData(list);
     },
     (error) => {
@@ -444,6 +463,19 @@ export function subscribeUserDrafts(
         const tb = b.updatedAt?.toMillis?.() ?? 0;
         return tb - ta;
       });
+      recordSyncedData('firestore:drafts', `Rascunhos do usuário sincronizados`, {
+        label: 'Meus Rascunhos',
+        source: 'firestore',
+        count: list.length,
+        sizeBytes: estimateApproxBytes(list.map((p) => p.title)),
+        delta: formatFirestoreDelta(snap.docChanges()),
+        preview: list.slice(0, 12).map((p) => ({
+          id: p.id,
+          title: p.title,
+          namespace: p.namespace,
+          updatedAt: p.updatedAt,
+        })),
+      });
       onData(list);
     },
     (error) => handleFirestoreError(error, OperationType.LIST, path)
@@ -470,6 +502,19 @@ export function subscribeRecentChanges(
         const ta = a.createdAt?.toMillis?.() ?? 0;
         const tb = b.createdAt?.toMillis?.() ?? 0;
         return tb - ta;
+      });
+      recordSyncedData('firestore:recentChanges', `Mudanças recentes sincronizadas`, {
+        label: 'Mudanças Recentes',
+        source: 'firestore',
+        count: list.length,
+        sizeBytes: estimateApproxBytes(list.map((c) => c.pageTitle || c.id)),
+        delta: formatFirestoreDelta(snap.docChanges()),
+        preview: list.slice(0, 12).map((c) => ({
+          id: c.id,
+          pageTitle: c.pageTitle,
+          action: c.action,
+          patrolled: Boolean(c.patrolled),
+        })),
       });
       onData(list);
     },
@@ -499,6 +544,20 @@ export function subscribeNotifications(
         const tb = b.createdAt?.toMillis?.() ?? 0;
         return tb - ta;
       });
+      const unread = list.filter((n) => !n.read).length;
+      recordSyncedData('firestore:notifications', `Notificações sincronizadas (${unread} não lidas)`, {
+        label: 'Notificações',
+        source: 'firestore',
+        count: list.length,
+        sizeBytes: estimateApproxBytes(list.map((n) => n.title || n.message || n.id)),
+        delta: formatFirestoreDelta(snap.docChanges()),
+        preview: list.slice(0, 10).map((n) => ({
+          id: n.id,
+          title: n.title,
+          actor: n.actorName,
+          read: Boolean(n.read),
+        })),
+      });
       onData(list);
     },
     (error) => handleFirestoreError(error, OperationType.LIST, path)
@@ -522,6 +581,17 @@ export function subscribeAllNotificationsForAdmin(
         const ta = a.createdAt?.toMillis?.() ?? 0;
         const tb = b.createdAt?.toMillis?.() ?? 0;
         return tb - ta;
+      });
+      recordSyncedData('firestore:notifications:admin', `Fila global de notificações (admin)`, {
+        label: 'Notificações (Admin)',
+        source: 'firestore',
+        count: list.length,
+        delta: formatFirestoreDelta(snap.docChanges()),
+        preview: list.slice(0, 10).map((n) => ({
+          id: n.id,
+          pageId: n.pageId,
+          read: Boolean(n.read),
+        })),
       });
       onData(list);
     },
@@ -1006,6 +1076,17 @@ export function subscribePageDiscussions(
         const ta = a.createdAt?.toMillis?.() ?? 0;
         const tb = b.createdAt?.toMillis?.() ?? 0;
         return tb - ta;
+      });
+      recordSyncedData(`firestore:discussions:${pageId}`, `Discussões de "${pageId}" sincronizadas`, {
+        label: `Discussão: ${pageId}`,
+        source: 'firestore',
+        count: list.length,
+        delta: formatFirestoreDelta(snap.docChanges()),
+        preview: list.slice(0, 10).map((c) => ({
+          id: c.id,
+          topic: c.topic,
+          authorName: c.authorName,
+        })),
       });
       onData(list);
     },

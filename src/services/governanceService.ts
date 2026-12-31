@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { formatFirestoreDelta, recordSyncedData } from '../lib/promptwLogger';
 import {
   BLUEPRINT_LIMITS,
   makeSafeDocId,
@@ -3131,6 +3132,18 @@ export function subscribeBots(onData: (items: WikiBot[]) => void): Unsubscribe {
         list.push({ id: d.id, ...(d.data() as Omit<WikiBot, 'id'>) });
       });
       list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+      recordSyncedData('firestore:bots', 'Bots sincronizados', {
+        label: 'Bots da Wiki',
+        source: 'firestore',
+        count: list.length,
+        delta: formatFirestoreDelta(snap.docChanges()),
+        preview: list.slice(0, 12).map((b) => ({
+          id: b.id,
+          name: b.name,
+          status: b.status,
+          category: b.category,
+        })),
+      });
       onData(list);
     },
     (error) => handleFirestoreError(error, OperationType.LIST, 'bots')
@@ -3667,6 +3680,18 @@ export function subscribeTemplates(
         list.push({ id: d.id, ...(d.data() as Omit<WikiTemplate, 'id'>) });
       });
       list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+      recordSyncedData('firestore:wikiTemplates', 'Predefinições/modelos sincronizados', {
+        label: 'Modelos Wiki',
+        source: 'firestore',
+        count: list.length,
+        delta: formatFirestoreDelta(snap.docChanges()),
+        preview: list.slice(0, 12).map((t) => ({
+          id: t.id,
+          name: t.name,
+          category: t.category,
+          enabled: Boolean(t.enabled),
+        })),
+      });
       onData(list);
     },
     (error) => handleFirestoreError(error, OperationType.LIST, 'wikiTemplates')

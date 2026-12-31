@@ -62,10 +62,14 @@ import {
 } from '../services/verificationService';
 import {
   clearPromptwLogs,
+  clearSyncedData,
   formatPromptwLogsAsTxt,
   getPromptwLogCount,
   getPromptwLogs,
   getPromptwUptimeMs,
+  getSyncedDataCount,
+  getSyncedDataRecord,
+  getSyncedDataRecords,
   isPromptwTarget,
   logPromptwAction,
   PROMPTW_DISPLAY_NAME,
@@ -2191,8 +2195,8 @@ export const CONSOLE_COMMANDS: CommandDefinition[] = [
     aliases: ['promptw', 'syslog', 'audit-log'],
     category: 'sistema',
     summary: 'Exibe, filtra ou exporta em .txt os registros coletados pelo daemon oculto promptw.',
-    usage: 'logs [--tail=30] [--level=ts|action|net|dom|warn|error|sys] [--filter=texto] [--export] [--clear]',
-    examples: ['logs', 'logs --tail=25', 'logs --level=ts', 'logs --level=error', 'logs --export', 'logs --clear'],
+    usage: 'logs [--tail=30] [--level=ts|action|net|dom|sync|warn|error|sys] [--filter=texto] [--export] [--clear]',
+    examples: ['logs', 'logs --tail=25', 'logs --level=sync', 'logs --level=ts', 'logs --level=error', 'logs --export', 'logs --clear'],
     flags: ['--tail=', '--level=', '--filter=', '--export', '--clear'],
     run: (ctx, { flags }) => {
       if (flags.clear) {
@@ -2253,6 +2257,140 @@ export const CONSOLE_COMMANDS: CommandDefinition[] = [
       ctx.print({
         kind: 'info',
         text: `Exibindo ${slice.length} de ${filtered.length} logs filtrados (total coletado desde o boot: ${getPromptwLogCount()}).`,
+      });
+    },
+  },
+  {
+    name: 'sync',
+    aliases: ['synced', 'sync-status'],
+    category: 'sistema',
+    summary: 'Lista todos os dados sincronizados ativos (Firestore, localStorage, memória e outras abas).',
+    usage: 'sync [--source=firestore|localStorage|memory|broadcast|network] [--filter=texto]',
+    examples: ['sync', 'sync --source=firestore', 'sync --source=localStorage', 'sync --filter=pages'],
+    flags: ['--source=', '--filter='],
+    run: (ctx, { flags }) => {
+      const sourceFilter = (flagStr(flags, 'source') || '').toLowerCase();
+      const q = (flagStr(flags, 'filter') || '').toLowerCase();
+      const all = getSyncedDataRecords();
+      const filtered = all.filter((r) => {
+        if (sourceFilter && r.source.toLowerCase() !== sourceFilter) return false;
+        if (
+          q &&
+          !r.channel.toLowerCase().includes(q) &&
+          !r.label.toLowerCase().includes(q) &&
+          !r.summary.toLowerCase().includes(q)
+        ) {
+          return false;
+        }
+        return true;
+      });
+      if (filtered.length === 0) {
+        ctx.print({
+          kind: 'info',
+          text:
+            all.length === 0
+              ? 'Nenhum dado sincronizado registrado ainda neste ciclo.'
+              : 'Nenhum canal sincronizado corresponde aos filtros informados.',
+        });
+        return;
+      }
+      const fmtSize = (bytes: number) =>
+        bytes <= 0 ? '—' : bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`;
+      ctx.print({
+        kind: 'table',
+        text: `Dados sincronizados ao vivo — ${filtered.length} de ${all.length} canais`,
+        table: {
+          headers: ['Canal', 'Fonte', 'Itens', 'Delta', 'Tamanho', 'Atualizações', 'Último Sync'],
+          rows: filtered.map((r) => [
+            r.channel,
+            r.source,
+            String(r.count),
+            r.delta,
+            fmtSize(r.sizeBytes),
+            `${r.updateCount}x`,
+            r.timestamp,
+          ]),
+        },
+        links: filtered.slice(0, 6).map((r) => ({
+          label: `Inspecionar ${r.channel}`,
+          action: { type: 'cmd', command: `sync-inspect ${r.channel}` },
+        })),
+      });
+    },
+  },
+  {
+    name: 'sync-inspect',
+    aliases: ['sync-dump', 'inspect-sync'],
+    category: 'sistema',
+    summary: 'Exibe uma prévia segura (com segredos ocultos) dos dados sincronizados de um canal específico.',
+    usage: 'sync-inspect <canal>',
+    examples: ['sync-inspect firestore:pages', 'sync-inspect firestore:recentChanges', 'sync-inspect memory:windows'],
+    run: (ctx, { args }) => {
+      const target = args[0]?.trim();
+      const all = getSyncedDataRecords();
+      if (!target) {
+        if (all.length === 0) {
+          ctx.print({ kind: 'info', text: 'Nenhum canal sincronizado disponível ainda.' });
+          return;
+        }
+        ctx.print({
+          kind: 'info',
+          text: 'Informe o canal. Exemplos disponíveis:',
+          links: all.slice(0, 8).map((r) => ({
+            label: r.channel,
+            action: { type: 'cmd', command: `sync-inspect ${r.channel}` },
+          })),
+        });
+        return;
+      }
+      const record =
+        getSyncedDataRecord(target) ??
+        all.find((r) => r.channel.toLowerCase().includes(target.toLowerCase()));
+      if (!record) {
+        ctx.print({
+          kind: 'warning',
+          text: `Canal "${target}" não encontrado. Use "sync" para listar os ${getSyncedDataCount()} canais ativos.`,
+        });
+        return;
+      }
+      const sizeStr =
+        record.sizeBytes <= 0
+          ? '—'
+          : record.sizeBytes >= 1024
+            ? `${(record.sizeBytes / 1024).toFixed(1)} KB`
+            : `${record.sizeBytes} B`;
+      ctx.print({
+        kind: 'heading',
+        text: `${record.channel} (${record.source})`,
+      });
+      ctx.print({
+        kind: 'info',
+        text: `${record.summary} · ${record.count} itens · delta: ${record.delta} · tamanho: ${sizeStr} · ${record.updateCount} atualização(ões) · último: ${record.timestamp}`,
+      });
+      if (record.preview) {
+        ctx.print({
+          kind: 'code',
+          text: record.preview,
+        });
+      } else {
+        ctx.print({
+          kind: 'output',
+          text: '(sem prévia estruturada para este canal)',
+        });
+      }
+    },
+  },
+  {
+    name: 'sync-clear',
+    category: 'sistema',
+    summary: 'Limpa o cache do monitor de dados sincronizados sem interromper os listeners ativos.',
+    usage: 'sync-clear',
+    examples: ['sync-clear'],
+    run: (ctx) => {
+      clearSyncedData();
+      ctx.print({
+        kind: 'success',
+        text: 'Cache de dados sincronizados limpo. Novas atualizações continuarão sendo exibidas normalmente.',
       });
     },
   },
@@ -2967,7 +3105,11 @@ export function getConsoleCompletions(
   } else if (cmdName === 'taskkill') {
     pool = ['promptw', ...(ctx.windows ?? []).map((w) => w.kind)];
   } else if (cmdName === 'logs' || cmdName === 'promptw') {
-    pool = ['--tail=30', '--level=ts', '--level=action', '--level=net', '--level=dom', '--level=error', '--export', '--clear'];
+    pool = ['--tail=30', '--level=sync', '--level=ts', '--level=action', '--level=net', '--level=dom', '--level=error', '--export', '--clear'];
+  } else if (cmdName === 'sync' || cmdName === 'synced' || cmdName === 'sync-status') {
+    pool = ['--source=firestore', '--source=localStorage', '--source=memory', '--source=broadcast', '--source=network'];
+  } else if (cmdName === 'sync-inspect' || cmdName === 'sync-dump' || cmdName === 'inspect-sync') {
+    pool = getSyncedDataRecords().map((r) => r.channel);
   }
 
   return Array.from(new Set(pool))

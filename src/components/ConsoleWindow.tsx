@@ -18,6 +18,11 @@ import {
   ChevronRight,
   Minus,
   Plus,
+  RefreshCw,
+  Pause,
+  ChevronDown,
+  ChevronUp,
+  Database,
 } from 'lucide-react';
 import type {
   AppNotification,
@@ -48,14 +53,22 @@ import {
   type ConsoleOutputLine,
 } from '../lib/consoleCommands';
 import {
+  clearSyncedData,
+  estimateApproxBytes,
   formatPromptwLogsAsTxt,
   getPromptwLogCount,
   getPromptwLogs,
+  getSyncedDataRecord,
+  getSyncedDataRecords,
   PROMPTW_DISPLAY_NAME,
   PROMPTW_PID,
+  recordSyncedData,
   subscribePromptwLogs,
+  subscribeSyncedData,
   type PromptwLogEntry,
   type PromptwLogLevel,
+  type SyncDataSource,
+  type SyncSnapshotRecord,
 } from '../lib/promptwLogger';
 
 const HISTORY_STORAGE_KEY = 'wazzima-console-history-v1';
@@ -64,7 +77,9 @@ const MAX_OUTPUT_LINES = 800;
 
 const QUICK_COMMANDS = [
   'help',
+  'sync',
   'logs --tail=25',
+  'logs --level=sync',
   'logs --export',
   'tasklist',
   'status',
@@ -83,6 +98,7 @@ function promptwLevelToConsoleKind(level: PromptwLogLevel): ConsoleOutputLine['k
       return 'error';
     case 'warn':
       return 'warning';
+    case 'sync':
     case 'net':
     case 'sys':
       return 'info';
@@ -101,6 +117,46 @@ function formatPromptwEntryLine(entry: PromptwLogEntry): ConsoleOutputLine {
     timestamp: entry.timestamp,
     text: `[${PROMPTW_DISPLAY_NAME}:${entry.level.toUpperCase()}] ${entry.source} → ${entry.message}`,
   };
+}
+
+function formatBytesCompact(bytes: number): string {
+  if (!bytes || bytes <= 0) return '—';
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${bytes} B`;
+}
+
+function summarizeLocalStorageValue(raw: string): Record<string, unknown> {
+  const byteLen = raw.length;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return { type: 'array', length: parsed.length, sizeBytes: byteLen };
+    }
+    if (parsed && typeof parsed === 'object') {
+      const keys = Object.keys(parsed as Record<string, unknown>);
+      return { type: 'object', keysCount: keys.length, sampleKeys: keys.slice(0, 8), sizeBytes: byteLen };
+    }
+    return { type: typeof parsed, sizeBytes: byteLen };
+  } catch {
+    return { type: 'text', sizeBytes: byteLen };
+  }
+}
+
+function syncSourceBadgeClass(source: SyncDataSource): string {
+  switch (source) {
+    case 'firestore':
+      return 'border-amber-500/40 bg-amber-500/10 text-amber-300';
+    case 'localStorage':
+      return 'border-violet-500/40 bg-violet-500/10 text-violet-300';
+    case 'broadcast':
+      return 'border-fuchsia-500/40 bg-fuchsia-500/10 text-fuchsia-300';
+    case 'network':
+      return 'border-cyan-500/40 bg-cyan-500/10 text-cyan-300';
+    case 'memory':
+    default:
+      return 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300';
+  }
 }
 
 export interface ConsoleWindowProps {
@@ -187,11 +243,11 @@ function createWelcomeLines(commandCount: number): ConsoleOutputLine[] {
     ),
     makeConsoleLine(
       'output',
-      `Daemon oculto ${PROMPTW_DISPLAY_NAME} (PID ${PROMPTW_PID}) ativo em segundo plano coletando logs de ações TypeScript, rede, DOM e erros.`
+      `Daemon oculto ${PROMPTW_DISPLAY_NAME} (PID ${PROMPTW_PID}) ativo coletando logs de ações TypeScript, rede, DOM, erros e dados sincronizados ao vivo.`
     ),
     makeConsoleLine(
       'output',
-      'Atalhos: ↑/↓ histórico · Tab autocompletar · Ctrl+L limpar tela · Ctrl+` abrir prompt.'
+      'Sincronização: use "sync", "sync-inspect <canal>" ou o botão "Sincronizados" · ↑/↓ histórico · Tab autocompletar · Ctrl+L limpar tela.'
     ),
   ];
 }
@@ -277,6 +333,15 @@ export function ConsoleWindow({
   const [liveLogs, setLiveLogs] = useState(true);
   const [logLevelFilter, setLogLevelFilter] = useState<PromptwLogLevel | 'todos'>('todos');
   const [promptwCount, setPromptwCount] = useState(() => getPromptwLogCount());
+  const [syncRecords, setSyncRecords] = useState<SyncSnapshotRecord[]>(() => getSyncedDataRecords());
+  const [syncOpen, setSyncOpen] = useState(false);
+  const [syncSourceFilter, setSyncSourceFilter] = useState<SyncDataSource | 'todos'>('todos');
+  const [syncQuery, setSyncQuery] = useState('');
+  const [expandedSyncChannels, setExpandedSyncChannels] = useState<Record<string, boolean>>({});
+  const [copiedSyncChannel, setCopiedSyncChannel] = useState<string | null>(null);
+  const [outputSearchOpen, setOutputSearchOpen] = useState(false);
+  const [outputSearchQuery, setOutputSearchQuery] = useState('');
+  const [autoScroll, setAutoScroll] = useState(true);
   const [input, setInput] = useState('');
   const [history, setHistory] = useState<string[]>(() => loadSavedHistory());
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
@@ -335,8 +400,9 @@ export function ConsoleWindow({
   }, []);
 
   useEffect(() => {
+    if (!autoScroll) return;
     outputEndRef.current?.scrollIntoView({ block: 'end' });
-  }, [lines]);
+  }, [lines, autoScroll]);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -357,6 +423,213 @@ export function ConsoleWindow({
     });
     return unsubscribe;
   }, []);
+
+  // Subscribe to real-time synchronized data registry
+  useEffect(() => {
+    setSyncRecords(getSyncedDataRecords());
+    return subscribeSyncedData((next) => {
+      setSyncRecords(next);
+    });
+  }, []);
+
+  // Seed existing localStorage keys (sizes + structural metadata only, never secrets)
+  useEffect(() => {
+    try {
+      for (let i = 0; i < window.localStorage.length; i += 1) {
+        const key = window.localStorage.key(i);
+        if (!key || key.startsWith('firebase:') || key === HISTORY_STORAGE_KEY) continue;
+        const channel = `storage:${key}`;
+        if (getSyncedDataRecord(channel)) continue;
+        const raw = window.localStorage.getItem(key) ?? '';
+        recordSyncedData(channel, `Armazenamento local detectado (${formatBytesCompact(raw.length)})`, {
+          label: key,
+          source: 'localStorage',
+          count: 1,
+          sizeBytes: raw.length,
+          delta: 'inicial',
+          preview: summarizeLocalStorageValue(raw),
+          emitLog: false,
+        });
+      }
+    } catch {
+      // Ignore restricted localStorage access
+    }
+  }, []);
+
+  // Seed Firestore channels if listeners fired before console mounted
+  useEffect(() => {
+    if (!getSyncedDataRecord('firestore:pages') && pages.length > 0) {
+      recordSyncedData('firestore:pages', 'Páginas públicas sincronizadas', {
+        label: 'Páginas Públicas (Wiki)',
+        source: 'firestore',
+        count: pages.length,
+        sizeBytes: estimateApproxBytes(pages.map((p) => p.title)),
+        delta: 'snapshot',
+        preview: pages.slice(0, 12).map((p) => ({
+          id: p.id,
+          title: p.title,
+          status: p.status,
+          namespace: p.namespace,
+          views: p.viewsCount ?? 0,
+        })),
+        emitLog: false,
+      });
+    }
+    if (!getSyncedDataRecord('firestore:drafts') && drafts.length > 0) {
+      recordSyncedData('firestore:drafts', 'Rascunhos sincronizados', {
+        label: 'Meus Rascunhos',
+        source: 'firestore',
+        count: drafts.length,
+        delta: 'snapshot',
+        preview: drafts.slice(0, 12).map((d) => ({ id: d.id, title: d.title, namespace: d.namespace })),
+        emitLog: false,
+      });
+    }
+    if (!getSyncedDataRecord('firestore:recentChanges') && recentChanges.length > 0) {
+      recordSyncedData('firestore:recentChanges', 'Mudanças recentes sincronizadas', {
+        label: 'Mudanças Recentes',
+        source: 'firestore',
+        count: recentChanges.length,
+        delta: 'snapshot',
+        preview: recentChanges.slice(0, 12).map((c) => ({
+          id: c.id,
+          pageTitle: c.pageTitle,
+          action: c.action,
+        })),
+        emitLog: false,
+      });
+    }
+    if (!getSyncedDataRecord('firestore:extensions') && extensions.length > 0) {
+      recordSyncedData('firestore:extensions', 'Extensões sincronizadas', {
+        label: 'Extensões do Sistema',
+        source: 'firestore',
+        count: extensions.length,
+        delta: 'snapshot',
+        preview: extensions.slice(0, 12).map((e) => ({ id: e.id, name: e.name, enabled: Boolean(e.enabled) })),
+        emitLog: false,
+      });
+    }
+    if (!getSyncedDataRecord('firestore:bots') && bots.length > 0) {
+      recordSyncedData('firestore:bots', 'Bots sincronizados', {
+        label: 'Bots da Wiki',
+        source: 'firestore',
+        count: bots.length,
+        delta: 'snapshot',
+        preview: bots.slice(0, 12).map((b) => ({ id: b.id, name: b.name, status: b.status })),
+        emitLog: false,
+      });
+    }
+    if (!getSyncedDataRecord('firestore:wikiTemplates') && templates.length > 0) {
+      recordSyncedData('firestore:wikiTemplates', 'Modelos sincronizados', {
+        label: 'Modelos Wiki',
+        source: 'firestore',
+        count: templates.length,
+        delta: 'snapshot',
+        preview: templates.slice(0, 12).map((t) => ({ id: t.id, name: t.name, enabled: Boolean(t.enabled) })),
+        emitLog: false,
+      });
+    }
+    if (!getSyncedDataRecord('firestore:wikiImages') && wikiImages.length > 0) {
+      recordSyncedData('firestore:wikiImages', 'Imagens JSON sincronizadas', {
+        label: 'Imagens JSON',
+        source: 'firestore',
+        count: wikiImages.length,
+        delta: 'snapshot',
+        preview: wikiImages.slice(0, 10).map((img) => ({ id: img.id, title: img.title })),
+        emitLog: false,
+      });
+    }
+    if (!getSyncedDataRecord('firestore:notifications') && notifications.length > 0) {
+      const unread = notifications.filter((n) => !n.read).length;
+      recordSyncedData('firestore:notifications', `Notificações (${unread} não lidas)`, {
+        label: 'Notificações',
+        source: 'firestore',
+        count: notifications.length,
+        delta: 'snapshot',
+        preview: notifications.slice(0, 10).map((n) => ({ id: n.id, title: n.title, actor: n.actorName, read: Boolean(n.read) })),
+        emitLog: false,
+      });
+    }
+  }, [pages, drafts, recentChanges, extensions, bots, templates, wikiImages, notifications]);
+
+  // Track live in-memory state synced into the Console (windows, watchlist, profile, theme/wallpaper)
+  const prevWinSigRef = useRef('');
+  useEffect(() => {
+    const sig = windows.map((w) => `${w.id}:${w.minimized ? 1 : 0}:${w.maximized ? 1 : 0}`).join('|') + `@${activeWindowId ?? ''}`;
+    if (sig === prevWinSigRef.current) return;
+    prevWinSigRef.current = sig;
+    recordSyncedData('memory:windows', `Janelas abertas sincronizadas (${windows.length})`, {
+      label: 'Janelas do Desktop',
+      source: 'memory',
+      count: windows.length,
+      delta: 'estado',
+      preview: windows.map((w) => ({
+        id: w.id,
+        kind: w.kind,
+        title: w.title,
+        active: w.id === activeWindowId,
+        minimized: Boolean(w.minimized),
+        maximized: Boolean(w.maximized),
+      })),
+      emitLog: true,
+    });
+  }, [windows, activeWindowId]);
+
+  const prevWatchSigRef = useRef('');
+  useEffect(() => {
+    const sig = watchlistIds.join(',');
+    if (sig === prevWatchSigRef.current) return;
+    prevWatchSigRef.current = sig;
+    recordSyncedData('memory:watchlist', `Lista de vigias (${watchlistIds.length} páginas)`, {
+      label: 'Páginas Vigiadas',
+      source: 'memory',
+      count: watchlistIds.length,
+      delta: 'sync',
+      preview: watchlistIds.slice(0, 20),
+      emitLog: true,
+    });
+  }, [watchlistIds]);
+
+  const prevProfileSigRef = useRef('');
+  useEffect(() => {
+    const uidShort = user.uid ? `${user.uid.slice(0, 6)}…` : 'anon';
+    const role = publicUser?.role || (isAdmin ? 'admin' : isBureaucrat ? 'bureaucrat' : 'user');
+    const edits = publicUser?.editsCount ?? 0;
+    const sig = `${uidShort}|${publicUser?.displayName || ''}|${role}|${edits}|${Boolean(privateUser?.cookiesAccepted)}`;
+    if (sig === prevProfileSigRef.current) return;
+    prevProfileSigRef.current = sig;
+    recordSyncedData('memory:profile', `Perfil sincronizado (${role} · ${edits} edições)`, {
+      label: 'Perfil & Sessão',
+      source: 'memory',
+      count: 1,
+      delta: 'sessão',
+      preview: {
+        uid: uidShort,
+        displayName: publicUser?.displayName || user.displayName || 'Usuário',
+        role,
+        editsCount: edits,
+        isAdmin,
+        canManageUsers,
+        cookiesAccepted: Boolean(privateUser?.cookiesAccepted),
+      },
+      emitLog: false,
+    });
+  }, [user.uid, user.displayName, publicUser, privateUser?.cookiesAccepted, isAdmin, isBureaucrat, canManageUsers]);
+
+  const prevUiSigRef = useRef('');
+  useEffect(() => {
+    const sig = `${theme}|${wallpaper}`;
+    if (sig === prevUiSigRef.current) return;
+    prevUiSigRef.current = sig;
+    recordSyncedData('memory:workspace', `Preferências UI (tema: ${theme} · papel: ${wallpaper})`, {
+      label: 'Ambiente Desktop',
+      source: 'memory',
+      count: 2,
+      delta: 'preferências',
+      preview: { theme, wallpaper },
+      emitLog: true,
+    });
+  }, [theme, wallpaper]);
 
   const buildContext = useCallback(
     (): ConsoleContext => ({
@@ -643,6 +916,7 @@ export function ConsoleWindow({
 
   const handleExportJson = () => {
     const promptwLogs = getPromptwLogs();
+    const syncedData = getSyncedDataRecords();
     downloadTextFile(
       `promptw-log-${new Date().toISOString().slice(0, 10)}.json`,
       JSON.stringify(
@@ -651,7 +925,9 @@ export function ConsoleWindow({
           user: promptUser,
           commandsCount: CONSOLE_COMMANDS.length,
           promptwLogsCount: getPromptwLogCount(),
+          syncedChannelsCount: syncedData.length,
           lines,
+          syncedData,
           promptwLogs,
         },
         null,
@@ -660,6 +936,67 @@ export function ConsoleWindow({
       'application/json;charset=utf-8'
     );
   };
+
+  const handleExportSyncJson = () => {
+    const syncedData = getSyncedDataRecords();
+    downloadTextFile(
+      `wazzima-sync-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}.json`,
+      JSON.stringify(
+        {
+          exportedAt: new Date().toISOString(),
+          user: promptUser,
+          channelsCount: syncedData.length,
+          channels: syncedData,
+        },
+        null,
+        2
+      ),
+      'application/json;charset=utf-8'
+    );
+  };
+
+  const handleCopySyncPreview = async (record: SyncSnapshotRecord) => {
+    const content = record.preview || JSON.stringify(record, null, 2);
+    try {
+      await navigator.clipboard.writeText(content);
+      setCopiedSyncChannel(record.channel);
+      window.setTimeout(() => {
+        setCopiedSyncChannel((cur) => (cur === record.channel ? null : cur));
+      }, 1500);
+    } catch {
+      appendLine({
+        kind: 'warning',
+        text: `Não foi possível copiar os dados de ${record.channel}.`,
+      });
+    }
+  };
+
+  const visibleLines = useMemo(() => {
+    const q = outputSearchQuery.trim().toLowerCase();
+    if (!q) return lines;
+    return lines.filter((line) => {
+      if (line.text.toLowerCase().includes(q)) return true;
+      if (line.table) {
+        if (line.table.headers.some((h) => h.toLowerCase().includes(q))) return true;
+        if (line.table.rows.some((r) => r.some((c) => c.toLowerCase().includes(q)))) return true;
+      }
+      return false;
+    });
+  }, [lines, outputSearchQuery]);
+
+  const filteredSyncRecords = useMemo(() => {
+    const q = syncQuery.trim().toLowerCase();
+    return syncRecords.filter((rec) => {
+      if (syncSourceFilter !== 'todos' && rec.source !== syncSourceFilter) return false;
+      if (!q) return true;
+      return (
+        rec.channel.toLowerCase().includes(q) ||
+        rec.label.toLowerCase().includes(q) ||
+        rec.summary.toLowerCase().includes(q) ||
+        rec.source.toLowerCase().includes(q)
+      );
+    });
+  }, [syncRecords, syncSourceFilter, syncQuery]);
 
   const filteredCatalog = useMemo<CommandDefinition[]>(() => {
     const q = catalogQuery.trim().toLowerCase();
@@ -746,6 +1083,7 @@ export function ConsoleWindow({
             className="hidden rounded-md border border-slate-700 bg-slate-800/80 px-1.5 py-1 text-[10.5px] text-slate-200 outline-none focus:border-emerald-500 sm:block"
           >
             <option value="todos">Todos os níveis</option>
+            <option value="sync">Dados Sincronizados</option>
             <option value="ts">TypeScript / JS</option>
             <option value="action">Ações do Sistema</option>
             <option value="net">Rede / Fetch</option>
@@ -757,7 +1095,62 @@ export function ConsoleWindow({
 
           <button
             type="button"
-            onClick={() => setCatalogOpen((o) => !o)}
+            onClick={() => {
+              setSyncOpen((o) => {
+                const next = !o;
+                if (next) setCatalogOpen(false);
+                return next;
+              });
+            }}
+            className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+              syncOpen
+                ? 'border-violet-500/60 bg-violet-500/20 text-violet-200'
+                : 'border-slate-700 bg-slate-800/70 text-violet-200 hover:border-violet-500/40 hover:bg-slate-800'
+            }`}
+            title="Abrir monitor em tempo real de todos os dados sincronizados"
+          >
+            <Database className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Sincronizados</span>
+            <span className="rounded bg-violet-500/20 px-1 font-mono-wiki text-[10px] text-violet-200">
+              {syncRecords.length}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setOutputSearchOpen((v) => !v)}
+            className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition-colors ${
+              outputSearchOpen || outputSearchQuery
+                ? 'border-cyan-500/60 bg-cyan-500/15 text-cyan-200'
+                : 'border-slate-700 bg-slate-800/70 text-slate-300 hover:bg-slate-800'
+            }`}
+            title="Filtrar texto na saída do console"
+          >
+            <Search className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setAutoScroll((v) => !v)}
+            className={`hidden items-center gap-1 rounded-md border px-1.5 py-1 text-[10.5px] transition-colors md:inline-flex ${
+              autoScroll
+                ? 'border-slate-700 bg-slate-800/70 text-emerald-300 hover:bg-slate-800'
+                : 'border-amber-500/50 bg-amber-500/15 text-amber-200'
+            }`}
+            title={autoScroll ? 'Auto-rolagem ativa (clique para pausar)' : 'Rolagem pausada (clique para retomar)'}
+          >
+            {autoScroll ? <RefreshCw className="h-3 w-3" /> : <Pause className="h-3 w-3" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setCatalogOpen((o) => {
+                const next = !o;
+                if (next) setSyncOpen(false);
+                return next;
+              });
+            }}
             className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
               catalogOpen
                 ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
@@ -873,17 +1266,55 @@ export function ConsoleWindow({
             if (!sel) inputRef.current?.focus();
           }}
         >
+          {outputSearchOpen && (
+            <div className="flex shrink-0 items-center gap-2 border-b border-slate-800 bg-[#0d131d] px-3 py-1.5">
+              <Search className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+              <input
+                type="search"
+                value={outputSearchQuery}
+                onChange={(e) => setOutputSearchQuery(e.target.value)}
+                placeholder="Filtrar linhas do console (ex.: firestore, SYNC, erro, localStorage)..."
+                aria-label="Filtrar saída do console"
+                className="min-w-0 flex-1 bg-transparent font-mono-wiki text-[11px] text-white placeholder:text-slate-500 focus:outline-none"
+              />
+              {outputSearchQuery && (
+                <span className="shrink-0 font-mono-wiki text-[10px] text-slate-400">
+                  {visibleLines.length}/{lines.length} linhas
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setOutputSearchQuery('');
+                  setOutputSearchOpen(false);
+                }}
+                className="rounded p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                title="Fechar filtro"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
           <div
             className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3.5 py-3 font-mono-wiki leading-relaxed"
             style={{ fontSize: `${fontSize}px` }}
           >
-            {lines.length === 0 ? (
+            {visibleLines.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-slate-500">
                 <Terminal className="h-7 w-7 opacity-40" />
-                <p className="text-xs">Console limpo. Digite <span className="text-emerald-400">help</span> para ver os comandos.</p>
+                {outputSearchQuery ? (
+                  <p className="text-xs">
+                    Nenhuma linha encontrada para <span className="text-cyan-300">"{outputSearchQuery}"</span>.
+                  </p>
+                ) : (
+                  <p className="text-xs">Console limpo. Digite <span className="text-emerald-400">help</span> ou <span className="text-violet-300">sync</span>.</p>
+                )}
               </div>
             ) : (
-              lines.map((line) => (
+              visibleLines.map((line) => {
+                const isSyncLine = line.text.includes(`:${'SYNC'}]`);
+                return (
                 <div key={line.id} className="group break-words">
                   {line.kind === 'heading' ? (
                     <div className="mt-2 flex items-center gap-2 border-b border-slate-800 pb-1 text-emerald-300">
@@ -902,7 +1333,7 @@ export function ConsoleWindow({
                       <span className="mt-0.5 hidden shrink-0 select-none text-[10px] text-slate-600 sm:inline">
                         {line.timestamp}
                       </span>
-                      <p className={`min-w-0 flex-1 whitespace-pre-wrap ${lineColorClass(line.kind)}`}>
+                      <p className={`min-w-0 flex-1 whitespace-pre-wrap ${isSyncLine ? 'text-violet-300' : lineColorClass(line.kind)}`}>
                         {line.text}
                       </p>
                     </div>
@@ -954,7 +1385,8 @@ export function ConsoleWindow({
                     </div>
                   )}
                 </div>
-              ))
+                );
+              })
             )}
             <div ref={outputEndRef} />
           </div>
@@ -1022,6 +1454,177 @@ export function ConsoleWindow({
             </button>
           </form>
         </div>
+
+        {/* Live Synchronized Data Monitor Drawer */}
+        {syncOpen && (
+          <aside className="absolute inset-y-0 right-0 z-20 flex w-full max-w-md flex-col border-l border-slate-800 bg-[#0f1622] shadow-2xl md:static md:w-96 md:shadow-none">
+            <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-1.5">
+                  <span className="h-2 w-2 animate-pulse rounded-full bg-violet-400" />
+                  <p className="text-xs font-semibold text-white">Dados Sincronizados</p>
+                </div>
+                <p className="text-[10px] text-slate-400">
+                  {filteredSyncRecords.length} de {syncRecords.length} canais ativos (segredos ocultos)
+                </p>
+              </div>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleExportSyncJson}
+                  className="rounded border border-slate-700 bg-slate-800 px-1.5 py-1 text-[10px] text-slate-200 hover:border-violet-500/50 hover:text-violet-200"
+                  title="Exportar snapshot de todos os dados sincronizados (.json)"
+                >
+                  .json
+                </button>
+                <button
+                  type="button"
+                  onClick={clearSyncedData}
+                  className="rounded border border-slate-700 bg-slate-800 p-1 text-slate-300 hover:border-rose-500/50 hover:text-rose-300"
+                  title="Limpar cache do monitor (listeners continuam ativos)"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSyncOpen(false)}
+                  className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                  title="Fechar monitor de dados sincronizados"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2 border-b border-slate-800 p-2.5">
+              <div className="flex items-center gap-1.5 rounded-md border border-slate-700 bg-[#0b1018] px-2 py-1">
+                <Search className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                <input
+                  type="search"
+                  value={syncQuery}
+                  onChange={(e) => setSyncQuery(e.target.value)}
+                  placeholder="Buscar canal, tabela ou chave..."
+                  className="min-w-0 flex-1 bg-transparent text-xs text-white placeholder:text-slate-500 focus:outline-none"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {(
+                  [
+                    ['todos', 'Todos'],
+                    ['firestore', 'Firestore'],
+                    ['localStorage', 'localStorage'],
+                    ['memory', 'Memória'],
+                  ] as const
+                ).map(([value, label]) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setSyncSourceFilter(value)}
+                    className={`rounded px-2 py-0.5 text-[10px] font-medium transition-colors ${
+                      syncSourceFilter === value
+                        ? 'bg-violet-600 text-white'
+                        : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-2.5">
+              {filteredSyncRecords.length === 0 ? (
+                <p className="py-6 text-center text-xs text-slate-500">
+                  Nenhum canal sincronizado neste filtro.
+                </p>
+              ) : (
+                filteredSyncRecords.map((rec) => {
+                  const isExpanded = Boolean(expandedSyncChannels[rec.channel]);
+                  return (
+                    <div
+                      key={rec.channel}
+                      className="rounded-lg border border-slate-800 bg-[#0b1018] p-2.5 transition-colors hover:border-slate-700"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded border px-1.5 py-0.5 font-mono-wiki text-[9px] font-semibold uppercase ${syncSourceBadgeClass(rec.source)}`}
+                            >
+                              {rec.source}
+                            </span>
+                            <span className="truncate font-mono-wiki text-[11px] font-semibold text-white">
+                              {rec.label}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 truncate font-mono-wiki text-[10px] text-slate-500">
+                            {rec.channel}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedSyncChannels((prev) => ({
+                              ...prev,
+                              [rec.channel]: !prev[rec.channel],
+                            }))
+                          }
+                          className="shrink-0 rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                          title={isExpanded ? 'Recolher prévia' : 'Expandir prévia dos dados'}
+                        >
+                          {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                        </button>
+                      </div>
+
+                      <p className="mt-1 text-[11px] leading-snug text-slate-300">
+                        {rec.summary}
+                      </p>
+
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono-wiki text-[10px] text-slate-400">
+                        <span>{rec.count} itens</span>
+                        <span>·</span>
+                        <span className="text-violet-300">{rec.delta}</span>
+                        <span>·</span>
+                        <span>{formatBytesCompact(rec.sizeBytes)}</span>
+                        <span>·</span>
+                        <span>{rec.updateCount}x</span>
+                        <span className="ml-auto text-slate-500">{rec.timestamp}</span>
+                      </div>
+
+                      <div className="mt-2 flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void runCommand(`sync-inspect ${rec.channel}`)}
+                          className="rounded border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[10px] font-medium text-sky-300 hover:bg-sky-500/20"
+                        >
+                          Ver no console
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopySyncPreview(rec)}
+                          className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] text-slate-200 hover:bg-slate-700"
+                        >
+                          {copiedSyncChannel === rec.channel ? (
+                            <Check className="h-2.5 w-2.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="h-2.5 w-2.5" />
+                          )}
+                          <span>{copiedSyncChannel === rec.channel ? 'Copiado' : 'Copiar'}</span>
+                        </button>
+                      </div>
+
+                      {isExpanded && (
+                        <pre className="mt-2 max-h-56 overflow-auto rounded border border-slate-800 bg-[#070b11] p-2 font-mono-wiki text-[10px] leading-snug text-slate-200">
+                          {rec.preview || '(sem prévia estruturada)'}
+                        </pre>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+        )}
 
         {/* Collapsible Command Catalog Drawer */}
         {catalogOpen && (
