@@ -283,8 +283,8 @@ const UNIFIED_APPS: UnifiedAppDef[] = [
   },
   {
     id: 'alphaPlayerV1',
-    name: 'Alpha Player V1 (Editor de Vídeo)',
-    shortName: 'Alpha Player V1',
+    name: 'Alpha Player V1.007474 (Editor de Vídeo)',
+    shortName: 'Alpha Player V1.007474',
     group: 'editores',
     groupLabel: 'Editores',
     sizeLabel: 'MP4 · WebM · Timeline',
@@ -3875,7 +3875,7 @@ export function UnifiedFileExplorerWindow({
               <Suspense
                 fallback={
                   <div className="flex h-full items-center justify-center text-xs text-violet-400">
-                    Carregando Alpha Player V1…
+                    Carregando Alpha Player V1.007474…
                   </div>
                 }
               >

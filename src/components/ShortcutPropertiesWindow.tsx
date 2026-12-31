@@ -132,7 +132,7 @@ const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
   taskmanager: 'Gerenciador de Tarefas',
   console: 'Console da Wiki (CLI)',
   sourcegame: 'Source Engine (Half-Life 2 Arena)',
-  alphaPlayerV1: 'Alpha Player V1 (Editor de Vídeo)',
+  alphaPlayerV1: 'Alpha Player V1.007474 (Editor de Vídeo)',
   dictionary: 'Dicionário da Língua Portuguesa',
   cad: 'CAD Studio (DWG / DXF)',
   inventor3d: 'CAD WAZ (Paramétrico 3D)',

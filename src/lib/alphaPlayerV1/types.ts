@@ -135,7 +135,77 @@ export type TransitionId =
   | 'zoomIn'
   | 'flash';
 
-export type TextAnimId = 'none' | 'fade' | 'slideUp' | 'pop' | 'typewriter';
+export type TextAnimId =
+  | 'none'
+  | 'fade'
+  | 'slideUp'
+  | 'slideDown'
+  | 'pop'
+  | 'typewriter'
+  | 'zoomBlur'
+  | 'glitch'
+  | 'wave';
+
+export type MaskShapeId =
+  | 'none'
+  | 'rect'
+  | 'rounded'
+  | 'circle'
+  | 'ellipse'
+  | 'diamond'
+  | 'heart'
+  | 'star'
+  | 'splitLeft'
+  | 'splitRight';
+
+export type SpeedCurveId = 'constant' | 'rampIn' | 'rampOut' | 'hero' | 'pulse' | 'freezeEnd';
+
+export interface ClipCropSettings {
+  top: number; // 0..45 (%)
+  right: number; // 0..45 (%)
+  bottom: number; // 0..45 (%)
+  left: number; // 0..45 (%)
+}
+
+export interface ClipMaskSettings {
+  shape: MaskShapeId;
+  feather: number; // 0..40 px
+  invert: boolean;
+  scale: number; // 0.2..2.2
+  offsetX: number; // -50..50 (%)
+  offsetY: number; // -50..50 (%)
+}
+
+export interface ClipColorGrade {
+  exposure: number; // -50..50
+  fadeBlacks: number; // 0..100
+  shadowsColor: string;
+  highlightsColor: string;
+  splitAmount: number; // 0..100
+  filmGrain: number; // 0..100
+  sharpen: number; // 0..100
+}
+
+export interface ClipShadowSettings {
+  enabled: boolean;
+  color: string;
+  blur: number; // 0..80
+  offsetX: number; // -60..60
+  offsetY: number; // -60..60
+}
+
+export interface ClipBorderSettings {
+  enabled: boolean;
+  color: string;
+  width: number; // 1..40
+  radius: number; // 0..120
+}
+
+export interface ClipAudioDynamics {
+  compressor: boolean;
+  lowCut: boolean;
+  normalize: boolean;
+}
 
 export type ProceduralSceneId =
   | 'gradient'
@@ -320,6 +390,14 @@ export interface ClipItem {
   keyframes?: ClipKeyframe[];
   vegasFx?: VegasFxSettings;
   audioFx?: AudioFxSettings;
+  // Alpha Player V1.007474 Pro extensions
+  crop?: ClipCropSettings;
+  mask?: ClipMaskSettings;
+  colorGrade?: ClipColorGrade;
+  shadow?: ClipShadowSettings;
+  border?: ClipBorderSettings;
+  speedCurve?: SpeedCurveId;
+  audioDynamics?: ClipAudioDynamics;
   // Text styling
   text?: string;
   subText?: string;
@@ -1194,8 +1272,12 @@ export const TEXT_ANIM_LABELS: Record<TextAnimId, string> = {
   none: 'Estático',
   fade: 'Fade',
   slideUp: 'Subir',
+  slideDown: 'Descer',
   pop: 'Pop',
   typewriter: 'Digitação',
+  zoomBlur: 'Zoom suave',
+  glitch: 'Glitch',
+  wave: 'Onda',
 };
 
 export function formatTimecode(sec: number): string {

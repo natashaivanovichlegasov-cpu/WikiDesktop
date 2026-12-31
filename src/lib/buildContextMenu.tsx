@@ -916,7 +916,7 @@ export function buildContextMenuEntries(deps: ContextMenuBuilderDeps): ContextMe
     onSelect: () => deps.onOpenWindow('sourcegame'),
   });
   act({
-    label: 'Alpha Player V1 (Vídeos)',
+    label: 'Alpha Player V1.007474 (Vídeos)',
     icon: <Clapperboard className="h-3.5 w-3.5 text-violet-500" />,
     onSelect: () => deps.onOpenWindow('alphaPlayerV1'),
   });

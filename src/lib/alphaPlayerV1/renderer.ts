@@ -1,4 +1,11 @@
 import {
+  buildMaskPath,
+  evaluateSpeedCurveSourceTime,
+  hasActiveColorGrade,
+  hasActiveCrop,
+  hasActiveMask,
+} from './proEngine';
+import {
   applyFadeCurve,
   FILTER_PRESETS,
   getAllVisualTrackOrder,
@@ -22,21 +29,48 @@ function hexToRgb(hex: string): [number, number, number] {
   return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
 }
 
-// Reusable scratch canvas for pixel-level Sony Vegas Chroma Key / Pixelate / RGB Split
+// Reusable scratch canvas for pixel-level effects, masks & chroma key
 let fxCanvasA: HTMLCanvasElement | null = null;
 let fxCanvasB: HTMLCanvasElement | null = null;
+let fxCanvasC: HTMLCanvasElement | null = null;
+let grainCanvas: HTMLCanvasElement | null = null;
 
-function getScratchCanvas(slot: 'A' | 'B', w: number, h: number): HTMLCanvasElement {
-  let c = slot === 'A' ? fxCanvasA : fxCanvasB;
+function getScratchCanvas(slot: 'A' | 'B' | 'C', w: number, h: number): HTMLCanvasElement {
+  let c = slot === 'A' ? fxCanvasA : slot === 'B' ? fxCanvasB : fxCanvasC;
   if (!c) {
     c = document.createElement('canvas');
     if (slot === 'A') fxCanvasA = c;
-    else fxCanvasB = c;
+    else if (slot === 'B') fxCanvasB = c;
+    else fxCanvasC = c;
   }
   if (c.width !== w || c.height !== h) {
     c.width = w;
     c.height = h;
   }
+  return c;
+}
+
+function getGrainPatternCanvas(): HTMLCanvasElement {
+  if (grainCanvas) return grainCanvas;
+  const c = document.createElement('canvas');
+  c.width = 160;
+  c.height = 160;
+  const gctx = c.getContext('2d');
+  if (gctx) {
+    const img = gctx.createImageData(c.width, c.height);
+    const d = img.data;
+    let seed = 74741;
+    for (let i = 0; i < d.length; i += 4) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const v = (seed >>> 24) & 255;
+      d[i] = v;
+      d[i + 1] = v;
+      d[i + 2] = v;
+      d[i + 3] = 255;
+    }
+    gctx.putImageData(img, 0, 0);
+  }
+  grainCanvas = c;
   return c;
 }
 
@@ -1693,9 +1727,11 @@ function drawTextOverlay(
   const fontSize = Math.round(((clip.fontSize ?? 52) * Math.min(w, h)) / 720);
   const anim = clip.textAnim ?? 'fade';
   let alpha = kfTransform.opacity;
+  let offsetX = 0;
   let offsetY = 0;
   let scale = kfTransform.scale;
   let visibleText = fullText;
+  let blurPx = 0;
 
   if (anim === 'fade') {
     alpha *= applyFadeCurve(Math.min(1, localT / 0.35), clip.fadeCurve);
@@ -1704,9 +1740,30 @@ function drawTextOverlay(
     const ease = 1 - Math.pow(1 - p, 3);
     offsetY = (1 - ease) * (h * 0.08);
     alpha *= p;
+  } else if (anim === 'slideDown') {
+    const p = Math.min(1, localT / 0.42);
+    const ease = 1 - Math.pow(1 - p, 3);
+    offsetY = -(1 - ease) * (h * 0.08);
+    alpha *= p;
   } else if (anim === 'pop') {
     const p = Math.min(1, localT / 0.32);
     scale *= p < 0.7 ? (p / 0.7) * 1.1 : 1.1 - ((p - 0.7) / 0.3) * 0.1;
+  } else if (anim === 'zoomBlur') {
+    const p = Math.min(1, localT / 0.45);
+    const ease = 1 - Math.pow(1 - p, 3);
+    scale *= 1.35 - 0.35 * ease;
+    alpha *= ease;
+    blurPx = (1 - ease) * 8;
+  } else if (anim === 'glitch') {
+    const intro = localT < 0.55 ? 1 - localT / 0.55 : 0;
+    const pulse = Math.sin(localT * 38) > 0.88 ? 0.5 : 0;
+    const amt = Math.max(intro, pulse * 0.4);
+    offsetX = Math.sin(localT * 97) * amt * 10;
+    offsetY = Math.cos(localT * 73) * amt * 3;
+    alpha *= localT < 0.08 ? 0.7 : 1;
+  } else if (anim === 'wave') {
+    offsetY = Math.sin(localT * 3.4) * (h * 0.012);
+    alpha *= Math.min(1, localT / 0.25);
   } else if (anim === 'typewriter') {
     const chars = Math.max(
       1,
@@ -1725,7 +1782,16 @@ function drawTextOverlay(
   ctx.save();
   ctx.globalCompositeOperation = blendMode;
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-  const cx = w * (0.5 + kfTransform.posX / 100);
+  if (blurPx > 0.25) {
+    ctx.filter = `blur(${blurPx.toFixed(1)}px)`;
+  }
+  if (clip.shadow?.enabled) {
+    ctx.shadowColor = clip.shadow.color || '#000000';
+    ctx.shadowBlur = clip.shadow.blur ?? 20;
+    ctx.shadowOffsetX = clip.shadow.offsetX ?? 0;
+    ctx.shadowOffsetY = clip.shadow.offsetY ?? 6;
+  }
+  const cx = w * (0.5 + kfTransform.posX / 100) + offsetX;
   const cy = h * (0.5 + kfTransform.posY / 100) + offsetY;
   ctx.translate(cx, cy);
   ctx.rotate((kfTransform.rotation * Math.PI) / 180);
@@ -1797,8 +1863,13 @@ function buildFilterString(clip: ClipItem): string {
   const preset = FILTER_PRESETS[clip.filter]?.css;
   if (preset) parts.push(preset);
   const a = clip.adjustments;
-  if (a.brightness !== 100) parts.push(`brightness(${a.brightness}%)`);
-  if (a.contrast !== 100) parts.push(`contrast(${a.contrast}%)`);
+  const grade = clip.colorGrade;
+  const expMult = grade?.exposure ? 1 + grade.exposure / 100 : 1;
+  const sharpContrast = grade?.sharpen ? (grade.sharpen / 100) * 18 : 0;
+  const finalBrightness = Math.max(10, Math.round(a.brightness * expMult));
+  const finalContrast = Math.max(10, Math.round(a.contrast + sharpContrast));
+  if (finalBrightness !== 100) parts.push(`brightness(${finalBrightness}%)`);
+  if (finalContrast !== 100) parts.push(`contrast(${finalContrast}%)`);
   if (a.saturation !== 100) parts.push(`saturate(${a.saturation}%)`);
   if (a.hueRotate !== 0) parts.push(`hue-rotate(${a.hueRotate}deg)`);
   if (a.blur > 0) parts.push(`blur(${a.blur}px)`);
@@ -1886,7 +1957,7 @@ export function renderFrameToCanvas(
 
     for (const clip of activeClips) {
       const localT = time - clip.start;
-      const sourceT = clip.trimStart + localT * clip.speed;
+      const sourceT = evaluateSpeedCurveSourceTime(clip, localT);
       const kf = interpolateClipTransform(clip, localT);
 
       // Fade in / out envelope with Sony Vegas fade curves + auto crossfade on overlap
@@ -1968,8 +2039,16 @@ export function renderFrameToCanvas(
       }
 
       const vfx = clip.vegasFx;
+      const hasCrop = hasActiveCrop(clip.crop);
+      const hasMask = hasActiveMask(clip.mask);
+      const hasGrade = hasActiveColorGrade(clip.colorGrade);
+      const hasShadow = Boolean(clip.shadow?.enabled);
+      const hasBorder = Boolean(clip.border?.enabled);
       const needsScratch = Boolean(
-        vfx && (vfx.chromaKey?.enabled || vfx.pixelate > 0 || vfx.rgbSplit > 0)
+        (vfx && (vfx.chromaKey?.enabled || vfx.pixelate > 0 || vfx.rgbSplit > 0)) ||
+          hasCrop ||
+          hasMask ||
+          hasBorder
       );
 
       const drawVisualContent = (targetCtx: CanvasRenderingContext2D, tw: number, th: number) => {
@@ -2000,8 +2079,97 @@ export function renderFrameToCanvas(
         }
       };
 
-      if (needsScratch && vfx) {
-        // Render into scratch canvas first so Chroma Key / Pixelate / RGB Split act cleanly per-layer
+      const applyCropAndBorderToScratch = (
+        targetCtx: CanvasRenderingContext2D,
+        tw: number,
+        th: number
+      ) => {
+        const crop = clip.crop;
+        const left = crop ? (Math.max(0, Math.min(45, crop.left)) / 100) * tw : 0;
+        const right = crop ? (Math.max(0, Math.min(45, crop.right)) / 100) * tw : 0;
+        const top = crop ? (Math.max(0, Math.min(45, crop.top)) / 100) * th : 0;
+        const bottom = crop ? (Math.max(0, Math.min(45, crop.bottom)) / 100) * th : 0;
+        const cw = Math.max(4, tw - left - right);
+        const ch = Math.max(4, th - top - bottom);
+        const radius = clip.border?.enabled ? Math.max(0, Math.min(Math.min(cw, ch) / 2, clip.border.radius ?? 0)) : 0;
+
+        if (hasCrop || (hasBorder && radius > 0)) {
+          const maskC = getScratchCanvas('C', tw, th);
+          const mctx = maskC.getContext('2d');
+          if (mctx) {
+            mctx.clearRect(0, 0, tw, th);
+            mctx.fillStyle = '#ffffff';
+            mctx.beginPath();
+            if (radius > 0) {
+              mctx.roundRect(left, top, cw, ch, radius);
+            } else {
+              mctx.rect(left, top, cw, ch);
+            }
+            mctx.fill();
+            targetCtx.save();
+            targetCtx.globalCompositeOperation = 'destination-in';
+            targetCtx.drawImage(maskC, 0, 0);
+            targetCtx.restore();
+          }
+        }
+
+        if (hasMask && clip.mask) {
+          const maskC = getScratchCanvas('C', tw, th);
+          const mctx = maskC.getContext('2d');
+          if (mctx) {
+            mctx.save();
+            mctx.clearRect(0, 0, tw, th);
+            if ((clip.mask.feather ?? 0) > 0) {
+              mctx.filter = `blur(${Math.round(clip.mask.feather)}px)`;
+            }
+            mctx.fillStyle = '#ffffff';
+            buildMaskPath(
+              mctx,
+              clip.mask.shape,
+              tw,
+              th,
+              clip.mask.scale ?? 1,
+              clip.mask.offsetX ?? 0,
+              clip.mask.offsetY ?? 0
+            );
+            mctx.fill();
+            mctx.restore();
+
+            targetCtx.save();
+            targetCtx.globalCompositeOperation = clip.mask.invert ? 'destination-out' : 'destination-in';
+            targetCtx.drawImage(maskC, 0, 0);
+            targetCtx.restore();
+          }
+        }
+
+        if (hasBorder && clip.border) {
+          const bw = Math.max(1, clip.border.width || 4);
+          targetCtx.save();
+          targetCtx.strokeStyle = clip.border.color || '#ffffff';
+          targetCtx.lineWidth = bw;
+          targetCtx.beginPath();
+          if (hasMask && clip.mask && clip.mask.shape !== 'none' && !clip.mask.invert) {
+            buildMaskPath(
+              targetCtx,
+              clip.mask.shape,
+              tw,
+              th,
+              clip.mask.scale ?? 1,
+              clip.mask.offsetX ?? 0,
+              clip.mask.offsetY ?? 0
+            );
+          } else if (radius > 0) {
+            targetCtx.roundRect(left + bw / 2, top + bw / 2, Math.max(2, cw - bw), Math.max(2, ch - bw), Math.max(0, radius - bw / 2));
+          } else {
+            targetCtx.rect(left + bw / 2, top + bw / 2, Math.max(2, cw - bw), Math.max(2, ch - bw));
+          }
+          targetCtx.stroke();
+          targetCtx.restore();
+        }
+      };
+
+      if (needsScratch) {
+        // Render into scratch canvas so Chroma Key / Pixelate / RGB Split / Crop / Mask / Border act cleanly per-layer
         const scA = getScratchCanvas('A', width, height);
         const sctx = scA.getContext('2d');
         if (sctx) {
@@ -2017,7 +2185,7 @@ export function renderFrameToCanvas(
           drawVisualContent(sctx, width, height);
           sctx.restore();
 
-          if (vfx.pixelate > 0) {
+          if (vfx && vfx.pixelate > 0) {
             const block = Math.max(2, Math.round(vfx.pixelate));
             const sw = Math.max(4, Math.floor(width / block));
             const sh = Math.max(4, Math.floor(height / block));
@@ -2034,14 +2202,24 @@ export function renderFrameToCanvas(
             }
           }
 
-          if (vfx.chromaKey?.enabled) {
+          if (vfx && vfx.chromaKey?.enabled) {
             applyChromaKey(scA, vfx.chromaKey.color, vfx.chromaKey.tolerance, vfx.chromaKey.softness);
+          }
+
+          if (hasCrop || hasMask || hasBorder) {
+            applyCropAndBorderToScratch(sctx, width, height);
           }
 
           ctx.save();
           ctx.globalCompositeOperation = blendMode;
           ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-          if (vfx.rgbSplit > 0) {
+          if (hasShadow && clip.shadow) {
+            ctx.shadowColor = clip.shadow.color || '#000000';
+            ctx.shadowBlur = clip.shadow.blur ?? 24;
+            ctx.shadowOffsetX = clip.shadow.offsetX ?? 0;
+            ctx.shadowOffsetY = clip.shadow.offsetY ?? 10;
+          }
+          if (vfx && vfx.rgbSplit > 0) {
             const shift = vfx.rgbSplit;
             ctx.globalAlpha = Math.max(0, Math.min(1, alpha * 0.85));
             ctx.drawImage(scA, -shift, 0);
@@ -2061,6 +2239,12 @@ export function renderFrameToCanvas(
         ctx.globalCompositeOperation = blendMode;
         ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
         ctx.filter = buildFilterString(clip);
+        if (hasShadow && clip.shadow) {
+          ctx.shadowColor = clip.shadow.color || '#000000';
+          ctx.shadowBlur = clip.shadow.blur ?? 24;
+          ctx.shadowOffsetX = clip.shadow.offsetX ?? 0;
+          ctx.shadowOffsetY = clip.shadow.offsetY ?? 10;
+        }
         ctx.translate(width * (0.5 + kf.posX / 100) + transX, height * (0.5 + kf.posY / 100));
         ctx.rotate((kf.rotation * Math.PI) / 180);
         ctx.scale(
@@ -2069,6 +2253,46 @@ export function renderFrameToCanvas(
         );
         drawVisualContent(ctx, width, height);
         ctx.restore();
+      }
+
+      // Alpha Player V1.007474 Pro Color Grading (Split Toning, Fade Blacks, Film Grain)
+      if (hasGrade && clip.colorGrade) {
+        const g = clip.colorGrade;
+        if (g.splitAmount > 0) {
+          const str = (g.splitAmount / 100) * 0.28;
+          ctx.save();
+          ctx.globalCompositeOperation = 'soft-light';
+          ctx.globalAlpha = str;
+          const sg = ctx.createLinearGradient(0, height, 0, 0);
+          sg.addColorStop(0, g.shadowsColor || '#1e3a5f');
+          sg.addColorStop(0.5, 'rgba(128,128,128,0)');
+          sg.addColorStop(1, g.highlightsColor || '#f59e0b');
+          ctx.fillStyle = sg;
+          ctx.fillRect(0, 0, width, height);
+          ctx.restore();
+        }
+        if (g.fadeBlacks > 0) {
+          ctx.save();
+          ctx.globalCompositeOperation = 'lighten';
+          ctx.fillStyle = `rgba(38,40,48,${((g.fadeBlacks / 100) * 0.42).toFixed(3)})`;
+          ctx.fillRect(0, 0, width, height);
+          ctx.restore();
+        }
+        if (g.filmGrain > 0) {
+          const grain = getGrainPatternCanvas();
+          ctx.save();
+          ctx.globalCompositeOperation = 'overlay';
+          ctx.globalAlpha = (g.filmGrain / 100) * 0.28;
+          const pat = ctx.createPattern(grain, 'repeat');
+          if (pat) {
+            const ox = Math.floor((time * 24 * 37) % grain.width);
+            const oy = Math.floor((time * 24 * 53) % grain.height);
+            ctx.translate(-ox, -oy);
+            ctx.fillStyle = pat;
+            ctx.fillRect(ox, oy, width, height);
+          }
+          ctx.restore();
+        }
       }
 
       // Sony Vegas Glow / Bloom FX

@@ -43,6 +43,7 @@ import {
   RotateCcw,
   Save,
   Scissors,
+  ShieldCheck,
   SkipBack,
   SkipForward,
   SlidersHorizontal,
@@ -97,6 +98,7 @@ import {
   type TemplateCategoryId,
 } from '../lib/alphaPlayerV1/templates';
 import {
+  estimateExportBytes,
   formatCapacityLabel,
   formatRamLabel,
   formatRulerTime,
@@ -145,6 +147,24 @@ import {
   type TrackSettings,
   type TransitionId,
 } from '../lib/alphaPlayerV1/types';
+import {
+  ALPHA_PLAYER_VERSION,
+  COMPOSITION_GUIDE_LABELS,
+  computePeakDbfs,
+  formatMarkersAsYouTubeChapters,
+  type CompositionGuideMode,
+} from '../lib/alphaPlayerV1/proEngine';
+import {
+  AlphaAlignPipBar,
+  AlphaAudioDynamicsPanel,
+  AlphaColorGradePanel,
+  AlphaCompositionGuidesOverlay,
+  AlphaLiveScopeCanvas,
+  AlphaMaskCropPanel,
+  AlphaProjectDiagnosticsModal,
+  AlphaSpeedCurvePanel,
+  AlphaTimelineMinimap,
+} from './AlphaProPanels';
 import {
   sanitizeVideoFileName,
   VegasAudioPanel,
@@ -344,7 +364,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
   const [activeTab, setActiveTab] = useState<LeftTab>('media');
   const [drawerOpen, setDrawerOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
-  const [inspectorTab, setInspectorTab] = useState<'edit' | 'color' | 'fx' | 'fade' | 'audio'>('edit');
+  const [inspectorTab, setInspectorTab] = useState<'edit' | 'color' | 'mask' | 'fx' | 'fade' | 'audio'>('edit');
 
   const [selectedClipId, setSelectedClipId] = useState<string | null>(
     () => project.clips[0]?.id ?? null
@@ -397,10 +417,11 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
   const [recordSeconds, setRecordSeconds] = useState(0);
 
   // Studio enhancement state (guides, subtitles, clipboard & context menu)
-  const [showGuides, setShowGuides] = useState<'none' | 'thirds' | 'safe'>('none');
+  const [showGuides, setShowGuides] = useState<CompositionGuideMode>('off');
   const [batchSubText, setBatchSubText] = useState('');
   const [batchSubDuration, setBatchSubDuration] = useState(2.5);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [clipMenu, setClipMenu] = useState<{ clipId: string; x: number; y: number } | null>(null);
   const [hasClipClipboard, setHasClipClipboard] = useState(false);
   const [hasStyleClipboard, setHasStyleClipboard] = useState(false);
@@ -3137,6 +3158,12 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
           <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#7c5cff] text-white">
             <Clapperboard className="h-4 w-4" />
           </div>
+          <span
+            title={`Alpha Player ${ALPHA_PLAYER_VERSION}`}
+            className="hidden shrink-0 rounded bg-[#2a2744] px-1.5 py-0.5 font-mono text-[10px] font-bold tracking-tight text-[#c4b5fd] lg:inline"
+          >
+            {ALPHA_PLAYER_VERSION}
+          </span>
           <input
             type="text"
             value={project.name}
@@ -3242,6 +3269,14 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
             className="hidden rounded p-1.5 text-[#c8cbd8] transition-colors hover:bg-[#252734] hover:text-white sm:inline-flex"
           >
             <FileJson className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setDiagnosticsOpen(true)}
+            title={`Diagnóstico e capítulos (${ALPHA_PLAYER_VERSION})`}
+            className="hidden rounded p-1.5 text-[#6ee7b7] transition-colors hover:bg-[#19332b] hover:text-white md:inline-flex"
+          >
+            <ShieldCheck className="h-4 w-4" />
           </button>
           <button
             type="button"
@@ -4032,6 +4067,21 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                           </button>
                           <button
                             type="button"
+                            onClick={() => {
+                              const txt = formatMarkersAsYouTubeChapters(markers);
+                              void navigator.clipboard
+                                ?.writeText(txt)
+                                .then(() => notifyStatus('Capítulos YouTube copiados!'))
+                                .catch(() => notifyStatus('Use o Diagnóstico para copiar'));
+                            }}
+                            disabled={markers.length === 0}
+                            title="Copiar capítulos formatados para YouTube"
+                            className="rounded p-1 text-[#9ea3b5] hover:bg-[#252734] hover:text-white disabled:opacity-35"
+                          >
+                            <Copy className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={handleAddMarker}
                             title="Adicionar marcador na agulha (M)"
                             className="rounded bg-[#2d2518] px-1.5 py-0.5 text-[10px] font-semibold text-[#fbbf24] hover:bg-[#3c301c]"
@@ -4396,25 +4446,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                   </>
                 );
               })()}
-              {showGuides !== 'none' && (
-                <div className="pointer-events-none absolute inset-0 overflow-hidden rounded">
-                  {showGuides === 'thirds' ? (
-                    <>
-                      <div className="absolute inset-y-0 left-1/3 w-px bg-white/35" />
-                      <div className="absolute inset-y-0 left-2/3 w-px bg-white/35" />
-                      <div className="absolute inset-x-0 top-1/3 h-px bg-white/35" />
-                      <div className="absolute inset-x-0 top-2/3 h-px bg-white/35" />
-                      <div className="absolute left-1/2 top-1/2 h-3 w-px -translate-x-1/2 -translate-y-1/2 bg-[#fbbf24]/70" />
-                      <div className="absolute left-1/2 top-1/2 h-px w-3 -translate-x-1/2 -translate-y-1/2 bg-[#fbbf24]/70" />
-                    </>
-                  ) : (
-                    <>
-                      <div className="absolute inset-[5%] border border-dashed border-[#38bdf8]/60" />
-                      <div className="absolute inset-[10%] border border-dashed border-[#fbbf24]/70" />
-                    </>
-                  )}
-                </div>
-              )}
+              <AlphaCompositionGuidesOverlay mode={showGuides} />
             </div>
           </div>
 
@@ -4535,7 +4567,15 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
             </div>
 
             <div className="flex items-center gap-1.5">
-              <VegasVuMeter levelL={vuLevels.l} levelR={vuLevels.r} />
+              <div className="flex items-center gap-1.5">
+                <VegasVuMeter levelL={vuLevels.l} levelR={vuLevels.r} />
+                <span
+                  title="Pico de áudio estimado (dBFS)"
+                  className="hidden font-mono text-[9px] tabular-nums text-[#8e92a6] xl:inline"
+                >
+                  {computePeakDbfs(vuLevels.l, vuLevels.r)}
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => setPreviewDragMode((v) => !v)}
@@ -4564,17 +4604,20 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
               <button
                 type="button"
                 onClick={() =>
-                  setShowGuides((g) => (g === 'none' ? 'thirds' : g === 'thirds' ? 'safe' : 'none'))
+                  setShowGuides((g) => {
+                    const order: CompositionGuideMode[] = [
+                      'off',
+                      'thirds',
+                      'safe',
+                      'golden',
+                      'crosshair',
+                    ];
+                    return order[(order.indexOf(g) + 1) % order.length];
+                  })
                 }
-                title={
-                  showGuides === 'none'
-                    ? 'Guias de composição: Desligadas (clique para Regra dos Terços)'
-                    : showGuides === 'thirds'
-                      ? 'Guias de composição: Regra dos Terços (clique para Zona Segura)'
-                      : 'Guias de composição: Zona Segura (clique para desligar)'
-                }
+                title={`Guia de composição: ${COMPOSITION_GUIDE_LABELS[showGuides]} (clique para alternar)`}
                 className={`rounded p-1.5 transition-colors ${
-                  showGuides !== 'none'
+                  showGuides !== 'off'
                     ? 'bg-[#2f294a] text-[#38bdf8]'
                     : 'text-[#9ea3b5] hover:bg-[#252734] hover:text-white'
                 }`}
@@ -4642,6 +4685,7 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                     [
                       { id: 'edit', label: 'Editar' },
                       { id: 'color', label: 'Cor' },
+                      { id: 'mask', label: 'Másc.' },
                       { id: 'fx', label: 'FX' },
                       { id: 'fade', label: 'Fade' },
                       { id: 'audio', label: 'Áudio' },
@@ -5290,6 +5334,20 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                       )}
 
                       {selectedClip.kind !== 'audio' && (
+                        <AlphaAlignPipBar
+                          clip={selectedClip}
+                          onUpdate={(patch) => updateClipLive(selectedClip.id, patch)}
+                        />
+                      )}
+
+                      {(selectedClip.kind === 'video' || selectedClip.kind === 'scene') && (
+                        <AlphaSpeedCurvePanel
+                          clip={selectedClip}
+                          onUpdate={(patch) => updateClipLive(selectedClip.id, patch)}
+                        />
+                      )}
+
+                      {selectedClip.kind !== 'audio' && (
                         <VegasKeyframesPanel
                           clip={selectedClip}
                           playhead={playhead}
@@ -5396,7 +5454,24 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                         <RotateCcw className="h-3 w-3" />
                         <span>Redefinir cor</span>
                       </button>
+                      <AlphaColorGradePanel
+                        clip={selectedClip}
+                        onUpdate={(patch) => updateClipLive(selectedClip.id, patch)}
+                      />
+
+                      <AlphaLiveScopeCanvas
+                        canvasRef={canvasRef}
+                        playhead={playhead}
+                        revisionKey={`${selectedClip.filter}-${selectedClip.adjustments.brightness}-${selectedClip.adjustments.contrast}-${selectedClip.adjustments.saturation}-${selectedClip.colorGrade?.exposure ?? 0}-${selectedClip.colorGrade?.splitAmount ?? 0}-${selectedClip.colorGrade?.fadeBlacks ?? 0}`}
+                      />
                     </>
+                  )}
+
+                  {inspectorTab === 'mask' && (
+                    <AlphaMaskCropPanel
+                      clip={selectedClip}
+                      onUpdate={(patch) => updateClipLive(selectedClip.id, patch)}
+                    />
                   )}
 
                   {inspectorTab === 'fx' && (
@@ -5516,11 +5591,35 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
                   )}
 
                   {inspectorTab === 'audio' && (
-                    <VegasAudioPanel
-                      clip={selectedClip}
-                      onUpdate={(patch) => updateClipLive(selectedClip.id, patch)}
-                      onApplyToAll={handleApplyAudioEqToAll}
-                    />
+                    <div className="flex flex-col gap-3">
+                      <VegasAudioPanel
+                        clip={selectedClip}
+                        onUpdate={(patch) => updateClipLive(selectedClip.id, patch)}
+                        onApplyToAll={handleApplyAudioEqToAll}
+                      />
+                      <AlphaAudioDynamicsPanel
+                        clip={selectedClip}
+                        onUpdate={(patch) => updateClipLive(selectedClip.id, patch)}
+                        onApplyAutoDucking={() => {
+                          commitClips((prev) =>
+                            prev.map((c) =>
+                              isAudioTrack(c.track, project.extraTracks)
+                                ? { ...c, volume: 0.3, fadeIn: Math.max(c.fadeIn, 0.35), fadeOut: Math.max(c.fadeOut, 0.45) }
+                                : c
+                            )
+                          );
+                          notifyStatus('Auto-Ducking (30%) aplicado às trilhas de áudio');
+                        }}
+                        onRestoreMusicLevels={() => {
+                          commitClips((prev) =>
+                            prev.map((c) =>
+                              isAudioTrack(c.track, project.extraTracks) ? { ...c, volume: 1 } : c
+                            )
+                          );
+                          notifyStatus('Volume de áudio restaurado para 100%');
+                        }}
+                      />
+                    </div>
                   )}
                 </div>
               </>
@@ -5841,6 +5940,22 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Overview Minimap (V1.007474) */}
+        <AlphaTimelineMinimap
+          clips={project.clips}
+          totalDuration={totalDuration}
+          playhead={playhead}
+          markers={markers}
+          onSeek={(t) => {
+            setIsPlaying(false);
+            setPlayhead(t);
+            const scroller = timelineScrollRef.current;
+            if (scroller) {
+              scroller.scrollLeft = Math.max(0, t * effectivePxPerSec - scroller.clientWidth * 0.4);
+            }
+          }}
+        />
 
         {/* Scrollable Tracks Grid */}
         <div
@@ -6501,6 +6616,22 @@ export const AlphaPlayerV1Window: React.FC<AlphaPlayerV1WindowProps> = ({
 
       {/* Keyboard Shortcuts Modal */}
       {shortcutsOpen && <VegasShortcutsModal onClose={() => setShortcutsOpen(false)} />}
+
+      {/* Project Diagnostics & YouTube Chapters Modal (V1.007474) */}
+      {diagnosticsOpen && (
+        <AlphaProjectDiagnosticsModal
+          projectName={project.name}
+          aspectRatio={project.aspectRatio}
+          fps={project.fps}
+          totalDuration={totalDuration}
+          clips={project.clips}
+          extraTracks={project.extraTracks ?? []}
+          markers={markers}
+          estimatedBytes={estimateExportBytes(totalDuration + 3, exportBitrate, exportIncludeAudio)}
+          onNotify={notifyStatus}
+          onClose={() => setDiagnosticsOpen(false)}
+        />
+      )}
 
       {/* Multi-Project Library Modal */}
       {projectsOpen && (

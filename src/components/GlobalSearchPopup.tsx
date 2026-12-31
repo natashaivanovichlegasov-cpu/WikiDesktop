@@ -519,7 +519,7 @@ export function GlobalSearchPopup({
       },
       {
         id: 'sys-alpha-player-v1',
-        title: 'Alpha Player V1 (Editor de Vídeo)',
+        title: 'Alpha Player V1.007474 (Editor de Vídeo)',
         subtitle: 'Editor de vídeo multitrilha com modelos, gravação de tela/câmera, filtros, transições, áudio e exportação MP4/WebM',
         typeLabel: 'Ferramenta',
         category: 'sistema',

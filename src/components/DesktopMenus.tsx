@@ -284,7 +284,7 @@ export function DesktopMenus({
               className={itemClass}
             >
               <Clapperboard className="h-4 w-4 text-violet-500" />
-              <span>Alpha Player V1</span>
+              <span>Alpha Player V1.007474</span>
             </button>
             <button
               type="button"
@@ -696,7 +696,7 @@ export function DesktopMenus({
               className={itemClass}
             >
               <Clapperboard className="h-4 w-4 text-violet-500" />
-              <span>Alpha Player V1</span>
+              <span>Alpha Player V1.007474</span>
             </button>
             <button
               type="button"

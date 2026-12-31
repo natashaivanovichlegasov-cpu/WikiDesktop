@@ -13,11 +13,13 @@ import {
   injectMp4Metadata,
   injectMp4MetadataIntoBlob,
 } from './mp4Metadata';
+import { evaluateSpeedCurveSourceTime } from './proEngine';
 import { renderFrameToCanvas, type RenderContextAssets } from './renderer';
 import {
   DEFAULT_TRACK_SETTINGS,
   isAudioTrack,
   type AudioFxSettings,
+  type ClipAudioDynamics,
   type ClipItem,
   type CustomTrackDef,
   type MediaAsset,
@@ -196,7 +198,7 @@ export function isTrackVisible(
   return isTrackAudible(track, settings);
 }
 
-/** Connect a decoded source node through clip fade + 3-band EQ + stereo panner. */
+/** Connect a decoded source node through clip fade + optional low-cut/compressor + 3-band EQ + stereo panner. */
 function connectAudioFxChain(
   ctx: BaseAudioContext,
   source: AudioNode,
@@ -206,7 +208,8 @@ function connectAudioFxChain(
   relEnd: number,
   fadeIn: number,
   fadeOut: number,
-  fx?: Partial<AudioFxSettings>
+  fx?: Partial<AudioFxSettings>,
+  dynamics?: ClipAudioDynamics
 ): void {
   const gain = ctx.createGain();
   gain.gain.setValueAtTime(clipVol, relStart);
@@ -225,6 +228,16 @@ function connectAudioFxChain(
     }
   }
 
+  let tail: AudioNode = source.connect(gain);
+
+  if (dynamics?.lowCut) {
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 90;
+    hp.Q.value = 0.707;
+    tail = tail.connect(hp);
+  }
+
   const low = ctx.createBiquadFilter();
   low.type = 'lowshelf';
   low.frequency.value = 220;
@@ -241,13 +254,24 @@ function connectAudioFxChain(
   high.frequency.value = 3800;
   high.gain.value = fx?.eqHigh ?? 0;
 
-  source.connect(gain).connect(low).connect(mid).connect(high);
+  tail = tail.connect(low).connect(mid).connect(high);
+
+  if (dynamics?.compressor && typeof ctx.createDynamicsCompressor === 'function') {
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -18;
+    comp.knee.value = 18;
+    comp.ratio.value = 4;
+    comp.attack.value = 0.01;
+    comp.release.value = 0.16;
+    tail = tail.connect(comp);
+  }
+
   if (typeof ctx.createStereoPanner === 'function') {
     const panner = ctx.createStereoPanner();
     panner.pan.value = Math.max(-1, Math.min(1, fx?.pan ?? 0));
-    high.connect(panner).connect(destination);
+    tail.connect(panner).connect(destination);
   } else {
-    high.connect(destination);
+    tail.connect(destination);
   }
 }
 
@@ -348,6 +372,21 @@ async function renderAudioMixOffline(
         const maxReadable = decoded.duration - offset;
         if (offset >= decoded.duration || playDur <= 0.005 || maxReadable <= 0.005) continue;
 
+        let normMult = 1;
+        if (clip.audioDynamics?.normalize) {
+          let peak = 0;
+          for (let ch = 0; ch < decoded.numberOfChannels; ch++) {
+            const data = decoded.getChannelData(ch);
+            for (let i = 0; i < data.length; i += 8) {
+              const abs = Math.abs(data[i]);
+              if (abs > peak) peak = abs;
+            }
+          }
+          if (peak > 0.02 && peak < 0.92) {
+            normMult = Math.min(3.5, 0.92 / peak);
+          }
+        }
+
         const src = offline.createBufferSource();
         src.buffer = decoded;
         src.playbackRate.value = speed;
@@ -355,12 +394,13 @@ async function renderAudioMixOffline(
           offline,
           src,
           offline.destination,
-          clipVol,
+          Math.min(2.0, clipVol * normMult),
           relStart,
           relEnd,
           clip.fadeIn,
           clip.fadeOut,
-          clip.audioFx
+          clip.audioFx,
+          clip.audioDynamics
         );
         src.start(relStart, offset, Math.min(maxReadable, playDur));
         scheduledCount += 1;
@@ -525,7 +565,7 @@ async function syncExportVideosForTime(
       const vid = clip.assetId ? exportVideos.get(clip.assetId) : undefined;
       if (!vid) return;
       const localT = time - clip.start;
-      const sourceT = clip.trimStart + localT * (clip.speed || 1);
+      const sourceT = evaluateSpeedCurveSourceTime(clip, localT);
       await seekVideoTo(vid, sourceT);
     })
   );

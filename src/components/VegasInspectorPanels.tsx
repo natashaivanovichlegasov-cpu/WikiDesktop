@@ -631,7 +631,7 @@ export const VegasShortcutsModal: React.FC<{ onClose: () => void }> = ({ onClose
       <div className="flex items-center justify-between border-b border-[#2a2c38] px-4 py-3">
         <div className="flex items-center gap-2">
           <Keyboard className="h-4 w-4 text-[#a78bfa]" />
-          <h3 className="text-sm font-semibold">Atalhos do Alpha Player V1</h3>
+          <h3 className="text-sm font-semibold">Atalhos do Alpha Player V1.007474</h3>
         </div>
         <button
           type="button"

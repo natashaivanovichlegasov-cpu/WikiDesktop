@@ -134,7 +134,7 @@ const WINDOW_KIND_LABELS: Record<WindowKind, string> = {
   taskmanager: 'Gerenciador de Tarefas',
   console: 'Console da Wiki',
   sourcegame: 'Source Engine (HL2)',
-  alphaPlayerV1: 'Alpha Player V1 (Vídeos)',
+  alphaPlayerV1: 'Alpha Player V1.007474 (Vídeos)',
   dictionary: 'Dicionário (Português)',
   cad: 'CAD Studio (DWG / DXF)',
   inventor3d: 'CAD WAZ (Paramétrico 3D)',
