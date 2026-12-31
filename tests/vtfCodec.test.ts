@@ -4,8 +4,10 @@ import {
   computeImageByteSize,
   computeMipmapCount,
   decodeVtf,
+  encodePixels,
   encodeVtf,
   generateVmtContent,
+  getVtfFormatLabel,
   isPowerOfTwo,
   nearestPowerOfTwo,
   VTF_DEFAULT_SPRAY_FLAGS,
@@ -161,5 +163,199 @@ describe('vtfCodec', () => {
     expect(vmt).toContain('"$translucent"\t1');
     expect(vmt).toContain('"$nocull"\t1');
     expect(vmt).toContain('"$surfaceprop"\t"metal"');
+  });
+
+  it('defaults to VTF v7.2 (no resource table) and normalizes TF2 alpha/mip flags', () => {
+    const translucent = makeSolidGradientRgba(16, 16, 128);
+    const dxt5Bytes = encodeVtf({
+      width: 16,
+      height: 16,
+      format: VtfImageFormat.DXT5,
+      // Deliberately omit EIGHTBITALPHA and pass NOMIP to test sync
+      flags: VTF_FLAGS.CLAMPS | VTF_FLAGS.CLAMPT | VTF_FLAGS.NOMIP,
+      frames: [{ rgba: translucent }],
+      generateMipmaps: false,
+    });
+    const decoded = decodeVtf(dxt5Bytes);
+    expect(decoded.header.versionString).toBe('7.2');
+    expect(decoded.header.headerSize).toBe(80);
+    expect(decoded.header.numResources).toBe(0);
+    expect(decoded.header.mipmapCount).toBe(1);
+    expect((decoded.header.flags & VTF_FLAGS.NOMIP) !== 0).toBe(true);
+    expect((decoded.header.flags & VTF_FLAGS.EIGHTBITALPHA) !== 0).toBe(true);
+
+    // Switching to opaque DXT1 with stale alpha flags should clear them
+    const opaqueBytes = encodeVtf({
+      width: 16,
+      height: 16,
+      format: VtfImageFormat.DXT1,
+      flags: VTF_FLAGS.EIGHTBITALPHA | VTF_FLAGS.ONEBITALPHA | VTF_FLAGS.NOMIP,
+      frames: [{ rgba: makeSolidGradientRgba(16, 16, 255) }],
+      generateMipmaps: true,
+    });
+    const decodedOpaque = decodeVtf(opaqueBytes);
+    expect((decodedOpaque.header.flags & VTF_FLAGS.EIGHTBITALPHA) === 0).toBe(true);
+    expect((decodedOpaque.header.flags & VTF_FLAGS.ONEBITALPHA) === 0).toBe(true);
+    expect((decodedOpaque.header.flags & VTF_FLAGS.NOMIP) === 0).toBe(true);
+  });
+
+  it('serializes DXT1_ONEBITALPHA as format DXT1 (13) + ONEBITALPHA flag for TF2/VTFLib compatibility', () => {
+    const rgba = makeSolidGradientRgba(16, 16, 255);
+    // Transparent corner pixel
+    rgba[3] = 0;
+
+    const bytes = encodeVtf({
+      width: 16,
+      height: 16,
+      format: VtfImageFormat.DXT1_ONEBITALPHA,
+      flags: VTF_FLAGS.CLAMPS | VTF_FLAGS.CLAMPT | VTF_FLAGS.EIGHTBITALPHA,
+      frames: [{ rgba }],
+      generateMipmaps: false,
+    });
+
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    expect(view.getInt32(0x34, true)).toBe(VtfImageFormat.DXT1);
+
+    const decoded = decodeVtf(bytes);
+    expect(decoded.header.highResFormat).toBe(VtfImageFormat.DXT1);
+    expect((decoded.header.flags & VTF_FLAGS.ONEBITALPHA) !== 0).toBe(true);
+    expect((decoded.header.flags & VTF_FLAGS.EIGHTBITALPHA) === 0).toBe(true);
+    expect(decoded.mips[0].frames[0][3]).toBe(0);
+    expect(decoded.mips[0].frames[0][(8 * 16 + 8) * 4 + 3]).toBe(255);
+  });
+
+  it('throws explicitly on empty frames, mismatched pixel buffers, or unsupported write formats', () => {
+    expect(() =>
+      encodeVtf({
+        width: 16,
+        height: 16,
+        format: VtfImageFormat.RGBA8888,
+        flags: 0,
+        frames: [],
+      })
+    ).toThrow();
+
+    expect(() =>
+      encodeVtf({
+        width: 16,
+        height: 16,
+        format: VtfImageFormat.RGBA8888,
+        flags: 0,
+        frames: [{ rgba: new Uint8ClampedArray(4) }],
+      })
+    ).toThrow();
+
+    expect(() =>
+      encodePixels(new Uint8ClampedArray(16 * 16 * 4), 16, 16, VtfImageFormat.ARGB8888)
+    ).toThrow();
+  });
+
+  it('decodes extra Source/TF2 formats and ignores inline or out-of-bounds resource entries', () => {
+    const width = 16;
+    const height = 16;
+    const buildV72 = (fmt: VtfImageFormat, pixelBytes: Uint8Array): Uint8Array => {
+      const out = new Uint8Array(80 + pixelBytes.byteLength);
+      const view = new DataView(out.buffer);
+      out.set([0x56, 0x54, 0x46, 0x00], 0);
+      view.setUint32(0x04, 7, true);
+      view.setUint32(0x08, 2, true);
+      view.setUint32(0x0c, 80, true);
+      view.setUint16(0x10, width, true);
+      view.setUint16(0x12, height, true);
+      view.setUint32(0x14, VTF_FLAGS.NOMIP, true);
+      view.setUint16(0x18, 1, true);
+      view.setInt32(0x34, fmt, true);
+      view.setUint8(0x38, 1);
+      view.setInt32(0x39, VtfImageFormat.NONE, true);
+      view.setUint16(0x3f, 1, true);
+      out.set(pixelBytes, 80);
+      return out;
+    };
+
+    // ARGB8888: A=128, R=255, G=64, B=32
+    const argb = new Uint8Array(width * height * 4);
+    for (let i = 0; i < argb.length; i += 4) {
+      argb[i] = 128;
+      argb[i + 1] = 255;
+      argb[i + 2] = 64;
+      argb[i + 3] = 32;
+    }
+    const decArgb = decodeVtf(buildV72(VtfImageFormat.ARGB8888, argb));
+    expect(Array.from(decArgb.mips[0].frames[0].slice(0, 4))).toEqual([255, 64, 32, 128]);
+    expect(getVtfFormatLabel(VtfImageFormat.ARGB8888)).toBe('ARGB8888');
+
+    // BGR565: pure red (b=0, g=0, r=31 -> value 0x001f)
+    const bgr565 = new Uint8Array(width * height * 2);
+    for (let i = 0; i < bgr565.length; i += 2) {
+      bgr565[i] = 0x1f;
+      bgr565[i + 1] = 0x00;
+    }
+    const decBgr565 = decodeVtf(buildV72(VtfImageFormat.BGR565, bgr565));
+    expect(decBgr565.mips[0].frames[0][0]).toBe(255);
+    expect(decBgr565.mips[0].frames[0][2]).toBe(0);
+
+    // BGRA4444: A=0xf, R=0xf, G=0x0, B=0x0 -> 0xff00
+    const bgra4444 = new Uint8Array(width * height * 2);
+    for (let i = 0; i < bgra4444.length; i += 2) {
+      bgra4444[i] = 0x00;
+      bgra4444[i + 1] = 0xff;
+    }
+    const decBgra4444 = decodeVtf(buildV72(VtfImageFormat.BGRA4444, bgra4444));
+    expect(Array.from(decBgra4444.mips[0].frames[0].slice(0, 4))).toEqual([255, 0, 0, 255]);
+
+    // BGRA5551: A=1, R=31, G=0, B=0 -> 0xfc00
+    const bgra5551 = new Uint8Array(width * height * 2);
+    for (let i = 0; i < bgra5551.length; i += 2) {
+      bgra5551[i] = 0x00;
+      bgra5551[i + 1] = 0xfc;
+    }
+    const decBgra5551 = decodeVtf(buildV72(VtfImageFormat.BGRA5551, bgra5551));
+    expect(Array.from(decBgra5551.mips[0].frames[0].slice(0, 4))).toEqual([255, 0, 0, 255]);
+
+    // RGB888_BLUESCREEN & BGR888_BLUESCREEN key pure blue (0,0,255) to alpha 0
+    const rgbBs = new Uint8Array(width * height * 3);
+    rgbBs[0] = 0;
+    rgbBs[1] = 0;
+    rgbBs[2] = 255;
+    rgbBs[3] = 200;
+    rgbBs[4] = 100;
+    rgbBs[5] = 50;
+    const decRgbBs = decodeVtf(buildV72(VtfImageFormat.RGB888_BLUESCREEN, rgbBs));
+    expect(decRgbBs.mips[0].frames[0][3]).toBe(0);
+    expect(decRgbBs.mips[0].frames[0][7]).toBe(255);
+
+    const bgrBs = new Uint8Array(width * height * 3);
+    bgrBs[0] = 255;
+    bgrBs[1] = 0;
+    bgrBs[2] = 0;
+    const decBgrBs = decodeVtf(buildV72(VtfImageFormat.BGR888_BLUESCREEN, bgrBs));
+    expect(decBgrBs.mips[0].frames[0][3]).toBe(0);
+
+    // Inline resource entry (flags & 0x02) + out-of-bounds HIGH_RES must fall back safely
+    const v73 = new Uint8Array(88 + width * height * 4);
+    const v73View = new DataView(v73.buffer);
+    v73.set([0x56, 0x54, 0x46, 0x00], 0);
+    v73View.setUint32(0x04, 7, true);
+    v73View.setUint32(0x08, 3, true);
+    v73View.setUint32(0x0c, 88, true);
+    v73View.setUint16(0x10, width, true);
+    v73View.setUint16(0x12, height, true);
+    v73View.setUint32(0x14, VTF_FLAGS.NOMIP, true);
+    v73View.setUint16(0x18, 1, true);
+    v73View.setInt32(0x34, VtfImageFormat.RGBA8888, true);
+    v73View.setUint8(0x38, 1);
+    v73View.setInt32(0x39, VtfImageFormat.NONE, true);
+    v73View.setUint16(0x3f, 1, true);
+    v73View.setUint32(0x44, 1, true);
+    // HIGH_RES tag with inline flag 0x02 and bogus offset
+    v73[0x50] = 0x30;
+    v73[0x53] = 0x02;
+    v73View.setUint32(0x54, 0xdeadbeef, true);
+    v73[88] = 42;
+    v73[89] = 100;
+    v73[90] = 200;
+    v73[91] = 255;
+    const decV73 = decodeVtf(v73);
+    expect(Array.from(decV73.mips[0].frames[0].slice(0, 4))).toEqual([42, 100, 200, 255]);
   });
 });

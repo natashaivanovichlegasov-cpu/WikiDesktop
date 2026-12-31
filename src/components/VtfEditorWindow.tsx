@@ -41,6 +41,7 @@ import {
   formatVtfBytes,
   generateMipmapChain,
   generateVmtContent,
+  getVtfFormatLabel,
   type MipmapFilterMode,
   type VmtShaderKind,
   VTF_DEFAULT_SPRAY_FLAGS,
@@ -139,7 +140,7 @@ const VTF_PRESETS: VtfPreset[] = [
     format: VtfImageFormat.DXT5,
     flags: VTF_DEFAULT_SPRAY_FLAGS,
     generateMipmaps: true,
-    version: '7.4',
+    version: '7.2',
   },
   {
     id: 'tf2-spray-hd',
@@ -150,7 +151,7 @@ const VTF_PRESETS: VtfPreset[] = [
     format: VtfImageFormat.DXT5,
     flags: VTF_DEFAULT_SPRAY_FLAGS,
     generateMipmaps: true,
-    version: '7.4',
+    version: '7.2',
   },
   {
     id: 'classic-spray',
@@ -217,7 +218,7 @@ const PREVIEW_BG_STYLE: Record<PreviewBgMode, React.CSSProperties> = {
 
 export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
   const [fileName, setFileName] = useState('meu_spray');
-  const [version, setVersion] = useState<VtfVersionString>('7.4');
+  const [version, setVersion] = useState<VtfVersionString>('7.2');
   const [width, setWidth] = useState(512);
   const [height, setHeight] = useState(512);
   const [format, setFormat] = useState<VtfImageFormat>(VtfImageFormat.DXT5);
@@ -533,14 +534,16 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
 
         const safeVersion = (['7.1', '7.2', '7.3', '7.4', '7.5'].includes(h.versionString)
           ? h.versionString
-          : '7.4') as VtfVersionString;
+          : '7.2') as VtfVersionString;
 
         setFileName(baseName);
         setVmtPath(`vgui/logos/${baseName}`);
         setVersion(safeVersion);
         setWidth(h.width);
         setHeight(h.height);
-        setFormat(h.highResFormat);
+        const isWritableFormat = VTF_FORMAT_MAP.has(h.highResFormat);
+        const editorFormat = isWritableFormat ? h.highResFormat : VtfImageFormat.RGBA8888;
+        setFormat(editorFormat);
         setFlags(h.flags);
         setFirstFrame(h.firstFrame);
         setBumpmapScale(Number.isFinite(h.bumpmapScale) ? Number(h.bumpmapScale.toFixed(2)) : 1.0);
@@ -560,11 +563,14 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
         setDirty(false);
         setIsPlaying(decodedFrames.length > 1);
 
-        const formatName = VTF_FORMAT_MAP.get(h.highResFormat)?.shortLabel ?? String(h.highResFormat);
+        const formatName = getVtfFormatLabel(h.highResFormat);
+        const formatNote = isWritableFormat
+          ? ''
+          : ' — convertido para RGBA8888 ao salvar';
         const warnText = decoded.warnings.length > 0 ? ` (${decoded.warnings[0]})` : '';
         setStatus({
-          tone: decoded.warnings.length > 0 ? 'warn' : 'ok',
-          text: `VTF v${h.versionString} aberto: ${h.width}×${h.height}, ${formatName}, ${h.frames} quadro(s), ${h.mipmapCount} mipmap(s).${warnText}`,
+          tone: decoded.warnings.length > 0 || !isWritableFormat ? 'warn' : 'ok',
+          text: `VTF v${h.versionString} aberto: ${h.width}×${h.height}, ${formatName}${formatNote}, ${h.frames} quadro(s), ${h.mipmapCount} mipmap(s).${warnText}`,
         });
       } catch (err) {
         setStatus({
@@ -662,6 +668,8 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
           setVmtPath(`vgui/logos/${baseName}`);
           setFrames(imported);
           setActiveFrameIdx(0);
+          setActiveMipLevel(0);
+          setFirstFrame(0);
           setLoadedResources([]);
           setReflectivity(computeAverageReflectivity(imported[0].rgba));
         } else {
@@ -790,13 +798,18 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
           includeLowRes,
           maxMipmapCount: maxMipCount,
         });
+        // Auto-verificação de integridade antes de baixar para evitar VTF corrompido
+        const verified = decodeVtf(bytes);
+        if (verified.header.width !== width || verified.header.height !== height) {
+          throw new Error('Falha na verificação de integridade do cabeçalho VTF gerado.');
+        }
         const cleanName = fileName.trim().replace(/[^a-zA-Z0-9_\-.]/g, '_') || 'textura';
         const finalName = cleanName.toLowerCase().endsWith('.vtf') ? cleanName : `${cleanName}.vtf`;
         triggerBlobDownload(new Blob([bytes.slice()], { type: 'application/octet-stream' }), finalName);
         setDirty(false);
         setStatus({
           tone: 'ok',
-          text: `Exportado ${finalName} (${formatVtfBytes(bytes.byteLength)}, VTF v${version}, ${frames.length} quadro(s)).`,
+          text: `Exportado ${finalName} (${formatVtfBytes(bytes.byteLength)}, VTF v${version}, ${frames.length} quadro(s), verificado).`,
         });
       } catch (err) {
         setStatus({
@@ -920,7 +933,8 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
         e.preventDefault();
         setIsDraggingOver(false);
         if (e.dataTransfer.files?.length) {
-          void handleImportMediaFiles(e.dataTransfer.files, false);
+          const shouldReplace = !dirty && frames.length === 1;
+          void handleImportMediaFiles(e.dataTransfer.files, shouldReplace);
         }
       }}
     >
@@ -1075,7 +1089,7 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
         >
           <span className="truncate">{busyMessage ?? status.text}</span>
           <span className="ml-auto shrink-0 font-mono text-[10px] opacity-80">
-            {width}×{height} · {VTF_FORMAT_MAP.get(format)?.shortLabel} · v{version} ·{' '}
+            {width}×{height} · {getVtfFormatLabel(format)} · v{version} ·{' '}
             <span className={overSprayLimit ? 'font-bold text-amber-400' : ''}>
               ~{formatVtfBytes(estimatedBytes)}
             </span>
@@ -1502,7 +1516,18 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
                     <select
                       value={format}
                       onChange={(e) => {
-                        setFormat(Number(e.target.value) as VtfImageFormat);
+                        const nextFormat = Number(e.target.value) as VtfImageFormat;
+                        setFormat(nextFormat);
+                        setFlags((prev) => {
+                          if (nextFormat === VtfImageFormat.DXT1_ONEBITALPHA) {
+                            return (prev & ~VTF_FLAGS.EIGHTBITALPHA) | VTF_FLAGS.ONEBITALPHA;
+                          }
+                          const info = VTF_FORMAT_MAP.get(nextFormat);
+                          if (info?.hasAlpha) {
+                            return (prev & ~VTF_FLAGS.ONEBITALPHA) | VTF_FLAGS.EIGHTBITALPHA;
+                          }
+                          return prev & ~(VTF_FLAGS.ONEBITALPHA | VTF_FLAGS.EIGHTBITALPHA);
+                        });
                         setDirty(true);
                       }}
                       className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1.5 text-xs text-slate-100"
@@ -1527,9 +1552,9 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
                         className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-xs text-slate-100"
                       >
                         <option value="7.1">7.1 (Legacy)</option>
-                        <option value="7.2">7.2 (HL2 / CS:S)</option>
+                        <option value="7.2">7.2 (TF2 / HL2 / CS:S)</option>
                         <option value="7.3">7.3 (Resources)</option>
-                        <option value="7.4">7.4 (TF2 / Orange)</option>
+                        <option value="7.4">7.4 (Orange Box)</option>
                         <option value="7.5">7.5 (L4D2 / AS)</option>
                       </select>
                     </label>

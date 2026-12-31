@@ -21,12 +21,19 @@ export enum VtfImageFormat {
   I8 = 5,
   IA88 = 6,
   A8 = 8,
+  RGB888_BLUESCREEN = 9,
+  BGR888_BLUESCREEN = 10,
+  ARGB8888 = 11,
   BGRA8888 = 12,
   DXT1 = 13,
   DXT3 = 14,
   DXT5 = 15,
   BGRX8888 = 16,
+  BGR565 = 17,
+  BGRX5551 = 18,
+  BGRA4444 = 19,
   DXT1_ONEBITALPHA = 20,
+  BGRA5551 = 21,
 }
 
 export interface VtfFormatInfo {
@@ -171,6 +178,39 @@ export const VTF_FORMAT_LIST: VtfFormatInfo[] = [
 export const VTF_FORMAT_MAP = new Map<VtfImageFormat, VtfFormatInfo>(
   VTF_FORMAT_LIST.map((info) => [info.id, info])
 );
+
+const EXTRA_DECODE_FORMATS = new Set<VtfImageFormat>([
+  VtfImageFormat.RGB888_BLUESCREEN,
+  VtfImageFormat.BGR888_BLUESCREEN,
+  VtfImageFormat.ARGB8888,
+  VtfImageFormat.BGR565,
+  VtfImageFormat.BGRX5551,
+  VtfImageFormat.BGRA4444,
+  VtfImageFormat.BGRA5551,
+]);
+
+export function getVtfFormatLabel(format: VtfImageFormat): string {
+  const info = VTF_FORMAT_MAP.get(format);
+  if (info) return info.shortLabel;
+  switch (format) {
+    case VtfImageFormat.ARGB8888:
+      return 'ARGB8888';
+    case VtfImageFormat.BGR565:
+      return 'BGR565';
+    case VtfImageFormat.BGRX5551:
+      return 'BGRX5551';
+    case VtfImageFormat.BGRA4444:
+      return 'BGRA4444';
+    case VtfImageFormat.BGRA5551:
+      return 'BGRA5551';
+    case VtfImageFormat.RGB888_BLUESCREEN:
+      return 'RGB888_BS';
+    case VtfImageFormat.BGR888_BLUESCREEN:
+      return 'BGR888_BS';
+    default:
+      return String(format);
+  }
+}
 
 export const VTF_FLAGS = {
   POINTSAMPLE: 0x00000001,
@@ -367,13 +407,20 @@ export function computeImageByteSize(
     }
     case VtfImageFormat.RGBA8888:
     case VtfImageFormat.ABGR8888:
+    case VtfImageFormat.ARGB8888:
     case VtfImageFormat.BGRA8888:
     case VtfImageFormat.BGRX8888:
       return width * height * 4;
     case VtfImageFormat.RGB888:
     case VtfImageFormat.BGR888:
+    case VtfImageFormat.RGB888_BLUESCREEN:
+    case VtfImageFormat.BGR888_BLUESCREEN:
       return width * height * 3;
     case VtfImageFormat.RGB565:
+    case VtfImageFormat.BGR565:
+    case VtfImageFormat.BGRX5551:
+    case VtfImageFormat.BGRA4444:
+    case VtfImageFormat.BGRA5551:
     case VtfImageFormat.IA88:
       return width * height * 2;
     case VtfImageFormat.I8:
@@ -405,7 +452,7 @@ export function estimateVtfFileSize(params: {
   version?: VtfVersionString;
   includeLowRes?: boolean;
 }): number {
-  const minor = parseMinorVersion(params.version ?? '7.4');
+  const minor = parseMinorVersion(params.version ?? '7.2');
   const includeLowRes = params.includeLowRes !== false;
   const numResources = minor >= 3 ? (includeLowRes ? 2 : 1) : 0;
   const headerSize = minor <= 1 ? 64 : 80 + numResources * 8;
@@ -970,7 +1017,7 @@ export function encodePixels(
       return out;
     }
     default:
-      return out;
+      throw new Error(`Formato VTF não suportado para gravação (código ${format}).`);
   }
 }
 
@@ -1054,6 +1101,14 @@ export function decodePixels(
         out[i + 3] = src[offset + i];
       }
       return out;
+    case VtfImageFormat.ARGB8888:
+      for (let i = 0; i < pxCount * 4; i += 4) {
+        out[i] = src[offset + i + 1];
+        out[i + 1] = src[offset + i + 2];
+        out[i + 2] = src[offset + i + 3];
+        out[i + 3] = src[offset + i];
+      }
+      return out;
     case VtfImageFormat.BGRA8888:
       for (let i = 0; i < pxCount * 4; i += 4) {
         out[i] = src[offset + i + 2];
@@ -1078,12 +1133,34 @@ export function decodePixels(
         out[i + 3] = 255;
       }
       return out;
+    case VtfImageFormat.RGB888_BLUESCREEN:
+      for (let i = 0, s = offset; i < pxCount * 4; i += 4, s += 3) {
+        const r = src[s];
+        const g = src[s + 1];
+        const b = src[s + 2];
+        out[i] = r;
+        out[i + 1] = g;
+        out[i + 2] = b;
+        out[i + 3] = r === 0 && g === 0 && b === 255 ? 0 : 255;
+      }
+      return out;
     case VtfImageFormat.BGR888:
       for (let i = 0, s = offset; i < pxCount * 4; i += 4, s += 3) {
         out[i] = src[s + 2];
         out[i + 1] = src[s + 1];
         out[i + 2] = src[s];
         out[i + 3] = 255;
+      }
+      return out;
+    case VtfImageFormat.BGR888_BLUESCREEN:
+      for (let i = 0, s = offset; i < pxCount * 4; i += 4, s += 3) {
+        const b = src[s];
+        const g = src[s + 1];
+        const r = src[s + 2];
+        out[i] = r;
+        out[i + 1] = g;
+        out[i + 2] = b;
+        out[i + 3] = r === 0 && g === 0 && b === 255 ? 0 : 255;
       }
       return out;
     case VtfImageFormat.RGB565:
@@ -1094,6 +1171,39 @@ export function decodePixels(
         out[i + 1] = g;
         out[i + 2] = b;
         out[i + 3] = 255;
+      }
+      return out;
+    case VtfImageFormat.BGR565:
+      for (let i = 0, s = offset; i < pxCount * 4; i += 4, s += 2) {
+        const val = src[s] | (src[s + 1] << 8);
+        const [b, g, r] = unpackRgb565(val);
+        out[i] = r;
+        out[i + 1] = g;
+        out[i + 2] = b;
+        out[i + 3] = 255;
+      }
+      return out;
+    case VtfImageFormat.BGRA4444:
+      for (let i = 0, s = offset; i < pxCount * 4; i += 4, s += 2) {
+        const val = src[s] | (src[s + 1] << 8);
+        out[i] = ((val >> 8) & 0xf) * 17;
+        out[i + 1] = ((val >> 4) & 0xf) * 17;
+        out[i + 2] = (val & 0xf) * 17;
+        out[i + 3] = ((val >> 12) & 0xf) * 17;
+      }
+      return out;
+    case VtfImageFormat.BGRA5551:
+    case VtfImageFormat.BGRX5551:
+      for (let i = 0, s = offset; i < pxCount * 4; i += 4, s += 2) {
+        const val = src[s] | (src[s + 1] << 8);
+        const b5 = val & 0x1f;
+        const g5 = (val >> 5) & 0x1f;
+        const r5 = (val >> 10) & 0x1f;
+        const a1 = format === VtfImageFormat.BGRA5551 ? ((val >> 15) & 1) * 255 : 255;
+        out[i] = (r5 << 3) | (r5 >> 2);
+        out[i + 1] = (g5 << 3) | (g5 >> 2);
+        out[i + 2] = (b5 << 3) | (b5 >> 2);
+        out[i + 3] = a1;
       }
       return out;
     case VtfImageFormat.I8:
@@ -1245,14 +1355,22 @@ export function decodePixels(
 // ---------- VTF Encoder & Decoder ----------
 
 export function encodeVtf(options: EncodeVtfOptions): Uint8Array {
-  const version: VtfVersionString = options.version ?? '7.4';
+  const version: VtfVersionString = options.version ?? '7.2';
   const minor = parseMinorVersion(version);
   const width = nearestPowerOfTwo(options.width, 16, MAX_VTF_DIMENSION);
   const height = nearestPowerOfTwo(options.height, 16, MAX_VTF_DIMENSION);
   const format = options.format;
+  // Team Fortress 2 / classic VTFEdit (VTFLib) expect DXT1 (13) + TEXTUREFLAGS_ONEBITALPHA on disk
+  const serializedFormat =
+    format === VtfImageFormat.DXT1_ONEBITALPHA ? VtfImageFormat.DXT1 : format;
+  if (!options.frames || options.frames.length === 0) {
+    throw new Error('Nenhum quadro disponível para codificar o arquivo VTF.');
+  }
   const frameCount = Math.max(1, Math.min(MAX_VTF_FRAMES, options.frames.length));
   const useMipmaps =
-    options.generateMipmaps !== false && (options.flags & VTF_FLAGS.NOMIP) === 0;
+    options.generateMipmaps !== undefined
+      ? options.generateMipmaps
+      : (options.flags & VTF_FLAGS.NOMIP) === 0;
   const fullMipCount = useMipmaps ? computeMipmapCount(width, height) : 1;
   const mipmapCount = options.maxMipmapCount
     ? Math.max(1, Math.min(fullMipCount, options.maxMipmapCount))
@@ -1261,9 +1379,31 @@ export function encodeVtf(options: EncodeVtfOptions): Uint8Array {
   const lowResDim = computeLowResDimensions(width, height);
   const lowResFormat = includeLowRes ? VtfImageFormat.DXT1 : VtfImageFormat.NONE;
 
+  // Validate frame dimensions explicitly instead of silently writing blank pixels
+  const expectedPxLen = width * height * 4;
+  let hasTranslucentAlpha = false;
+  for (let f = 0; f < frameCount; f++) {
+    const rgba = options.frames[f].rgba;
+    if (!rgba || rgba.length !== expectedPxLen) {
+      throw new Error(
+        `Dimensão inconsistente no quadro ${f + 1}: esperado ${width}×${height} (${expectedPxLen} bytes), recebido ${rgba?.length ?? 0} bytes.`
+      );
+    }
+    if (!hasTranslucentAlpha) {
+      for (let i = 3; i < rgba.length; i += 4) {
+        if (rgba[i] < 255) {
+          hasTranslucentAlpha = true;
+          break;
+        }
+      }
+    }
+  }
+
   let flags = options.flags >>> 0;
   if (mipmapCount <= 1) {
     flags |= VTF_FLAGS.NOMIP;
+  } else {
+    flags &= ~VTF_FLAGS.NOMIP;
   }
   const formatInfo = VTF_FORMAT_MAP.get(format);
   if (format === VtfImageFormat.DXT1_ONEBITALPHA) {
@@ -1271,11 +1411,20 @@ export function encodeVtf(options: EncodeVtfOptions): Uint8Array {
     flags &= ~VTF_FLAGS.EIGHTBITALPHA;
   } else if (formatInfo && !formatInfo.hasAlpha) {
     flags &= ~(VTF_FLAGS.ONEBITALPHA | VTF_FLAGS.EIGHTBITALPHA);
+  } else if (formatInfo && formatInfo.hasAlpha && hasTranslucentAlpha) {
+    if ((flags & VTF_FLAGS.ONEBITALPHA) === 0) {
+      flags |= VTF_FLAGS.EIGHTBITALPHA;
+    }
   }
 
   const firstFrame = Math.max(0, Math.min(frameCount - 1, options.firstFrame ?? 0));
-  const reflectivity =
+  const rawReflectivity =
     options.reflectivity ?? computeAverageReflectivity(options.frames[0].rgba);
+  const reflectivity: [number, number, number] = [
+    Number.isFinite(rawReflectivity[0]) ? Math.max(0, Math.min(1, rawReflectivity[0])) : 0.5,
+    Number.isFinite(rawReflectivity[1]) ? Math.max(0, Math.min(1, rawReflectivity[1])) : 0.5,
+    Number.isFinite(rawReflectivity[2]) ? Math.max(0, Math.min(1, rawReflectivity[2])) : 0.5,
+  ];
   const bumpmapScale = Number.isFinite(options.bumpmapScale) ? Number(options.bumpmapScale) : 1.0;
 
   // Build mip chains per frame (index 0 = full res, mipmapCount-1 = smallest)
@@ -1283,12 +1432,8 @@ export function encodeVtf(options: EncodeVtfOptions): Uint8Array {
   const frameMipChains: Uint8ClampedArray[][] = [];
   for (let f = 0; f < frameCount; f++) {
     const srcFrame = options.frames[f];
-    const base =
-      srcFrame.rgba.length === width * height * 4
-        ? srcFrame.rgba
-        : new Uint8ClampedArray(width * height * 4);
     frameMipChains.push(
-      generateMipmapChain(base, width, height, mipmapCount, mipFilter, srcFrame.mipOverrides)
+      generateMipmapChain(srcFrame.rgba, width, height, mipmapCount, mipFilter, srcFrame.mipOverrides)
     );
   }
 
@@ -1343,7 +1488,7 @@ export function encodeVtf(options: EncodeVtfOptions): Uint8Array {
   view.setFloat32(0x28, reflectivity[2], true);
   // 0x2c..0x2f padding1
   view.setFloat32(0x30, bumpmapScale, true);
-  view.setInt32(0x34, format, true);
+  view.setInt32(0x34, serializedFormat, true);
   view.setUint8(0x38, mipmapCount);
   view.setInt32(0x39, lowResFormat, true);
   view.setUint8(0x3d, includeLowRes ? lowResDim.width : 0);
@@ -1439,7 +1584,7 @@ export function decodeVtf(input: Uint8Array): DecodedVtf {
   if (frames * width * height > MAX_VTF_DECODE_PIXELS) {
     throw new Error(`Textura excede o limite seguro de decodificação em memória (${width}×${height}, ${frames} quadros).`);
   }
-  if (!VTF_FORMAT_MAP.has(highResFormat)) {
+  if (!VTF_FORMAT_MAP.has(highResFormat) && !EXTRA_DECODE_FORMATS.has(highResFormat)) {
     throw new Error(`Formato interno VTF não suportado (código ${highResFormat}).`);
   }
 
@@ -1462,13 +1607,18 @@ export function decodeVtf(input: Uint8Array): DecodedVtf {
       const offsetOrData = view.getUint32(dirPos + 4, true);
       const tag = resourceTagToLabel(b0, b1, b2);
       resources.push({ tag, tagBytes: [b0, b1, b2], flags: rFlags, offsetOrData });
-      if (tag === 'LOW_RES') lowResOffset = offsetOrData;
-      if (tag === 'HIGH_RES') highResOffset = offsetOrData;
+      const isOffsetEntry = (rFlags & 0x02) === 0;
+      if (isOffsetEntry && offsetOrData >= 64 && offsetOrData < input.byteLength) {
+        if (tag === 'LOW_RES') lowResOffset = offsetOrData;
+        if (tag === 'HIGH_RES') highResOffset = offsetOrData;
+      }
       dirPos += 8;
     }
   }
 
-  const fallbackStart = Math.max(headerSize, versionMinor <= 1 ? 64 : 80);
+  const minHeader = versionMinor <= 1 ? 64 : 80;
+  const fallbackStart =
+    headerSize >= minHeader && headerSize < input.byteLength ? headerSize : minHeader;
   const lowResSize =
     lowResFormat !== VtfImageFormat.NONE && lowResWidth > 0 && lowResHeight > 0
       ? computeImageByteSize(lowResWidth, lowResHeight, lowResFormat)
@@ -1486,7 +1636,7 @@ export function decodeVtf(input: Uint8Array): DecodedVtf {
     lowResSize > 0 &&
     lowResOffset >= 0 &&
     lowResOffset + lowResSize <= input.byteLength &&
-    VTF_FORMAT_MAP.has(lowResFormat)
+    (VTF_FORMAT_MAP.has(lowResFormat) || EXTRA_DECODE_FORMATS.has(lowResFormat))
   ) {
     lowResRgba = decodePixels(input, lowResOffset, lowResWidth, lowResHeight, lowResFormat);
   }
