@@ -37,7 +37,9 @@ import {
 } from 'lucide-react';
 import {
   analyzeRgbaAlpha,
+  buildDiffHeatmapRgba,
   computeAverageReflectivity,
+  computeImageQualityMetrics,
   computeMipmapCount,
   computeMipmapSize,
   createZipArchive,
@@ -51,8 +53,10 @@ import {
   type MipmapFilterMode,
   normalizeVmtTexturePath,
   runVtfDiagnostics,
+  verifyVtfBinary,
   type VmtShaderKind,
   type VtfDiagnosticIssue,
+  type VtfQualityRating,
   VTF_DEFAULT_SPRAY_FLAGS,
   VTF_FLAG_LIST,
   VTF_FLAGS,
@@ -103,6 +107,14 @@ interface VtfFrameItem {
 type InspectorTab = 'format' | 'mipmaps' | 'flags' | 'adjust' | 'diagnose';
 type PreviewBgMode = 'checker' | 'dark' | 'light' | 'concrete';
 type ChannelViewMode = 'rgba' | 'r' | 'g' | 'b' | 'a';
+type ComparePreviewMode = 'single' | 'split' | 'diff';
+
+const QUALITY_RATING_META: Record<VtfQualityRating, { label: string; cls: string }> = {
+  excellent: { label: 'Excelente', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-600/50' },
+  good: { label: 'Boa', cls: 'bg-sky-500/20 text-sky-300 border-sky-600/50' },
+  fair: { label: 'Atenção', cls: 'bg-amber-500/20 text-amber-300 border-amber-600/50' },
+  poor: { label: 'Perda alta', cls: 'bg-red-500/20 text-red-300 border-red-600/50' },
+};
 
 const TF2_SPRAY_LIMIT_BYTES = 512 * 1024;
 const MAX_HISTORY = 16;
@@ -277,6 +289,10 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
   const [previewBg, setPreviewBg] = useState<PreviewBgMode>('checker');
   const [channelView, setChannelView] = useState<ChannelViewMode>('rgba');
   const [verifyPreview, setVerifyPreview] = useState(false);
+  const [compareMode, setCompareMode] = useState<ComparePreviewMode>('single');
+  const [splitPercent, setSplitPercent] = useState(50);
+  const [bleedAlpha, setBleedAlpha] = useState(true);
+  const [normalizeNormalMips, setNormalizeNormalMips] = useState(true);
   const [zoom, setZoom] = useState(1);
   const [showGrid, setShowGrid] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
@@ -408,15 +424,17 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
   // Compute mip chain for active frame
   const activeMipChain = useMemo(() => {
     if (!activeFrame) return [];
+    const normMips = normalizeNormalMips && (flags & VTF_FLAGS.NORMAL) !== 0;
     return generateMipmapChain(
       activeFrame.rgba,
       width,
       height,
       maxMipCount,
       mipmapFilter,
-      activeFrame.mipOverrides
+      activeFrame.mipOverrides,
+      normMips
     );
-  }, [activeFrame, width, height, maxMipCount, mipmapFilter]);
+  }, [activeFrame, width, height, maxMipCount, mipmapFilter, normalizeNormalMips, flags]);
 
   // Live alpha stats of the active frame
   const activeAlphaStats = useMemo(
@@ -424,9 +442,10 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
     [activeFrame]
   );
 
-  // Real-time binary round-trip verification when "Prévia VTF Real" or Diagnose tab is active
+  // Real-time binary round-trip verification when "Prévia VTF Real", compare mode, or Diagnose tab is active
   const verifiedRoundTrip = useMemo(() => {
-    if ((!verifyPreview && inspectorTab !== 'diagnose') || !activeFrame) return null;
+    const needsRoundTrip = verifyPreview || compareMode !== 'single' || inspectorTab === 'diagnose';
+    if (!needsRoundTrip || !activeFrame) return null;
     try {
       const bytes = encodeVtf({
         version,
@@ -442,25 +461,55 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
         mipmapFilter,
         includeLowRes,
         maxMipmapCount: maxMipCount,
+        bleedAlpha,
+        normalizeNormalMips,
       });
-      const decoded = decodeVtf(bytes);
+      const verification = verifyVtfBinary(bytes, { width, height, frames: 1, version });
+      const decoded = verification.decoded;
+      if (!decoded) {
+        return {
+          ok: false as const,
+          bytes,
+          decoded: null,
+          verification,
+          metrics: null,
+          headerHex: '',
+          error: verification.errors[0] ?? 'Falha na verificação binária.',
+        };
+      }
+      const refMip = activeMipChain[safeMipLevel] ?? activeFrame.rgba;
+      const decMip = decoded.mips[safeMipLevel]?.frames[0] ?? decoded.mips[0]?.frames[0] ?? refMip;
+      const metrics = computeImageQualityMetrics(refMip, decMip);
       const headerHex = Array.from(bytes.slice(0, Math.min(80, decoded.header.headerSize)))
         .map((b) => b.toString(16).toUpperCase().padStart(2, '0'))
         .join(' ');
-      return { ok: true as const, bytes, decoded, headerHex, error: null };
+      return {
+        ok: verification.ok,
+        bytes,
+        decoded,
+        verification,
+        metrics,
+        headerHex,
+        error: verification.errors[0] ?? null,
+      };
     } catch (err) {
       return {
         ok: false as const,
         bytes: null,
         decoded: null,
+        verification: null,
+        metrics: null,
         headerHex: '',
         error: err instanceof Error ? err.message : 'Falha na verificação binária.',
       };
     }
   }, [
     verifyPreview,
+    compareMode,
     inspectorTab,
     activeFrame,
+    activeMipChain,
+    safeMipLevel,
     version,
     width,
     height,
@@ -472,59 +521,97 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
     mipmapFilter,
     includeLowRes,
     maxMipCount,
+    bleedAlpha,
+    normalizeNormalMips,
   ]);
 
-  // Draw active mip level (or decoded VTF bytes) + optional channel filter onto main preview canvas
+  // Draw active mip level (original, decoded VTF, split compare, or diff heatmap) + channel filter
   useEffect(() => {
     const canvas = previewCanvasRef.current;
     if (!canvas || activeMipChain.length === 0) return;
     const mipDim = computeMipmapSize(width, height, safeMipLevel);
-    const decodedMip =
-      verifyPreview && verifiedRoundTrip?.ok
-        ? verifiedRoundTrip.decoded.mips[safeMipLevel]?.frames[0]
-        : null;
-    const baseData = decodedMip ?? activeMipChain[safeMipLevel] ?? activeMipChain[0];
+    const originalData = activeMipChain[safeMipLevel] ?? activeMipChain[0];
+    const decodedMip = verifiedRoundTrip?.decoded?.mips[safeMipLevel]?.frames[0] ?? null;
 
-    let displayData = baseData;
-    if (channelView !== 'rgba') {
-      const filtered = new Uint8ClampedArray(baseData.length);
-      for (let i = 0; i < baseData.length; i += 4) {
+    const applyChannel = (src: Uint8ClampedArray): Uint8ClampedArray => {
+      if (channelView === 'rgba') return src;
+      const filtered = new Uint8ClampedArray(src.length);
+      for (let i = 0; i < src.length; i += 4) {
         if (channelView === 'r') {
-          filtered[i] = baseData[i];
+          filtered[i] = src[i];
           filtered[i + 1] = 0;
           filtered[i + 2] = 0;
           filtered[i + 3] = 255;
         } else if (channelView === 'g') {
           filtered[i] = 0;
-          filtered[i + 1] = baseData[i + 1];
+          filtered[i + 1] = src[i + 1];
           filtered[i + 2] = 0;
           filtered[i + 3] = 255;
         } else if (channelView === 'b') {
           filtered[i] = 0;
           filtered[i + 1] = 0;
-          filtered[i + 2] = baseData[i + 2];
+          filtered[i + 2] = src[i + 2];
           filtered[i + 3] = 255;
         } else {
-          const a = baseData[i + 3];
+          const a = src[i + 3];
           filtered[i] = a;
           filtered[i + 1] = a;
           filtered[i + 2] = a;
           filtered[i + 3] = 255;
         }
       }
-      displayData = filtered;
-    }
+      return filtered;
+    };
 
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
-    const srcCanvas = rgbaToCanvas(displayData, mipDim.width, mipDim.height);
     const isPoint = (flags & VTF_FLAGS.POINTSAMPLE) !== 0 || mipmapFilter === 'nearest';
     ctx.imageSmoothingEnabled = !isPoint;
-    ctx.drawImage(srcCanvas, 0, 0, width, height);
-  }, [activeMipChain, width, height, safeMipLevel, flags, mipmapFilter, channelView, verifyPreview, verifiedRoundTrip]);
+
+    if (compareMode === 'diff' && decodedMip) {
+      const heatmap = buildDiffHeatmapRgba(originalData, decodedMip, 5);
+      ctx.drawImage(rgbaToCanvas(heatmap, mipDim.width, mipDim.height), 0, 0, width, height);
+      return;
+    }
+
+    if (compareMode === 'split' && decodedMip) {
+      const splitX = Math.round((Math.max(5, Math.min(95, splitPercent)) / 100) * width);
+      const origCanvas = rgbaToCanvas(applyChannel(originalData), mipDim.width, mipDim.height);
+      const decCanvas = rgbaToCanvas(applyChannel(decodedMip), mipDim.width, mipDim.height);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, splitX, height);
+      ctx.clip();
+      ctx.drawImage(origCanvas, 0, 0, width, height);
+      ctx.restore();
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(splitX, 0, width - splitX, height);
+      ctx.clip();
+      ctx.drawImage(decCanvas, 0, 0, width, height);
+      ctx.restore();
+      return;
+    }
+
+    const baseData = verifyPreview && decodedMip ? decodedMip : originalData;
+    ctx.drawImage(rgbaToCanvas(applyChannel(baseData), mipDim.width, mipDim.height), 0, 0, width, height);
+  }, [
+    activeMipChain,
+    width,
+    height,
+    safeMipLevel,
+    flags,
+    mipmapFilter,
+    channelView,
+    verifyPreview,
+    compareMode,
+    splitPercent,
+    verifiedRoundTrip,
+  ]);
 
   // Thumbnails for frame strip
   const frameThumbUrls = useMemo(() => {
@@ -1069,7 +1156,7 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
   };
 
   const handleExportVtf = () => {
-    setBusyMessage('Codificando arquivo .vtf…');
+    setBusyMessage('Codificando e verificando arquivo .vtf…');
     // Allow spinner paint before synchronous DXT compression on large textures
     window.setTimeout(() => {
       try {
@@ -1087,19 +1174,28 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
           mipmapFilter,
           includeLowRes,
           maxMipmapCount: maxMipCount,
+          bleedAlpha,
+          normalizeNormalMips,
         });
-        // Auto-verificação de integridade antes de baixar para evitar VTF corrompido
-        const verified = decodeVtf(bytes);
-        if (verified.header.width !== width || verified.header.height !== height) {
-          throw new Error('Falha na verificação de integridade do cabeçalho VTF gerado.');
+        // Verificação binária estrita antes do download para impedir VTF defeituoso
+        const check = verifyVtfBinary(bytes, { width, height, frames: frames.length, version });
+        if (!check.ok || !check.decoded) {
+          throw new Error(`Exportação bloqueada por integridade: ${check.errors.join(' ')}`);
         }
+        const firstDec = check.decoded.mips[0]?.frames[0];
+        const psnrText = firstDec
+          ? (() => {
+              const q = computeImageQualityMetrics(frames[0].rgba, firstDec);
+              return Number.isFinite(q.psnrDb) ? `${q.psnrDb.toFixed(1)} dB` : 'Sem perda';
+            })()
+          : 'OK';
         const cleanName = fileName.trim().replace(/[^a-zA-Z0-9_\-.]/g, '_') || 'textura';
         const finalName = cleanName.toLowerCase().endsWith('.vtf') ? cleanName : `${cleanName}.vtf`;
         triggerBlobDownload(new Blob([bytes.slice()], { type: 'application/octet-stream' }), finalName);
         setDirty(false);
         setStatus({
-          tone: 'ok',
-          text: `Exportado ${finalName} (${formatVtfBytes(bytes.byteLength)}, VTF v${version}, ${frames.length} quadro(s), verificado).`,
+          tone: check.warnings.length > 0 ? 'warn' : 'ok',
+          text: `Exportado ${finalName} (${formatVtfBytes(bytes.byteLength)}, VTF v${version}, ${frames.length} quadro(s), qualidade ${psnrText}${check.warnings.length > 0 ? `, aviso: ${check.warnings[0]}` : ''}).`,
         });
       } catch (err) {
         setStatus({
@@ -1224,10 +1320,12 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
           mipmapFilter,
           includeLowRes,
           maxMipmapCount: maxMipCount,
+          bleedAlpha,
+          normalizeNormalMips,
         });
-        const verified = decodeVtf(vtfBytes);
-        if (verified.header.width !== width || verified.header.height !== height) {
-          throw new Error('Falha na verificação binária do .VTF gerado.');
+        const check = verifyVtfBinary(vtfBytes, { width, height, frames: frames.length, version });
+        if (!check.ok || !check.decoded) {
+          throw new Error(`Falha na verificação binária do .VTF: ${check.errors.join(' ')}`);
         }
 
         const zipEntries: Array<{ name: string; data: Uint8Array }> = [
@@ -1249,8 +1347,12 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
             mipmapFilter,
             includeLowRes,
             maxMipmapCount: maxMipCount,
+            normalizeNormalMips: true,
           });
-          decodeVtf(normalBytes);
+          const normalCheck = verifyVtfBinary(normalBytes, { width, height, frames: 1, version });
+          if (!normalCheck.ok) {
+            throw new Error(`Normal Map inválido: ${normalCheck.errors.join(' ')}`);
+          }
           zipEntries.push({ name: `materials/${syncedPath}_normal.vtf`, data: normalBytes });
         }
 
@@ -1669,17 +1771,42 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
 
             <button
               type="button"
-              onClick={() => setVerifyPreview((v) => !v)}
+              onClick={() => {
+                setCompareMode('single');
+                setVerifyPreview((v) => !v);
+              }}
               title="Codifica e decodifica o .VTF em memória para mostrar exatamente o resultado após compressão DXT"
               className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium ${
-                verifyPreview
+                compareMode === 'single' && verifyPreview
                   ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
                   : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-slate-200'
               }`}
             >
               <Eye className="h-3 w-3" />
-              {verifyPreview ? 'VTF Real: ON' : 'Prévia VTF Real'}
+              {compareMode === 'single' && verifyPreview ? 'VTF Real: ON' : 'Prévia VTF Real'}
             </button>
+
+            <div className="flex items-center gap-0.5 rounded border border-slate-700/80 bg-slate-950 p-0.5">
+              {(
+                [
+                  ['single', 'Único', 'Modo normal'],
+                  ['split', 'Antes/Depois', 'Compara Original (esquerda) com VTF Real (direita)'],
+                  ['diff', 'Mapa Erro', 'Mostra onde a compressão DXT perdeu qualidade'],
+                ] as const
+              ).map(([mode, label, title]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  title={title}
+                  onClick={() => setCompareMode(mode)}
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                    compareMode === mode ? 'bg-emerald-600 text-white' : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
 
             {maxMipCount > 1 && (
               <div className="flex items-center gap-1.5">
@@ -1764,8 +1891,39 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
                   }}
                 />
               )}
+              {compareMode === 'split' && (
+                <>
+                  <div
+                    className="pointer-events-none absolute bottom-0 top-0 w-0.5 bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"
+                    style={{ left: `${splitPercent}%` }}
+                  />
+                  <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-slate-950/85 px-1.5 py-0.5 text-[9px] font-semibold text-sky-300">
+                    Original
+                  </span>
+                  <span className="pointer-events-none absolute right-1.5 top-1.5 rounded bg-slate-950/85 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300">
+                    VTF Real
+                  </span>
+                  <input
+                    type="range"
+                    min={5}
+                    max={95}
+                    value={splitPercent}
+                    onChange={(e) => setSplitPercent(Number(e.target.value))}
+                    aria-label="Posição da comparação antes e depois"
+                    className="absolute inset-x-0 bottom-2 mx-auto w-[85%] accent-emerald-400"
+                  />
+                </>
+              )}
+              {compareMode === 'diff' && verifiedRoundTrip?.metrics && (
+                <span className="pointer-events-none absolute left-1.5 top-1.5 rounded bg-slate-950/90 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-300">
+                  Erro 5× · PSNR:{' '}
+                  {Number.isFinite(verifiedRoundTrip.metrics.psnrDb)
+                    ? `${verifiedRoundTrip.metrics.psnrDb.toFixed(1)} dB`
+                    : '∞ (sem perda)'}
+                </span>
+              )}
               {safeMipLevel > 0 && activeFrame?.mipOverrides[safeMipLevel] && (
-                <span className="absolute left-1.5 top-1.5 rounded bg-orange-600/90 px-1.5 py-0.5 text-[9px] font-bold text-white shadow">
+                <span className="absolute bottom-1.5 left-1.5 rounded bg-orange-600/90 px-1.5 py-0.5 text-[9px] font-bold text-white shadow">
                   FADE CUSTOM (M{safeMipLevel})
                 </span>
               )}
@@ -2903,13 +3061,99 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
 
                 <section className="space-y-1.5 border-t border-slate-800 pt-3">
                   <h3 className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    Inspetor Binário (Round-Trip)
+                    Proteções Anti-Defeito na Exportação
                   </h3>
-                  {verifiedRoundTrip?.ok ? (
-                    <div className="space-y-1.5 rounded border border-emerald-800/60 bg-slate-950 p-2 font-mono text-[10px]">
-                      <div className="font-semibold text-emerald-400">
-                        OK — Cabeçalho VTF v{verifiedRoundTrip.decoded.header.versionString} verificado
+                  <label className="flex cursor-pointer items-start gap-2 rounded border border-slate-800 bg-slate-950/80 p-2 text-[10px] text-slate-200 hover:border-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={bleedAlpha}
+                      onChange={(e) => setBleedAlpha(e.target.checked)}
+                      className="mt-0.5 accent-emerald-500"
+                    />
+                    <span>
+                      <strong className="text-emerald-300">Sangrar cores no alfa</strong>
+                      <span className="block text-slate-400">
+                        Preenche pixels transparentes (α=0) com a cor das bordas para evitar halos pretos/brancos no jogo.
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex cursor-pointer items-start gap-2 rounded border border-slate-800 bg-slate-950/80 p-2 text-[10px] text-slate-200 hover:border-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={normalizeNormalMips}
+                      onChange={(e) => setNormalizeNormalMips(e.target.checked)}
+                      className="mt-0.5 accent-emerald-500"
+                    />
+                    <span>
+                      <strong className="text-sky-300">Renormalizar mipmaps de Normal Map</strong>
+                      <span className="block text-slate-400">
+                        Mantém os vetores RGB com comprimento unitário em mipmaps menores quando a flag NORMAL está ativa.
+                      </span>
+                    </span>
+                  </label>
+                </section>
+
+                <section className="space-y-1.5 border-t border-slate-800 pt-3">
+                  <h3 className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Inspetor Binário & Qualidade (Round-Trip)
+                  </h3>
+                  {verifiedRoundTrip?.decoded ? (
+                    <div
+                      className={`space-y-1.5 rounded border bg-slate-950 p-2 font-mono text-[10px] ${
+                        verifiedRoundTrip.ok ? 'border-emerald-800/60' : 'border-red-800/70'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={`font-semibold ${
+                            verifiedRoundTrip.ok ? 'text-emerald-400' : 'text-red-300'
+                          }`}
+                        >
+                          {verifiedRoundTrip.ok
+                            ? `OK — VTF v${verifiedRoundTrip.decoded.header.versionString} íntegro`
+                            : 'ERRO na verificação binária'}
+                        </span>
+                        {verifiedRoundTrip.metrics && (
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-[9px] font-bold ${
+                              QUALITY_RATING_META[verifiedRoundTrip.metrics.rating].cls
+                            }`}
+                          >
+                            {QUALITY_RATING_META[verifiedRoundTrip.metrics.rating].label}
+                          </span>
+                        )}
                       </div>
+                      {verifiedRoundTrip.metrics && (
+                        <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 rounded bg-slate-900/80 p-1.5 text-[9.5px] text-slate-200">
+                          <span>
+                            PSNR:{' '}
+                            <strong className="text-sky-300">
+                              {Number.isFinite(verifiedRoundTrip.metrics.psnrDb)
+                                ? `${verifiedRoundTrip.metrics.psnrDb.toFixed(1)} dB`
+                                : '∞ (Sem perda)'}
+                            </strong>
+                          </span>
+                          <span>
+                            RMSE: <strong>{verifiedRoundTrip.metrics.rmseRgb.toFixed(2)}</strong>
+                          </span>
+                          <span>
+                            Máx RGB: <strong>{verifiedRoundTrip.metrics.maxChannelError}</strong>
+                          </span>
+                          <span>
+                            Máx Alfa: <strong>{verifiedRoundTrip.metrics.maxAlphaError}</strong>
+                          </span>
+                        </div>
+                      )}
+                      {verifiedRoundTrip.verification?.errors.map((errText, idx) => (
+                        <div key={idx} className="rounded bg-red-950/60 p-1.5 text-[9.5px] text-red-200">
+                          {errText}
+                        </div>
+                      ))}
+                      {verifiedRoundTrip.verification?.warnings.map((warnText, idx) => (
+                        <div key={idx} className="rounded bg-amber-950/50 p-1.5 text-[9.5px] text-amber-200">
+                          {warnText}
+                        </div>
+                      ))}
                       <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-slate-300">
                         <span>headerSize: {verifiedRoundTrip.decoded.header.headerSize} B</span>
                         <span>bytes: {formatVtfBytes(verifiedRoundTrip.bytes.byteLength)}</span>

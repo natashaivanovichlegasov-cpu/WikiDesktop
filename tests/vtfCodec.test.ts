@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   analyzeRgbaAlpha,
+  bleedAlphaColors,
+  buildDiffHeatmapRgba,
   computeAverageReflectivity,
   computeImageByteSize,
+  computeImageQualityMetrics,
   computeMipmapCount,
   createZipArchive,
   decodeVtf,
@@ -12,8 +15,10 @@ import {
   getVtfFormatLabel,
   isPowerOfTwo,
   nearestPowerOfTwo,
+  normalizeNormalMapRgba,
   normalizeVmtTexturePath,
   runVtfDiagnostics,
+  verifyVtfBinary,
   VTF_DEFAULT_SPRAY_FLAGS,
   VTF_FLAGS,
   VtfImageFormat,
@@ -646,5 +651,142 @@ describe('vtfCodec', () => {
     });
     expect(l4d2Clean).toHaveLength(1);
     expect(l4d2Clean[0].severity).toBe('ok');
+  });
+
+  it('bleeds RGB into transparent pixels without modifying alpha or visible colors', () => {
+    // 4x1 strip: [red opaque, transparent black, transparent black, transparent black]
+    const strip = new Uint8ClampedArray([
+      240, 20, 40, 255,
+      0, 0, 0, 0,
+      0, 0, 0, 0,
+      0, 0, 0, 0,
+    ]);
+    const bled = bleedAlphaColors(strip, 4, 1, 2);
+    // Visible pixel untouched
+    expect(Array.from(bled.slice(0, 4))).toEqual([240, 20, 40, 255]);
+    // Adjacent transparent pixels received RGB bleed while keeping alpha 0
+    expect(Array.from(bled.slice(4, 8))).toEqual([240, 20, 40, 0]);
+    expect(Array.from(bled.slice(8, 12))).toEqual([240, 20, 40, 0]);
+    // 4th pixel wasn't reached in 2 passes
+    expect(Array.from(bled.slice(12, 16))).toEqual([0, 0, 0, 0]);
+  });
+
+  it('renormalizes normal-map vectors to unit length after downsampling', () => {
+    // Shrunk vector (192, 128, 192) -> (~+0.5, 0, +0.5), length ~0.707
+    const unnorm = new Uint8ClampedArray([192, 128, 192, 200]);
+    const norm = normalizeNormalMapRgba(unnorm);
+    const nx = norm[0] / 127.5 - 1;
+    const ny = norm[1] / 127.5 - 1;
+    const nz = norm[2] / 127.5 - 1;
+    expect(Math.hypot(nx, ny, nz)).toBeCloseTo(1.0, 1);
+    expect(norm[3]).toBe(200); // alpha channel preserved
+  });
+
+  it('preserves red/blue edges in PCA DXT1 and avoids transparent RGB pollution in DXT5', () => {
+    // 16x16 pure red left half, pure blue right half
+    const redBlue = new Uint8ClampedArray(16 * 16 * 4);
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const i = (y * 16 + x) * 4;
+        if (x % 4 < 2) {
+          redBlue[i] = 255;
+        } else {
+          redBlue[i + 2] = 255;
+        }
+        redBlue[i + 3] = 255;
+      }
+    }
+    const dxt1 = encodeVtf({
+      width: 16,
+      height: 16,
+      format: VtfImageFormat.DXT1,
+      flags: 0,
+      frames: [{ rgba: redBlue }],
+      generateMipmaps: false,
+    });
+    const decodedRb = decodeVtf(dxt1).mips[0].frames[0];
+    const rbMetrics = computeImageQualityMetrics(redBlue, decodedRb);
+    expect(rbMetrics.psnrDb).toBeGreaterThan(35);
+    expect(rbMetrics.maxChannelError).toBeLessThan(16);
+
+    // DXT5 block with bright yellow visible pixels and garbage black alpha=0 pixels
+    const sprite = new Uint8ClampedArray(16 * 16 * 4);
+    for (let y = 0; y < 16; y++) {
+      for (let x = 0; x < 16; x++) {
+        const i = (y * 16 + x) * 4;
+        if (x % 4 < 2) {
+          sprite[i] = 250;
+          sprite[i + 1] = 240;
+          sprite[i + 2] = 40;
+          sprite[i + 3] = 255;
+        } else {
+          sprite[i] = 0;
+          sprite[i + 1] = 0;
+          sprite[i + 2] = 0;
+          sprite[i + 3] = 0;
+        }
+      }
+    }
+    const dxt5 = encodeVtf({
+      width: 16,
+      height: 16,
+      format: VtfImageFormat.DXT5,
+      flags: VTF_FLAGS.EIGHTBITALPHA,
+      frames: [{ rgba: sprite }],
+      generateMipmaps: false,
+      bleedAlpha: true,
+    });
+    const decodedSprite = decodeVtf(dxt5).mips[0].frames[0];
+    const spriteMetrics = computeImageQualityMetrics(sprite, decodedSprite);
+    expect(spriteMetrics.psnrDb).toBeGreaterThan(35);
+  });
+
+  it('computes PSNR quality metrics, builds diff heatmaps, and strictly verifies VTF binaries', () => {
+    const base = makeSolidGradientRgba(16, 16, 255);
+    const exact = computeImageQualityMetrics(base, base);
+    expect(exact.psnrDb).toBe(Infinity);
+    expect(exact.rating).toBe('excellent');
+
+    const altered = new Uint8ClampedArray(base);
+    altered[0] = Math.min(255, altered[0] + 80);
+    const diffMap = buildDiffHeatmapRgba(base, altered, 4);
+    expect(diffMap.length).toBe(base.length);
+    expect(diffMap[0]).toBeGreaterThan(100); // hotspot highlighted in red/yellow
+
+    const validBytes = encodeVtf({
+      version: '7.2',
+      width: 16,
+      height: 16,
+      format: VtfImageFormat.RGBA8888,
+      flags: VTF_FLAGS.SRGB,
+      frames: [{ rgba: base }],
+      generateMipmaps: true,
+    });
+    const okCheck = verifyVtfBinary(validBytes, { width: 16, height: 16, frames: 1, version: '7.2' });
+    expect(okCheck.ok).toBe(true);
+    expect(okCheck.errors).toEqual([]);
+
+    const mismatchCheck = verifyVtfBinary(validBytes, { width: 32, height: 16, frames: 2, version: '7.4' });
+    expect(mismatchCheck.ok).toBe(false);
+    expect(mismatchCheck.errors.length).toBe(3);
+
+    const truncated = validBytes.slice(0, validBytes.byteLength - 20);
+    const truncCheck = verifyVtfBinary(truncated);
+    expect(truncCheck.ok).toBe(false);
+    expect(truncCheck.errors.some((e) => e.includes('truncado'))).toBe(true);
+
+    const blankFrame = new Uint8ClampedArray(16 * 16 * 4); // all alpha 0
+    const blankBytes = encodeVtf({
+      version: '7.2',
+      width: 16,
+      height: 16,
+      format: VtfImageFormat.RGBA8888,
+      flags: VTF_FLAGS.EIGHTBITALPHA,
+      frames: [{ rgba: blankFrame }],
+      generateMipmaps: false,
+    });
+    const blankCheck = verifyVtfBinary(blankBytes, { rejectAllBlank: true });
+    expect(blankCheck.ok).toBe(false);
+    expect(blankCheck.errors.some((e) => e.includes('transparentes'))).toBe(true);
   });
 });
