@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  analyzeRgbaAlpha,
   computeAverageReflectivity,
   computeImageByteSize,
   computeMipmapCount,
+  createZipArchive,
   decodeVtf,
   encodePixels,
   encodeVtf,
@@ -10,6 +12,8 @@ import {
   getVtfFormatLabel,
   isPowerOfTwo,
   nearestPowerOfTwo,
+  normalizeVmtTexturePath,
+  runVtfDiagnostics,
   VTF_DEFAULT_SPRAY_FLAGS,
   VTF_FLAGS,
   VtfImageFormat,
@@ -159,10 +163,10 @@ describe('vtfCodec', () => {
       surfaceProp: 'metal',
     });
     expect(vmt).toContain('"UnlitGeneric"');
-    expect(vmt).toContain('"$basetexture"\t"vgui/logos/spray"');
-    expect(vmt).toContain('"$translucent"\t1');
-    expect(vmt).toContain('"$nocull"\t1');
-    expect(vmt).toContain('"$surfaceprop"\t"metal"');
+    expect(vmt).toContain('"$basetexture" "vgui/logos/spray"');
+    expect(vmt).toContain('"$translucent" "1"');
+    expect(vmt).toContain('"$nocull" "1"');
+    expect(vmt).toContain('"$surfaceprop" "metal"');
   });
 
   it('defaults to VTF v7.2 (no resource table) and normalizes TF2 alpha/mip flags', () => {
@@ -357,5 +361,106 @@ describe('vtfCodec', () => {
     v73[91] = 255;
     const decV73 = decodeVtf(v73);
     expect(Array.from(decV73.mips[0].frames[0].slice(0, 4))).toEqual([42, 100, 200, 255]);
+  });
+
+  it('analyzes alpha modes, normalizes VMT paths, and emits AnimatedTexture proxies', () => {
+    const opaque = new Uint8ClampedArray([10, 20, 30, 255, 40, 50, 60, 255]);
+    expect(analyzeRgbaAlpha(opaque).mode).toBe('opaque');
+
+    const binary = new Uint8ClampedArray([10, 20, 30, 0, 40, 50, 60, 255]);
+    expect(analyzeRgbaAlpha(binary).mode).toBe('binary');
+
+    const smooth = new Uint8ClampedArray([10, 20, 30, 128, 40, 50, 60, 255]);
+    expect(analyzeRgbaAlpha(smooth).mode).toBe('smooth');
+
+    const blank = new Uint8ClampedArray([0, 0, 0, 0, 255, 255, 255, 0]);
+    expect(analyzeRgbaAlpha(blank).allBlank).toBe(true);
+
+    const white = new Uint8ClampedArray([255, 255, 255, 255, 254, 254, 254, 255]);
+    expect(analyzeRgbaAlpha(white).allWhite).toBe(true);
+
+    expect(normalizeVmtTexturePath('D:\\TF2\\tf\\materials\\wzzm\\meu_spray.vtf')).toBe(
+      'wzzm/meu_spray'
+    );
+
+    const animVmt = generateVmtContent({
+      shader: 'LightmappedGeneric',
+      texturePath: 'wzzm/animado',
+      translucent: false,
+      alphaTest: false,
+      noCull: false,
+      noDecal: false,
+      ignoreZ: false,
+      additive: false,
+      animatedFrameCount: 4,
+      animatedFps: 12,
+    });
+    expect(animVmt).toContain('"AnimatedTexture"');
+    expect(animVmt).toContain('"animatedTextureFrameRate" "12"');
+  });
+
+  it('flags Hammer/TF2 mismatch issues in diagnostics and returns ok when clean', () => {
+    const opaqueStats = analyzeRgbaAlpha(new Uint8ClampedArray([100, 120, 140, 255]));
+    const broken = runVtfDiagnostics({
+      fileName: 'meu_spray',
+      width: 512,
+      height: 512,
+      format: VtfImageFormat.DXT1,
+      version: '7.4',
+      flags: VTF_FLAGS.NOMIP | VTF_FLAGS.TRILINEAR,
+      frameCount: 2,
+      generateMipmaps: false,
+      estimatedBytes: 100000,
+      vmtShader: 'LightmappedGeneric',
+      vmtPath: 'vgui/logos/outro_nome',
+      vmtTranslucent: true,
+      vmtAlphaTest: true,
+      includeAnimatedProxy: false,
+      alphaStats: opaqueStats,
+    });
+    const ids = broken.map((i) => i.id);
+    expect(ids).toContain('vmt-name-mismatch');
+    expect(ids).toContain('unneeded-translucent');
+    expect(ids).toContain('alpha-flag-conflict');
+    expect(ids).toContain('nomip-trilinear');
+    expect(ids).toContain('anim-no-proxy');
+    expect(ids).toContain('version-compat');
+
+    const clean = runVtfDiagnostics({
+      fileName: 'parede_wzzm',
+      width: 512,
+      height: 512,
+      format: VtfImageFormat.DXT1,
+      version: '7.2',
+      flags: VTF_FLAGS.TRILINEAR | VTF_FLAGS.SRGB,
+      frameCount: 1,
+      generateMipmaps: true,
+      estimatedBytes: 174900,
+      vmtShader: 'LightmappedGeneric',
+      vmtPath: 'wzzm/parede_wzzm',
+      vmtTranslucent: false,
+      vmtAlphaTest: false,
+      includeAnimatedProxy: false,
+      alphaStats: opaqueStats,
+    });
+    expect(clean).toHaveLength(1);
+    expect(clean[0].severity).toBe('ok');
+  });
+
+  it('builds a valid uncompressed ZIP bundle containing VTF and VMT entries', () => {
+    const vtfData = new Uint8Array([0x56, 0x54, 0x46, 0x00, 0x07]);
+    const vmtData = new TextEncoder().encode('"LightmappedGeneric"\n{\n}\n');
+    const zip = createZipArchive([
+      { name: 'materials/wzzm/teste.vtf', data: vtfData },
+      { name: 'materials/wzzm/teste.vmt', data: vmtData },
+    ]);
+    const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    expect(view.getUint32(0, true)).toBe(0x04034b50); // PK\x03\x04
+    expect(view.getUint32(zip.byteLength - 22, true)).toBe(0x06054b50); // PK\x05\x06
+    expect(view.getUint16(zip.byteLength - 14, true)).toBe(2); // total entries
+    expect(view.getUint16(zip.byteLength - 12, true)).toBe(2);
+    // Check payload text is present verbatim in STORE archive
+    expect(new TextDecoder().decode(zip)).toContain('materials/wzzm/teste.vtf');
+    expect(new TextDecoder().decode(zip)).toContain('materials/wzzm/teste.vmt');
   });
 });

@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Archive,
   ArrowLeft,
   ArrowRight,
   Check,
   Copy,
   Download,
+  Eye,
   FileCode2,
   FlipHorizontal,
   FlipVertical,
@@ -20,6 +22,7 @@ import {
   Redo2,
   RefreshCw,
   Save,
+  ShieldCheck,
   SkipBack,
   SkipForward,
   Sliders,
@@ -28,13 +31,16 @@ import {
   Undo2,
   Upload,
   Wand2,
+  Wrench,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import {
+  analyzeRgbaAlpha,
   computeAverageReflectivity,
   computeMipmapCount,
   computeMipmapSize,
+  createZipArchive,
   decodeVtf,
   encodeVtf,
   estimateVtfFileSize,
@@ -43,7 +49,10 @@ import {
   generateVmtContent,
   getVtfFormatLabel,
   type MipmapFilterMode,
+  normalizeVmtTexturePath,
+  runVtfDiagnostics,
   type VmtShaderKind,
+  type VtfDiagnosticIssue,
   VTF_DEFAULT_SPRAY_FLAGS,
   VTF_FLAG_LIST,
   VTF_FLAGS,
@@ -82,8 +91,9 @@ interface VtfFrameItem {
   mipOverrides: Record<number, Uint8ClampedArray>;
 }
 
-type InspectorTab = 'format' | 'mipmaps' | 'flags' | 'adjust';
+type InspectorTab = 'format' | 'mipmaps' | 'flags' | 'adjust' | 'diagnose';
 type PreviewBgMode = 'checker' | 'dark' | 'light' | 'concrete';
+type ChannelViewMode = 'rgba' | 'r' | 'g' | 'b' | 'a';
 
 const TF2_SPRAY_LIMIT_BYTES = 512 * 1024;
 const MAX_HISTORY = 16;
@@ -132,6 +142,17 @@ interface VtfPreset {
 
 const VTF_PRESETS: VtfPreset[] = [
   {
+    id: 'hammer-tf2',
+    label: 'Textura Hammer (TF2)',
+    subtitle: '512×512 · DXT1 · v7.2',
+    width: 512,
+    height: 512,
+    format: VtfImageFormat.DXT1,
+    flags: VTF_FLAGS.TRILINEAR | VTF_FLAGS.SRGB,
+    generateMipmaps: true,
+    version: '7.2',
+  },
+  {
     id: 'tf2-spray',
     label: 'Spray TF2 / Source',
     subtitle: '512×512 · DXT5 · 8-bit α',
@@ -173,7 +194,7 @@ const VTF_PRESETS: VtfPreset[] = [
     format: VtfImageFormat.DXT1,
     flags: VTF_FLAGS.TRILINEAR | VTF_FLAGS.SRGB,
     generateMipmaps: true,
-    version: '7.4',
+    version: '7.2',
   },
   {
     id: 'normal-map',
@@ -245,13 +266,15 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
 
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('format');
   const [previewBg, setPreviewBg] = useState<PreviewBgMode>('checker');
+  const [channelView, setChannelView] = useState<ChannelViewMode>('rgba');
+  const [verifyPreview, setVerifyPreview] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [showGrid, setShowGrid] = useState(false);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [status, setStatus] = useState<StatusBanner | null>({
     tone: 'info',
-    text: 'Baseado no VTF-Editor (Mishcatt): arraste imagens, GIFs, vídeos ou um arquivo .vtf existente.',
+    text: 'Baseado no VTF-Editor (Mishcatt): arraste imagens, GIFs, vídeos ou um .vtf. Use a aba TF2/Check para validar antes de abrir no Hammer.',
   });
 
   // Adjustments state
@@ -260,13 +283,15 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
 
   // VMT Generator state
   const [vmtShader, setVmtShader] = useState<VmtShaderKind>('UnlitGeneric');
-  const [vmtPath, setVmtPath] = useState('vgui/logos/meu_spray');
+  const [vmtFolder, setVmtFolder] = useState('custom');
+  const [vmtPath, setVmtPath] = useState('custom/meu_spray');
   const [vmtTranslucent, setVmtTranslucent] = useState(true);
   const [vmtAlphaTest, setVmtAlphaTest] = useState(false);
   const [vmtNoCull, setVmtNoCull] = useState(true);
   const [vmtNoDecal, setVmtNoDecal] = useState(false);
   const [vmtIgnoreZ, setVmtIgnoreZ] = useState(false);
   const [vmtAdditive, setVmtAdditive] = useState(false);
+  const [vmtAnimatedProxy, setVmtAnimatedProxy] = useState(true);
   const [vmtSurfaceProp, setVmtSurfaceProp] = useState('');
   const [vmtCopied, setVmtCopied] = useState(false);
 
@@ -365,22 +390,113 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
     );
   }, [activeFrame, width, height, maxMipCount, mipmapFilter]);
 
-  // Draw active mip level onto main preview canvas
+  // Live alpha stats of the active frame
+  const activeAlphaStats = useMemo(
+    () => analyzeRgbaAlpha(activeFrame?.rgba ?? new Uint8ClampedArray(0)),
+    [activeFrame]
+  );
+
+  // Real-time binary round-trip verification when "Prévia VTF Real" or Diagnose tab is active
+  const verifiedRoundTrip = useMemo(() => {
+    if ((!verifyPreview && inspectorTab !== 'diagnose') || !activeFrame) return null;
+    try {
+      const bytes = encodeVtf({
+        version,
+        width,
+        height,
+        format,
+        flags,
+        frames: [{ rgba: activeFrame.rgba, mipOverrides: activeFrame.mipOverrides }],
+        firstFrame: 0,
+        reflectivity,
+        bumpmapScale,
+        generateMipmaps,
+        mipmapFilter,
+        includeLowRes,
+        maxMipmapCount: maxMipCount,
+      });
+      const decoded = decodeVtf(bytes);
+      const headerHex = Array.from(bytes.slice(0, Math.min(80, decoded.header.headerSize)))
+        .map((b) => b.toString(16).toUpperCase().padStart(2, '0'))
+        .join(' ');
+      return { ok: true as const, bytes, decoded, headerHex, error: null };
+    } catch (err) {
+      return {
+        ok: false as const,
+        bytes: null,
+        decoded: null,
+        headerHex: '',
+        error: err instanceof Error ? err.message : 'Falha na verificação binária.',
+      };
+    }
+  }, [
+    verifyPreview,
+    inspectorTab,
+    activeFrame,
+    version,
+    width,
+    height,
+    format,
+    flags,
+    reflectivity,
+    bumpmapScale,
+    generateMipmaps,
+    mipmapFilter,
+    includeLowRes,
+    maxMipCount,
+  ]);
+
+  // Draw active mip level (or decoded VTF bytes) + optional channel filter onto main preview canvas
   useEffect(() => {
     const canvas = previewCanvasRef.current;
     if (!canvas || activeMipChain.length === 0) return;
     const mipDim = computeMipmapSize(width, height, safeMipLevel);
-    const mipData = activeMipChain[safeMipLevel] ?? activeMipChain[0];
+    const decodedMip =
+      verifyPreview && verifiedRoundTrip?.ok
+        ? verifiedRoundTrip.decoded.mips[safeMipLevel]?.frames[0]
+        : null;
+    const baseData = decodedMip ?? activeMipChain[safeMipLevel] ?? activeMipChain[0];
+
+    let displayData = baseData;
+    if (channelView !== 'rgba') {
+      const filtered = new Uint8ClampedArray(baseData.length);
+      for (let i = 0; i < baseData.length; i += 4) {
+        if (channelView === 'r') {
+          filtered[i] = baseData[i];
+          filtered[i + 1] = 0;
+          filtered[i + 2] = 0;
+          filtered[i + 3] = 255;
+        } else if (channelView === 'g') {
+          filtered[i] = 0;
+          filtered[i + 1] = baseData[i + 1];
+          filtered[i + 2] = 0;
+          filtered[i + 3] = 255;
+        } else if (channelView === 'b') {
+          filtered[i] = 0;
+          filtered[i + 1] = 0;
+          filtered[i + 2] = baseData[i + 2];
+          filtered[i + 3] = 255;
+        } else {
+          const a = baseData[i + 3];
+          filtered[i] = a;
+          filtered[i + 1] = a;
+          filtered[i + 2] = a;
+          filtered[i + 3] = 255;
+        }
+      }
+      displayData = filtered;
+    }
+
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
-    const srcCanvas = rgbaToCanvas(mipData, mipDim.width, mipDim.height);
+    const srcCanvas = rgbaToCanvas(displayData, mipDim.width, mipDim.height);
     const isPoint = (flags & VTF_FLAGS.POINTSAMPLE) !== 0 || mipmapFilter === 'nearest';
     ctx.imageSmoothingEnabled = !isPoint;
     ctx.drawImage(srcCanvas, 0, 0, width, height);
-  }, [activeMipChain, width, height, safeMipLevel, flags, mipmapFilter]);
+  }, [activeMipChain, width, height, safeMipLevel, flags, mipmapFilter, channelView, verifyPreview, verifiedRoundTrip]);
 
   // Thumbnails for frame strip
   const frameThumbUrls = useMemo(() => {
@@ -419,6 +535,11 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
     [width, height, format, frames.length, maxMipCount, version, includeLowRes]
   );
 
+  const animatedFps = useMemo(
+    () => Math.max(1, Math.min(60, Math.round(1000 / Math.max(40, frameDurationMs)))),
+    [frameDurationMs]
+  );
+
   const vmtPreview = useMemo(
     () =>
       generateVmtContent({
@@ -431,9 +552,65 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
         ignoreZ: vmtIgnoreZ,
         additive: vmtAdditive,
         surfaceProp: vmtSurfaceProp,
+        animatedFrameCount: vmtAnimatedProxy ? frames.length : undefined,
+        animatedFps,
       }),
-    [vmtShader, vmtPath, vmtTranslucent, vmtAlphaTest, vmtNoCull, vmtNoDecal, vmtIgnoreZ, vmtAdditive, vmtSurfaceProp]
+    [
+      vmtShader,
+      vmtPath,
+      vmtTranslucent,
+      vmtAlphaTest,
+      vmtNoCull,
+      vmtNoDecal,
+      vmtIgnoreZ,
+      vmtAdditive,
+      vmtSurfaceProp,
+      vmtAnimatedProxy,
+      frames.length,
+      animatedFps,
+    ]
   );
+
+  const diagnostics: VtfDiagnosticIssue[] = useMemo(
+    () =>
+      runVtfDiagnostics({
+        fileName,
+        width,
+        height,
+        format,
+        version,
+        flags,
+        frameCount: frames.length,
+        generateMipmaps,
+        estimatedBytes,
+        vmtShader,
+        vmtPath,
+        vmtTranslucent,
+        vmtAlphaTest,
+        includeAnimatedProxy: vmtAnimatedProxy,
+        alphaStats: activeAlphaStats,
+      }),
+    [
+      fileName,
+      width,
+      height,
+      format,
+      version,
+      flags,
+      frames.length,
+      generateMipmaps,
+      estimatedBytes,
+      vmtShader,
+      vmtPath,
+      vmtTranslucent,
+      vmtAlphaTest,
+      vmtAnimatedProxy,
+      activeAlphaStats,
+    ]
+  );
+
+  const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
+  const warnCount = diagnostics.filter((d) => d.severity === 'warn').length;
 
   // Resize all existing frames & mip overrides when dimensions change
   const applyDimensions = useCallback(
@@ -465,17 +642,24 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
     if (preset.width !== width || preset.height !== height) {
       applyDimensions(preset.width, preset.height);
     }
-    if (preset.id === 'normal-map') {
+    const cleanBase = fileName.trim().replace(/\.vtf$/i, '') || 'textura';
+    if (preset.id === 'normal-map' || preset.id === 'world-texture' || preset.id === 'hammer-tf2') {
       setVmtShader('LightmappedGeneric');
       setVmtTranslucent(false);
-    } else if (preset.id === 'world-texture') {
-      setVmtShader('LightmappedGeneric');
-      setVmtTranslucent(false);
+      setVmtAlphaTest(false);
+      setVmtNoCull(false);
+      const nextFolder = vmtFolder === 'vgui/logos' ? 'custom' : vmtFolder || 'custom';
+      setVmtFolder(nextFolder);
+      setVmtPath(normalizeVmtTexturePath(`${nextFolder}/${cleanBase}`));
     } else {
       setVmtShader('UnlitGeneric');
-      setVmtTranslucent(true);
+      setVmtTranslucent(activeAlphaStats.mode === 'smooth');
+      setVmtAlphaTest(activeAlphaStats.mode === 'binary');
+      setVmtNoCull(true);
+      setVmtFolder('vgui/logos');
+      setVmtPath(normalizeVmtTexturePath(`vgui/logos/${cleanBase}`));
     }
-    setStatus({ tone: 'ok', text: `Preset aplicado: ${preset.label}.` });
+    setStatus({ tone: 'ok', text: `Preset aplicado: ${preset.label} (v${preset.version}).` });
   };
 
   const handleLoadTemplate = (template: VtfTemplateId) => {
@@ -537,7 +721,7 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
           : '7.2') as VtfVersionString;
 
         setFileName(baseName);
-        setVmtPath(`vgui/logos/${baseName}`);
+        setVmtPath(normalizeVmtTexturePath(`${vmtFolder || 'custom'}/${baseName}`));
         setVersion(safeVersion);
         setWidth(h.width);
         setHeight(h.height);
@@ -581,7 +765,7 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
         setBusyMessage(null);
       }
     },
-    []
+    [vmtFolder]
   );
 
   const handleImportMediaFiles = useCallback(
@@ -662,27 +846,53 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
         }
 
         pushUndo(frames);
+        let alphaNote = '';
         if (replaceAll) {
           const baseName = files[0].name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_\-]/g, '_') || 'meu_spray';
           setFileName(baseName);
-          setVmtPath(`vgui/logos/${baseName}`);
+          setVmtPath(normalizeVmtTexturePath(`${vmtFolder || 'custom'}/${baseName}`));
           setFrames(imported);
           setActiveFrameIdx(0);
           setActiveMipLevel(0);
           setFirstFrame(0);
           setLoadedResources([]);
           setReflectivity(computeAverageReflectivity(imported[0].rgba));
+
+          // Smart alpha auto-configuration to prevent blank/translucent glitches in Hammer
+          const alphaInfo = analyzeRgbaAlpha(imported[0].rgba);
+          if (alphaInfo.mode === 'opaque') {
+            setVmtTranslucent(false);
+            setVmtAlphaTest(false);
+            setFormat(VtfImageFormat.DXT1);
+            setFlags((prev) => prev & ~(VTF_FLAGS.EIGHTBITALPHA | VTF_FLAGS.ONEBITALPHA));
+            alphaNote = ' Imagem opaca detectada: DXT1 + $translucent desativado.';
+          } else if (alphaInfo.mode === 'binary') {
+            setVmtTranslucent(false);
+            setVmtAlphaTest(true);
+            setFormat(VtfImageFormat.DXT1_ONEBITALPHA);
+            setFlags((prev) => (prev & ~VTF_FLAGS.EIGHTBITALPHA) | VTF_FLAGS.ONEBITALPHA);
+            alphaNote = ' Alfa recortado (1-bit) detectado: DXT1α + $alphatest ativado.';
+          } else {
+            setVmtTranslucent(true);
+            setVmtAlphaTest(false);
+            setFormat(VtfImageFormat.DXT5);
+            setFlags((prev) => (prev & ~VTF_FLAGS.ONEBITALPHA) | VTF_FLAGS.EIGHTBITALPHA);
+            alphaNote = ' Transparência suave detectada: DXT5 + $translucent ativado.';
+          }
         } else {
           setFrames((prev) => [...prev, ...imported]);
           setActiveFrameIdx(frames.length);
         }
 
         if (suggestedDur !== null) setFrameDurationMs(suggestedDur);
-        if (imported.length > 1) setIsPlaying(true);
+        if (imported.length > 1) {
+          setIsPlaying(true);
+          setVmtAnimatedProxy(true);
+        }
 
         setStatus({
           tone: 'ok',
-          text: `${imported.length} quadro(s) importado(s) e ajustado(s) para ${width}×${height} px.`,
+          text: `${imported.length} quadro(s) importado(s) para ${width}×${height} px.${alphaNote}`,
         });
       } catch (err) {
         setStatus({
@@ -693,7 +903,7 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
         setBusyMessage(null);
       }
     },
-    [width, height, fitMode, bgFill, frames, handleOpenVtfFile, pushUndo]
+    [width, height, fitMode, bgFill, frames, vmtFolder, handleOpenVtfFile, pushUndo]
   );
 
   const handleSetMipOverride = async (file: File, level: number) => {
@@ -855,10 +1065,114 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
     }, 'image/png');
   };
 
+  const handleAutoFixForTf2 = () => {
+    const cleanBase = fileName.trim().replace(/\.vtf$/i, '').replace(/[^a-zA-Z0-9_\-]/g, '_') || 'textura';
+    const cleanFolder = normalizeVmtTexturePath(vmtFolder || 'custom', 'custom');
+    const syncedPath = `${cleanFolder}/${cleanBase}`;
+    setFileName(cleanBase);
+    setVmtFolder(cleanFolder);
+    setVmtPath(syncedPath);
+    setVersion('7.2');
+    setGenerateMipmaps(true);
+    setIncludeLowRes(true);
+    if (activeAlphaStats.mode === 'opaque') {
+      setFormat(VtfImageFormat.DXT1);
+      setFlags((prev) => prev & ~(VTF_FLAGS.NOMIP | VTF_FLAGS.EIGHTBITALPHA | VTF_FLAGS.ONEBITALPHA));
+      setVmtTranslucent(false);
+      setVmtAlphaTest(false);
+    } else if (activeAlphaStats.mode === 'binary') {
+      setFormat(VtfImageFormat.DXT1_ONEBITALPHA);
+      setFlags((prev) => (prev & ~(VTF_FLAGS.NOMIP | VTF_FLAGS.EIGHTBITALPHA)) | VTF_FLAGS.ONEBITALPHA);
+      setVmtTranslucent(false);
+      setVmtAlphaTest(true);
+    } else {
+      setFormat(VtfImageFormat.DXT5);
+      setFlags((prev) => (prev & ~(VTF_FLAGS.NOMIP | VTF_FLAGS.ONEBITALPHA)) | VTF_FLAGS.EIGHTBITALPHA);
+      setVmtTranslucent(true);
+      setVmtAlphaTest(false);
+    }
+    if (frames.length > 1) setVmtAnimatedProxy(true);
+    setDirty(true);
+    setStatus({
+      tone: 'ok',
+      text: `Auto-correção TF2 aplicada: v7.2, caminho "${syncedPath}" e flags/alfa sincronizados.`,
+    });
+  };
+
+  const handleExportZipBundle = () => {
+    setBusyMessage('Empacotando .VTF + .VMT em .ZIP…');
+    window.setTimeout(() => {
+      try {
+        const cleanBase =
+          fileName.trim().replace(/\.vtf$/i, '').replace(/[^a-zA-Z0-9_\-]/g, '_') || 'textura';
+        const cleanFolder = normalizeVmtTexturePath(vmtFolder || 'custom', 'custom');
+        const syncedPath = `${cleanFolder}/${cleanBase}`;
+        const vtfBytes = encodeVtf({
+          version,
+          width,
+          height,
+          format,
+          flags,
+          frames: frames.map((f) => ({ rgba: f.rgba, mipOverrides: f.mipOverrides })),
+          firstFrame,
+          reflectivity,
+          bumpmapScale,
+          generateMipmaps,
+          mipmapFilter,
+          includeLowRes,
+          maxMipmapCount: maxMipCount,
+        });
+        const verified = decodeVtf(vtfBytes);
+        if (verified.header.width !== width || verified.header.height !== height) {
+          throw new Error('Falha na verificação binária do .VTF gerado.');
+        }
+        const vmtText = generateVmtContent({
+          shader: vmtShader,
+          texturePath: syncedPath,
+          translucent: vmtTranslucent,
+          alphaTest: vmtAlphaTest,
+          noCull: vmtNoCull,
+          noDecal: vmtNoDecal,
+          ignoreZ: vmtIgnoreZ,
+          additive: vmtAdditive,
+          surfaceProp: vmtSurfaceProp,
+          animatedFrameCount: vmtAnimatedProxy ? frames.length : undefined,
+          animatedFps,
+        });
+        const readmeText =
+          `Extraia a pasta "materials/" dentro de:\r\n` +
+          `Team Fortress 2\\tf\\\r\n\r\n` +
+          `Arquivos incluidos:\r\n` +
+          `- materials/${syncedPath}.vtf (${width}x${height}, VTF v${version}, ${getVtfFormatLabel(format)})\r\n` +
+          `- materials/${syncedPath}.vmt ($basetexture "${syncedPath}")\r\n`;
+        const enc = new TextEncoder();
+        const zipBytes = createZipArchive([
+          { name: `materials/${syncedPath}.vtf`, data: vtfBytes },
+          { name: `materials/${syncedPath}.vmt`, data: enc.encode(vmtText) },
+          { name: `LEIA-ME.txt`, data: enc.encode(readmeText) },
+        ]);
+        triggerBlobDownload(new Blob([zipBytes.slice()], { type: 'application/zip' }), `${cleanBase}_tf2.zip`);
+        setVmtPath(syncedPath);
+        setDirty(false);
+        setStatus({
+          tone: 'ok',
+          text: `Pacote ${cleanBase}_tf2.zip baixado (materials/${syncedPath}.vtf + .vmt verificados)!`,
+        });
+      } catch (err) {
+        setStatus({
+          tone: 'error',
+          text: err instanceof Error ? err.message : 'Erro ao gerar pacote ZIP TF2.',
+        });
+      } finally {
+        setBusyMessage(null);
+      }
+    }, 16);
+  };
+
   const handleDownloadVmt = () => {
     const cleanName = fileName.trim().replace(/\.vtf$/i, '') || 'meu_spray';
     triggerBlobDownload(new Blob([vmtPreview], { type: 'text/plain;charset=utf-8' }), `${cleanName}.vmt`);
-    setStatus({ tone: 'ok', text: `Arquivo ${cleanName}.vmt baixado.` });
+    setStatus({ tone: 'ok', text: `Arquivo ${cleanName}.vmt baixado ($basetexture "${normalizeVmtTexturePath(vmtPath)}").` });
   };
 
   const handleCopyVmt = async () => {
@@ -1004,7 +1318,8 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
           onChange={(e) => {
             const v = e.target.value;
             setFileName(v);
-            setVmtPath(`vgui/logos/${v.trim() || 'meu_spray'}`);
+            const cleanFolder = normalizeVmtTexturePath(vmtFolder || 'custom', 'custom');
+            setVmtPath(normalizeVmtTexturePath(`${cleanFolder}/${v.trim() || 'textura'}`));
           }}
           placeholder="nome_do_arquivo"
           className="w-36 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-mono text-slate-100 focus:border-orange-500 focus:outline-none"
@@ -1061,6 +1376,16 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
           >
             <FileCode2 className="h-3.5 w-3.5 text-amber-400" />
             .VMT
+          </button>
+          <button
+            type="button"
+            onClick={handleExportZipBundle}
+            disabled={busyMessage !== null}
+            className="inline-flex items-center gap-1 rounded-md border border-sky-600/70 bg-sky-950/70 px-2.5 py-1.5 text-xs font-medium text-sky-200 hover:bg-sky-900/70 disabled:opacity-50"
+            title="Baixar pacote ZIP com materials/<pasta>/<nome>.vtf + .vmt pronto para extrair no TF2"
+          >
+            <Archive className="h-3.5 w-3.5 text-sky-300" />
+            .ZIP TF2
           </button>
           <button
             type="button"
@@ -1136,6 +1461,44 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
             >
               <Grid3x3 className="h-3 w-3" />
               Grade UV
+            </button>
+
+            <div className="flex items-center gap-0.5 rounded border border-slate-700/80 bg-slate-950 p-0.5">
+              {(
+                [
+                  ['rgba', 'RGBA'],
+                  ['r', 'R'],
+                  ['g', 'G'],
+                  ['b', 'B'],
+                  ['a', 'α'],
+                ] as const
+              ).map(([ch, label]) => (
+                <button
+                  key={ch}
+                  type="button"
+                  onClick={() => setChannelView(ch)}
+                  title={`Visualizar canal ${label}`}
+                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                    channelView === ch ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setVerifyPreview((v) => !v)}
+              title="Codifica e decodifica o .VTF em memória para mostrar exatamente o resultado após compressão DXT"
+              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-medium ${
+                verifyPreview
+                  ? 'border-emerald-500 bg-emerald-500/20 text-emerald-300'
+                  : 'border-slate-700 bg-slate-900 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Eye className="h-3 w-3" />
+              {verifyPreview ? 'VTF Real: ON' : 'Prévia VTF Real'}
             </button>
 
             {maxMipCount > 1 && (
@@ -1385,29 +1748,42 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
         {/* Right: Inspector */}
         <div className="flex w-80 shrink-0 flex-col border-l border-slate-800 bg-slate-900/95">
           {/* Inspector Tabs */}
-          <div className="grid grid-cols-4 border-b border-slate-800 bg-slate-950/60 text-[11px]">
+          <div className="grid grid-cols-5 border-b border-slate-800 bg-slate-950/60 text-[10px]">
             {(
               [
                 ['format', 'Formato', Layers],
-                ['mipmaps', 'Mipmaps', Sparkles],
+                ['mipmaps', 'Mips', Sparkles],
                 ['flags', 'Flags', Sliders],
-                ['adjust', 'Ajustes', Wand2],
+                ['adjust', 'VMT', Wand2],
+                ['diagnose', 'TF2', ShieldCheck],
               ] as const
-            ).map(([id, label, Icon]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setInspectorTab(id)}
-                className={`flex flex-col items-center gap-0.5 border-b-2 px-1 py-2 font-medium transition ${
-                  inspectorTab === id
-                    ? 'border-orange-500 bg-slate-900 text-orange-400'
-                    : 'border-transparent text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{label}</span>
-              </button>
-            ))}
+            ).map(([id, label, Icon]) => {
+              const badgeCount = id === 'diagnose' ? errorCount + warnCount : 0;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setInspectorTab(id)}
+                  className={`relative flex flex-col items-center gap-0.5 border-b-2 px-1 py-2 font-medium transition ${
+                    inspectorTab === id
+                      ? 'border-orange-500 bg-slate-900 text-orange-400'
+                      : 'border-transparent text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                  <span>{label}</span>
+                  {badgeCount > 0 && (
+                    <span
+                      className={`absolute right-1 top-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full px-1 text-[8px] font-bold text-white ${
+                        errorCount > 0 ? 'bg-red-600' : 'bg-amber-600'
+                      }`}
+                    >
+                      {badgeCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </div>
 
           <div className="flex-1 space-y-4 overflow-y-auto p-3 text-xs">
@@ -2022,13 +2398,53 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
                       className="rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-[10px]"
                     />
                   </div>
-                  <input
-                    type="text"
-                    value={vmtPath}
-                    onChange={(e) => setVmtPath(e.target.value)}
-                    placeholder="materials/..."
-                    className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[10px]"
-                  />
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[10px] text-slate-400">
+                      <span>Pasta dentro de tf/materials/</span>
+                      <div className="flex gap-1">
+                        {(['custom', 'wzzm', 'vgui/logos', 'decals'] as const).map((dir) => (
+                          <button
+                            key={dir}
+                            type="button"
+                            onClick={() => {
+                              setVmtFolder(dir);
+                              const base = fileName.trim().replace(/\.vtf$/i, '') || 'textura';
+                              setVmtPath(normalizeVmtTexturePath(`${dir}/${base}`));
+                            }}
+                            className={`rounded border px-1 py-0.5 font-mono text-[9px] ${
+                              vmtFolder === dir
+                                ? 'border-amber-500 bg-amber-500/20 text-amber-200'
+                                : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            {dir}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <input
+                      type="text"
+                      value={vmtFolder}
+                      onChange={(e) => {
+                        const f = e.target.value;
+                        setVmtFolder(f);
+                        const base = fileName.trim().replace(/\.vtf$/i, '') || 'textura';
+                        setVmtPath(normalizeVmtTexturePath(`${f}/${base}`));
+                      }}
+                      placeholder="ex: wzzm ou custom"
+                      className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[10px]"
+                    />
+                  </div>
+                  <label className="block space-y-0.5">
+                    <span className="text-[10px] text-slate-400">$basetexture (automático)</span>
+                    <input
+                      type="text"
+                      value={vmtPath}
+                      onChange={(e) => setVmtPath(e.target.value)}
+                      placeholder="pasta/nome_do_arquivo"
+                      className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[10px]"
+                    />
+                  </label>
                   <div className="grid grid-cols-2 gap-1 text-[10px]">
                     {(
                       [
@@ -2051,16 +2467,161 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
                       </label>
                     ))}
                   </div>
+                  {frames.length > 1 && (
+                    <label className="flex items-center gap-1.5 rounded border border-sky-800/70 bg-sky-950/30 px-2 py-1 text-[10px] text-sky-200">
+                      <input
+                        type="checkbox"
+                        checked={vmtAnimatedProxy}
+                        onChange={(e) => setVmtAnimatedProxy(e.target.checked)}
+                        className="accent-sky-500"
+                      />
+                      Incluir proxy AnimatedTexture ({animatedFps} FPS)
+                    </label>
+                  )}
                   <pre className="overflow-x-auto rounded border border-slate-800 bg-slate-950 p-2 font-mono text-[10px] text-amber-200/90">
                     {vmtPreview}
                   </pre>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleDownloadVmt}
+                      className="inline-flex items-center justify-center gap-1 rounded-md border border-amber-600/70 bg-amber-950/40 px-2 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-amber-900/40"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      .VMT
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleExportZipBundle}
+                      className="inline-flex items-center justify-center gap-1 rounded-md bg-sky-600 px-2 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-500"
+                    >
+                      <Archive className="h-3.5 w-3.5" />
+                      Pacote .ZIP
+                    </button>
+                  </div>
+                </section>
+              </>
+            )}
+
+            {/* DIAGNOSTICS & TF2/HAMMER VALIDATOR TAB */}
+            {inspectorTab === 'diagnose' && (
+              <>
+                <section className="space-y-2">
+                  <div className="rounded-md border border-slate-800 bg-slate-950/80 p-2.5 text-[10px]">
+                    <div className="font-semibold text-orange-400">
+                      Destino correto no TF2 / Hammer
+                    </div>
+                    <div className="mt-1 break-all font-mono text-sky-300">
+                      tf/materials/{normalizeVmtTexturePath(vmtPath)}.vtf
+                    </div>
+                    <div className="break-all font-mono text-amber-300">
+                      tf/materials/{normalizeVmtTexturePath(vmtPath)}.vmt
+                    </div>
+                    <p className="mt-1.5 text-slate-400">
+                      Quadrado branco 64×64 ou xadrez preto e rosa no Hammer acontecem quando o
+                      caminho <span className="font-mono text-slate-200">$basetexture</span> no
+                      .VMT não bate com a pasta/nome real do .VTF ou quando{' '}
+                      <span className="font-mono text-slate-200">$translucent</span> está ativo em
+                      uma imagem ausente/opaca.
+                    </p>
+                  </div>
+
                   <button
                     type="button"
-                    onClick={handleDownloadVmt}
-                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-amber-600/70 bg-amber-950/40 px-2 py-1.5 text-[11px] font-medium text-amber-200 hover:bg-amber-900/40"
+                    onClick={handleAutoFixForTf2}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-emerald-600 px-3 py-1.5 text-[11px] font-semibold text-white shadow hover:bg-emerald-500"
                   >
-                    <Download className="h-3.5 w-3.5" />
-                    Baixar {fileName.trim() || 'meu_spray'}.vmt
+                    <Wrench className="h-3.5 w-3.5" />
+                    Auto-corrigir para TF2 / Hammer
+                  </button>
+                </section>
+
+                <section className="space-y-1.5 border-t border-slate-800 pt-3">
+                  <h3 className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Checklist ({diagnostics.length})
+                  </h3>
+                  {diagnostics.map((issue) => (
+                    <div
+                      key={issue.id}
+                      className={`rounded-md border p-2 text-[10px] ${
+                        issue.severity === 'error'
+                          ? 'border-red-800/80 bg-red-950/40 text-red-200'
+                          : issue.severity === 'warn'
+                          ? 'border-amber-800/80 bg-amber-950/35 text-amber-200'
+                          : 'border-emerald-800/80 bg-emerald-950/35 text-emerald-200'
+                      }`}
+                    >
+                      <div className="font-semibold">{issue.title}</div>
+                      <div className="mt-0.5 opacity-90">{issue.detail}</div>
+                    </div>
+                  ))}
+                </section>
+
+                <section className="space-y-1.5 border-t border-slate-800 pt-3">
+                  <h3 className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Análise do Canal Alfa
+                  </h3>
+                  <div className="rounded border border-slate-800 bg-slate-950 p-2 font-mono text-[10px] text-slate-300">
+                    <div>
+                      Tipo:{' '}
+                      <strong className="text-sky-300">
+                        {activeAlphaStats.mode === 'opaque'
+                          ? 'Opaca (sem alfa)'
+                          : activeAlphaStats.mode === 'binary'
+                          ? 'Recorte 1-bit'
+                          : 'Suave (8-bit)'}
+                      </strong>
+                    </div>
+                    <div>
+                      Transparentes: {activeAlphaStats.transparentPixels.toLocaleString('pt-BR')} px
+                    </div>
+                    <div>
+                      Semitransparentes: {activeAlphaStats.partialPixels.toLocaleString('pt-BR')} px
+                    </div>
+                  </div>
+                </section>
+
+                <section className="space-y-1.5 border-t border-slate-800 pt-3">
+                  <h3 className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Inspetor Binário (Round-Trip)
+                  </h3>
+                  {verifiedRoundTrip?.ok ? (
+                    <div className="space-y-1.5 rounded border border-emerald-800/60 bg-slate-950 p-2 font-mono text-[10px]">
+                      <div className="font-semibold text-emerald-400">
+                        OK — Cabeçalho VTF v{verifiedRoundTrip.decoded.header.versionString} verificado
+                      </div>
+                      <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-slate-300">
+                        <span>headerSize: {verifiedRoundTrip.decoded.header.headerSize} B</span>
+                        <span>bytes: {formatVtfBytes(verifiedRoundTrip.bytes.byteLength)}</span>
+                        <span>
+                          size: {verifiedRoundTrip.decoded.header.width}×
+                          {verifiedRoundTrip.decoded.header.height}
+                        </span>
+                        <span>mips: {verifiedRoundTrip.decoded.header.mipmapCount}</span>
+                        <span>
+                          fmt: {getVtfFormatLabel(verifiedRoundTrip.decoded.header.highResFormat)}
+                        </span>
+                        <span>
+                          lowRes: {verifiedRoundTrip.decoded.header.lowResWidth}×
+                          {verifiedRoundTrip.decoded.header.lowResHeight}
+                        </span>
+                      </div>
+                      <div className="break-all rounded bg-slate-900 p-1.5 text-[9px] text-slate-400">
+                        {verifiedRoundTrip.headerHex}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="rounded border border-red-800/70 bg-red-950/40 p-2 text-[10px] text-red-200">
+                      {verifiedRoundTrip?.error ?? 'Aguardando verificação binária…'}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleExportZipBundle}
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-sky-600 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-sky-500"
+                  >
+                    <Archive className="h-3.5 w-3.5" />
+                    Baixar Pacote TF2 (.ZIP)
                   </button>
                 </section>
               </>

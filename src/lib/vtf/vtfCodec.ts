@@ -1720,33 +1720,410 @@ export interface VmtOptions {
   ignoreZ: boolean;
   additive: boolean;
   surfaceProp?: string;
+  /** When > 1, emits an AnimatedTexture proxy matching TF2/Source conventions. */
+  animatedFrameCount?: number;
+  /** Playback rate in frames per second for AnimatedTexture proxy. */
+  animatedFps?: number;
 }
 
-export function generateVmtContent(opts: VmtOptions): string {
-  const cleanPath = opts.texturePath
+export function normalizeVmtTexturePath(rawPath: string, fallback = 'custom/textura'): string {
+  const cleaned = rawPath
     .trim()
     .replace(/\\/g, '/')
     .replace(/\.vtf$/i, '')
+    .replace(/^.*\/materials\//i, '')
     .replace(/^materials\//i, '')
-    .replace(/[^a-zA-Z0-9_\-./]/g, '') || 'vgui/logos/meu_spray';
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/\/{2,}/g, '/')
+    .replace(/[^a-zA-Z0-9_\-./]/g, '');
+  return cleaned || fallback;
+}
+
+export function generateVmtContent(opts: VmtOptions): string {
+  const cleanPath = normalizeVmtTexturePath(opts.texturePath, 'custom/meu_spray');
 
   const lines: string[] = [
     `"${opts.shader}"`,
     '{',
-    `\t"$basetexture"\t"${cleanPath}"`,
+    `\t"$basetexture" "${cleanPath}"`,
   ];
-  if (opts.translucent) lines.push('\t"$translucent"\t1');
-  if (opts.alphaTest) lines.push('\t"$alphatest"\t1');
-  if (opts.noCull) lines.push('\t"$nocull"\t1');
-  if (opts.noDecal) lines.push('\t"$nodecal"\t1');
-  if (opts.ignoreZ) lines.push('\t"$ignorez"\t1');
-  if (opts.additive) lines.push('\t"$additive"\t1');
+  if (opts.translucent) lines.push('\t"$translucent" "1"');
+  if (opts.alphaTest) lines.push('\t"$alphatest" "1"');
+  if (opts.noCull) lines.push('\t"$nocull" "1"');
+  if (opts.noDecal) lines.push('\t"$nodecal" "1"');
+  if (opts.ignoreZ) lines.push('\t"$ignorez" "1"');
+  if (opts.additive) lines.push('\t"$additive" "1"');
   if (opts.surfaceProp && opts.surfaceProp.trim()) {
     const safeProp = opts.surfaceProp.trim().replace(/[^a-zA-Z0-9_-]/g, '');
-    if (safeProp) lines.push(`\t"$surfaceprop"\t"${safeProp}"`);
+    if (safeProp) lines.push(`\t"$surfaceprop" "${safeProp}"`);
+  }
+  if (opts.animatedFrameCount && opts.animatedFrameCount > 1) {
+    const fps = Math.max(1, Math.min(60, Math.round(opts.animatedFps ?? 10)));
+    lines.push('\t"Proxies"');
+    lines.push('\t{');
+    lines.push('\t\t"AnimatedTexture"');
+    lines.push('\t\t{');
+    lines.push('\t\t\t"animatedTextureVar" "$basetexture"');
+    lines.push('\t\t\t"animatedTextureFrameNumVar" "$frame"');
+    lines.push(`\t\t\t"animatedTextureFrameRate" "${fps}"`);
+    lines.push('\t\t}');
+    lines.push('\t}');
   }
   lines.push('}');
   return lines.join('\n') + '\n';
+}
+
+export type RgbaAlphaMode = 'opaque' | 'binary' | 'smooth';
+
+export interface RgbaAlphaStats {
+  mode: RgbaAlphaMode;
+  totalPixels: number;
+  transparentPixels: number;
+  partialPixels: number;
+  allWhite: boolean;
+  allBlank: boolean;
+}
+
+export function analyzeRgbaAlpha(rgba: Uint8ClampedArray): RgbaAlphaStats {
+  const totalPixels = Math.floor(rgba.length / 4);
+  if (totalPixels === 0) {
+    return {
+      mode: 'opaque',
+      totalPixels: 0,
+      transparentPixels: 0,
+      partialPixels: 0,
+      allWhite: false,
+      allBlank: true,
+    };
+  }
+  let transparentPixels = 0;
+  let partialPixels = 0;
+  let allWhite = true;
+  let allBlank = true;
+
+  for (let i = 0; i < totalPixels * 4; i += 4) {
+    const r = rgba[i];
+    const g = rgba[i + 1];
+    const b = rgba[i + 2];
+    const a = rgba[i + 3];
+    if (a > 0) allBlank = false;
+    if (a === 0) {
+      transparentPixels += 1;
+    } else if (a < 255) {
+      partialPixels += 1;
+    }
+    if (allWhite && (r < 250 || g < 250 || b < 250 || a < 250)) {
+      allWhite = false;
+    }
+  }
+
+  let mode: RgbaAlphaMode = 'opaque';
+  if (partialPixels > 0) mode = 'smooth';
+  else if (transparentPixels > 0) mode = 'binary';
+
+  return { mode, totalPixels, transparentPixels, partialPixels, allWhite, allBlank };
+}
+
+export type VtfDiagnosticSeverity = 'error' | 'warn' | 'ok';
+
+export interface VtfDiagnosticIssue {
+  id: string;
+  severity: VtfDiagnosticSeverity;
+  title: string;
+  detail: string;
+}
+
+export interface VtfDiagnosticsInput {
+  fileName: string;
+  width: number;
+  height: number;
+  format: VtfImageFormat;
+  version: VtfVersionString;
+  flags: number;
+  frameCount: number;
+  generateMipmaps: boolean;
+  estimatedBytes: number;
+  vmtShader: VmtShaderKind;
+  vmtPath: string;
+  vmtTranslucent: boolean;
+  vmtAlphaTest: boolean;
+  includeAnimatedProxy: boolean;
+  alphaStats: RgbaAlphaStats;
+}
+
+export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssue[] {
+  const issues: VtfDiagnosticIssue[] = [];
+  const cleanBaseName =
+    input.fileName.trim().replace(/\.vtf$/i, '').replace(/[^a-zA-Z0-9_\-]/g, '_') || 'textura';
+  const normalizedPath = normalizeVmtTexturePath(input.vmtPath, '');
+  const pathSegments = normalizedPath.split('/').filter(Boolean);
+  const pathBaseName = pathSegments[pathSegments.length - 1] ?? '';
+
+  if (input.alphaStats.allBlank) {
+    issues.push({
+      id: 'blank-image',
+      severity: 'error',
+      title: 'Imagem completamente transparente',
+      detail: 'Todos os pixels possuem alfa 0 — ficará invisível no TF2/Hammer.',
+    });
+  } else if (input.alphaStats.allWhite) {
+    issues.push({
+      id: 'all-white',
+      severity: 'warn',
+      title: 'Imagem totalmente branca',
+      detail: 'Todos os pixels visíveis estão quase brancos (#FFFFFF). Confirme se importou a imagem correta.',
+    });
+  }
+
+  if (!isPowerOfTwo(input.width) || !isPowerOfTwo(input.height)) {
+    issues.push({
+      id: 'non-pow2',
+      severity: 'error',
+      title: 'Dimensão não é potência de 2',
+      detail: `O Source Engine exige potências de 2 (ex.: 256×256, 512×512). Atual: ${input.width}×${input.height}.`,
+    });
+  }
+
+  if (!normalizedPath) {
+    issues.push({
+      id: 'vmt-empty-path',
+      severity: 'error',
+      title: 'Caminho $basetexture vazio no .VMT',
+      detail: 'Sem $basetexture válido, o Hammer exibe quadrado branco (64×64) ou xadrez preto e rosa.',
+    });
+  } else {
+    if (/\.vtf$/i.test(input.vmtPath) || /(^|\/)materials\//i.test(input.vmtPath.replace(/\\/g, '/'))) {
+      issues.push({
+        id: 'vmt-path-prefix',
+        severity: 'warn',
+        title: 'Prefixo "materials/" ou extensão ".vtf" no $basetexture',
+        detail: 'Use apenas "pasta/nome" (o exportador normaliza automaticamente, mas evite digitar).',
+      });
+    }
+    if (/\s/.test(input.vmtPath)) {
+      issues.push({
+        id: 'vmt-spaces',
+        severity: 'error',
+        title: 'Espaços no caminho do material',
+        detail: 'Evite espaços no nome da pasta ou arquivo .vtf/.vmt para compatibilidade com TF2 e Hammer.',
+      });
+    }
+    if (pathBaseName && pathBaseName.toLowerCase() !== cleanBaseName.toLowerCase()) {
+      issues.push({
+        id: 'vmt-name-mismatch',
+        severity: 'error',
+        title: 'Nome no .VMT difere do arquivo .VTF',
+        detail: `O .VTF se chama "${cleanBaseName}.vtf", mas $basetexture aponta para "${normalizedPath}". Isso causa textura branca 64×64 ou xadrez preto/rosa no Hammer.`,
+      });
+    }
+    if (input.vmtShader === 'LightmappedGeneric' && normalizedPath.toLowerCase().startsWith('vgui/logos/')) {
+      issues.push({
+        id: 'hammer-logos-path',
+        severity: 'warn',
+        title: 'Shader LightmappedGeneric apontando para vgui/logos/',
+        detail: 'Se a textura for colocada em tf/materials/wzzm/ ou custom/, altere a pasta do .VMT para corresponder exatamente à pasta real.',
+      });
+    }
+  }
+
+  const fmtInfo = VTF_FORMAT_MAP.get(input.format);
+  if (input.alphaStats.mode !== 'opaque' && fmtInfo && !fmtInfo.hasAlpha) {
+    issues.push({
+      id: 'alpha-dropped',
+      severity: 'warn',
+      title: `Transparência perdida no formato ${fmtInfo.shortLabel}`,
+      detail: 'A imagem possui transparência, mas este formato é opaco. Use DXT5 (alfa suave) ou DXT1 (1-bit Alpha).',
+    });
+  }
+
+  if (input.alphaStats.mode === 'opaque' && input.vmtTranslucent) {
+    issues.push({
+      id: 'unneeded-translucent',
+      severity: 'warn',
+      title: '$translucent "1" em imagem opaca',
+      detail: 'Pode causar artefatos de ordenação ou preview branco no Hammer quando o arquivo falta. Desative $translucent para texturas opacas.',
+    });
+  }
+
+  if (input.vmtTranslucent && input.vmtAlphaTest) {
+    issues.push({
+      id: 'alpha-flag-conflict',
+      severity: 'warn',
+      title: '$translucent e $alphatest ativos juntos',
+      detail: 'No Source Engine, use apenas um deles: $translucent (bordas suaves) ou $alphatest (recorte duro).',
+    });
+  }
+
+  if (
+    input.alphaStats.mode === 'binary' &&
+    input.vmtTranslucent &&
+    input.format === VtfImageFormat.DXT1_ONEBITALPHA
+  ) {
+    issues.push({
+      id: 'onebit-use-alphatest',
+      severity: 'warn',
+      title: 'Use $alphatest com DXT1 (1-bit Alpha)',
+      detail: 'DXT1α funciona melhor com "$alphatest" "1" em vez de "$translucent" "1".',
+    });
+  }
+
+  if (
+    (!input.generateMipmaps || (input.flags & VTF_FLAGS.NOMIP) !== 0) &&
+    (input.flags & VTF_FLAGS.TRILINEAR) !== 0
+  ) {
+    issues.push({
+      id: 'nomip-trilinear',
+      severity: 'warn',
+      title: 'TRILINEAR ativo sem Mipmaps',
+      detail: 'Ative mipmaps ou desmarque TRILINEAR para evitar filtragem inconsistente no TF2.',
+    });
+  }
+
+  if (input.frameCount > 1 && !input.includeAnimatedProxy) {
+    issues.push({
+      id: 'anim-no-proxy',
+      severity: 'warn',
+      title: 'Textura animada sem proxy no .VMT',
+      detail: 'Para animar os quadros no Hammer/TF2, ative o proxy "AnimatedTexture" no gerador .VMT.',
+    });
+  }
+
+  if (input.version !== '7.2' && input.version !== '7.1') {
+    issues.push({
+      id: 'version-compat',
+      severity: 'warn',
+      title: `Versão VTF ${input.version} usa tabela de recursos`,
+      detail: 'Para máxima compatibilidade com TF2, Hammer e VTFEdit clássico, recomenda-se VTF v7.2.',
+    });
+  }
+
+  if (input.estimatedBytes > 512 * 1024 && normalizedPath.toLowerCase().startsWith('vgui/logos/')) {
+    issues.push({
+      id: 'spray-size',
+      severity: 'warn',
+      title: 'Acima do limite de 512 KB para sprays TF2',
+      detail: `Tamanho estimado: ${formatVtfBytes(input.estimatedBytes)}. Reduza para 256×256 ou use DXT1 para sprays.`,
+    });
+  }
+
+  if (issues.length === 0) {
+    issues.push({
+      id: 'all-good',
+      severity: 'ok',
+      title: 'Pronto para TF2 / Hammer / VTFEdit',
+      detail: 'Cabeçalho v7.2, dimensões, flags e caminho $basetexture consistentes.',
+    });
+  }
+
+  return issues;
+}
+
+// ---------- Pure TypeScript ZIP Builder (STORE, CRC-32) ----------
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes: Uint8Array): number {
+  let c = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    c = CRC32_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+  }
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+export interface ZipEntryInput {
+  name: string;
+  data: Uint8Array;
+}
+
+export function createZipArchive(entries: ZipEntryInput[]): Uint8Array {
+  const encoder = new TextEncoder();
+  const prepared = entries.map((e) => {
+    const cleanName = e.name.replace(/\\/g, '/').replace(/^\/+/, '');
+    return {
+      nameBytes: encoder.encode(cleanName),
+      data: e.data,
+      crc: crc32(e.data),
+      offset: 0,
+    };
+  });
+
+  let localTotal = 0;
+  let centralTotal = 0;
+  for (const item of prepared) {
+    item.offset = localTotal;
+    localTotal += 30 + item.nameBytes.length + item.data.length;
+    centralTotal += 46 + item.nameBytes.length;
+  }
+
+  const out = new Uint8Array(localTotal + centralTotal + 22);
+  const view = new DataView(out.buffer);
+  let pos = 0;
+
+  // Local file headers + file payloads
+  for (const item of prepared) {
+    view.setUint32(pos, 0x04034b50, true); // local header signature
+    view.setUint16(pos + 4, 20, true); // version needed
+    view.setUint16(pos + 6, 0x0800, true); // UTF-8 flag
+    view.setUint16(pos + 8, 0, true); // compression: STORE
+    view.setUint16(pos + 10, 0, true); // mod time
+    view.setUint16(pos + 12, 0x5421, true); // mod date
+    view.setUint32(pos + 14, item.crc, true);
+    view.setUint32(pos + 18, item.data.length, true);
+    view.setUint32(pos + 22, item.data.length, true);
+    view.setUint16(pos + 26, item.nameBytes.length, true);
+    view.setUint16(pos + 28, 0, true);
+    pos += 30;
+    out.set(item.nameBytes, pos);
+    pos += item.nameBytes.length;
+    out.set(item.data, pos);
+    pos += item.data.length;
+  }
+
+  const centralOffset = pos;
+  for (const item of prepared) {
+    view.setUint32(pos, 0x02014b50, true); // central header signature
+    view.setUint16(pos + 4, 20, true); // version made by
+    view.setUint16(pos + 6, 20, true); // version needed
+    view.setUint16(pos + 8, 0x0800, true); // UTF-8 flag
+    view.setUint16(pos + 10, 0, true); // STORE
+    view.setUint16(pos + 12, 0, true);
+    view.setUint16(pos + 14, 0x5421, true);
+    view.setUint32(pos + 16, item.crc, true);
+    view.setUint32(pos + 20, item.data.length, true);
+    view.setUint32(pos + 24, item.data.length, true);
+    view.setUint16(pos + 28, item.nameBytes.length, true);
+    view.setUint16(pos + 30, 0, true);
+    view.setUint16(pos + 32, 0, true);
+    view.setUint16(pos + 34, 0, true);
+    view.setUint16(pos + 36, 0, true);
+    view.setUint32(pos + 38, 0, true);
+    view.setUint32(pos + 42, item.offset, true);
+    pos += 46;
+    out.set(item.nameBytes, pos);
+    pos += item.nameBytes.length;
+  }
+
+  // End of central directory
+  view.setUint32(pos, 0x06054b50, true);
+  view.setUint16(pos + 4, 0, true);
+  view.setUint16(pos + 6, 0, true);
+  view.setUint16(pos + 8, prepared.length, true);
+  view.setUint16(pos + 10, prepared.length, true);
+  view.setUint32(pos + 12, centralTotal, true);
+  view.setUint32(pos + 16, centralOffset, true);
+  view.setUint16(pos + 20, 0, true);
+
+  return out;
 }
 
 export function formatVtfBytes(bytes: number): string {
