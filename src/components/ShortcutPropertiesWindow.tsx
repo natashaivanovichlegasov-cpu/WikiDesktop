@@ -139,6 +139,8 @@ const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
   ytlive: 'livrewww V0.1 (Beta — YouTube Live)',
   notepad: 'Bloco de Notas',
   appearance: 'Personalização & Aparência',
+  vtf: 'Editor de Imagens VTF (Source / Sprays)',
+  bspsrc: 'BSPSRC (Descompilador .BSP → .VMF)',
 };
 
 function renderLargeIcon(kind: DesktopShortcutDef['icon']) {

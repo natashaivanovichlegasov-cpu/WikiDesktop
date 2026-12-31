@@ -303,7 +303,9 @@ export type WindowKind =
   | 'inventor3d'
   | 'ytlive'
   | 'notepad'
-  | 'appearance';
+  | 'appearance'
+  | 'vtf'
+  | 'bspsrc';
 
 export interface DesktopWindowState {
   id: string;

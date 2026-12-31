@@ -11,6 +11,8 @@ import {
   DraftingCompass,
   StickyNote,
   SlidersHorizontal,
+  Flame,
+  Hammer,
   Radio,
   BookOpen,
   Compass,
@@ -207,6 +209,16 @@ const AppearanceWindow = lazy(() =>
     default: m.AppearanceWindow,
   }))
 );
+const VtfEditorWindow = lazy(() =>
+  import('./components/VtfEditorWindow').then((m) => ({
+    default: m.VtfEditorWindow,
+  }))
+);
+const BspSrcWindow = lazy(() =>
+  import('./components/BspSrcWindow').then((m) => ({
+    default: m.BspSrcWindow,
+  }))
+);
 const CadStudioWindow = lazy(() => import('./components/CadStudioWindow'));
 const Inventor3DWindow = lazy(() => import('./components/Inventor3DWindow'));
 const YouTubeLiveWindow = lazy(() => import('./components/YouTubeLiveWindow'));
@@ -349,6 +361,10 @@ function windowIcon(kind: WindowKind) {
       return <StickyNote className="h-3.5 w-3.5 text-amber-400" />;
     case 'appearance':
       return <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />;
+    case 'vtf':
+      return <Flame className="h-3.5 w-3.5 text-orange-400" />;
+    case 'bspsrc':
+      return <Hammer className="h-3.5 w-3.5 text-amber-400" />;
   }
 }
 
@@ -790,6 +806,8 @@ function DesktopOSApp() {
         'dictionary',
         'notepad',
         'appearance',
+        'vtf',
+        'bspsrc',
         'cad',
         'inventor3d',
         'ytlive',
@@ -946,6 +964,8 @@ function DesktopOSApp() {
           dictionary: { title: 'Dicionário da Língua Portuguesa', w: Math.min(1040, vw - 64), h: Math.min(680, vh - 48) },
           notepad: { title: 'Bloco de Notas', w: Math.min(1080, vw - 56), h: Math.min(700, vh - 44) },
           appearance: { title: 'Personalização & Aparência', w: Math.min(1060, vw - 56), h: Math.min(720, vh - 44) },
+          vtf: { title: 'Editor de Imagens VTF (Source / Sprays)', w: Math.min(1220, vw - 40), h: Math.min(760, vh - 36) },
+          bspsrc: { title: 'BSPSRC — Descompilador Source (.BSP → .VMF)', w: Math.min(1220, vw - 40), h: Math.min(760, vh - 36) },
           cad: { title: 'CAD Studio — DWG / DXF (LibreDWG)', w: Math.min(1280, vw - 36), h: Math.min(780, vh - 36) },
           inventor3d: { title: 'CAD WAZ — Modelagem Paramétrica 3D', w: Math.min(1280, vw - 36), h: Math.min(780, vh - 36) },
           ytlive: { title: 'livrewww V0.1 (Beta) — Transmissão YouTube', w: Math.min(1260, vw - 36), h: Math.min(780, vh - 36) },
@@ -1759,6 +1779,18 @@ function DesktopOSApp() {
                   onChangeTheme={(t) => void handleChangeTheme(t)}
                   onChangeWallpaper={(wpId) => void handleChangeWallpaper(wpId)}
                 />
+              </Suspense>
+            )}
+
+            {win.kind === 'vtf' && (
+              <Suspense fallback={<WindowChunkFallback label="Carregando Editor de Imagens VTF…" />}>
+                <VtfEditorWindow onDirtyChange={getDirtyCallback(win.id)} />
+              </Suspense>
+            )}
+
+            {win.kind === 'bspsrc' && (
+              <Suspense fallback={<WindowChunkFallback label="Carregando BSPSRC (Descompilador BSP)…" />}>
+                <BspSrcWindow />
               </Suspense>
             )}
 

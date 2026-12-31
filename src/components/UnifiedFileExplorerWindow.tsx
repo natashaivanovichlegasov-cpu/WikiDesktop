@@ -52,6 +52,7 @@ import {
   Archive,
   Lock,
   Flame,
+  Hammer,
   Eye,
   ThumbsUp,
   Pencil,
@@ -169,6 +170,12 @@ const NotepadWindow = lazy(() =>
 const AppearanceWindow = lazy(() =>
   import('./AppearanceWindow').then((m) => ({ default: m.AppearanceWindow }))
 );
+const VtfEditorWindow = lazy(() =>
+  import('./VtfEditorWindow').then((m) => ({ default: m.VtfEditorWindow }))
+);
+const BspSrcWindow = lazy(() =>
+  import('./BspSrcWindow').then((m) => ({ default: m.BspSrcWindow }))
+);
 const CadStudioWindow = lazy(() => import('./CadStudioWindow'));
 const Inventor3DWindow = lazy(() => import('./Inventor3DWindow'));
 const YouTubeLiveWindow = lazy(() => import('./YouTubeLiveWindow'));
@@ -207,6 +214,8 @@ type EmbeddedAppId =
   | 'dictionary'
   | 'notepad'
   | 'appearance'
+  | 'vtf'
+  | 'bspsrc'
   | 'cad'
   | 'inventor3d'
   | 'ytlive';
@@ -433,6 +442,28 @@ const UNIFIED_APPS: UnifiedAppDef[] = [
     description:
       'Customize em tempo real o tamanho dos ícones, escala da fonte, altura da barra, raio das janelas, cor de destaque, desfoque, papel de parede e acessibilidade.',
     icon: <SlidersHorizontal className="h-4 w-4 text-sky-500" />,
+  },
+  {
+    id: 'vtf',
+    name: 'Editor de Imagens VTF (Source / Sprays)',
+    shortName: 'VTF Editor',
+    group: 'editores',
+    groupLabel: 'Editores & Criação',
+    sizeLabel: 'DXT1/3/5 · Sprays · Mipmaps',
+    description:
+      'Crie, abra e converta texturas Valve (.vtf v7.1–7.5) para TF2, HL2 e Source: sprites animados (GIF/vídeo), fading sprays por mipmap, DXT1/3/5, normal map Sobel e gerador .vmt.',
+    icon: <Flame className="h-4 w-4 text-orange-500" />,
+  },
+  {
+    id: 'bspsrc',
+    name: 'BSPSRC — Descompilador Source (.BSP → .VMF)',
+    shortName: 'BSPSRC',
+    group: 'editores',
+    groupLabel: 'Editores & Criação',
+    sizeLabel: 'VBSP → .VMF · Pakfile',
+    description:
+      'Inspecione, analise lumps, navegue/extraia o pakfile ZIP e descompile mapas Source Engine (.bsp) para Hammer (.vmf) com prévia 2D, filtros de entidades e detecção anti-decomp.',
+    icon: <Hammer className="h-4 w-4 text-amber-500" />,
   },
   {
     id: 'cad',
@@ -1940,6 +1971,21 @@ export function UnifiedFileExplorerWindow({
       visual: 'appearance',
       tamanho: 'appearance',
       tamanhos: 'appearance',
+      vtf: 'vtf',
+      'vtf-editor': 'vtf',
+      vtfeditor: 'vtf',
+      spray: 'vtf',
+      sprays: 'vtf',
+      tf2: 'vtf',
+      vmt: 'vtf',
+      textura: 'vtf',
+      bspsrc: 'bspsrc',
+      bspsource: 'bspsrc',
+      bsp: 'bspsrc',
+      vmf: 'bspsrc',
+      hammer: 'bspsrc',
+      decompiler: 'bspsrc',
+      descompilador: 'bspsrc',
       cad: 'cad',
       dwg: 'cad',
       dxf: 'cad',
@@ -3960,6 +4006,28 @@ export function UnifiedFileExplorerWindow({
                 }
               >
                 <AppearanceWindow />
+              </Suspense>
+            )}
+            {activeEmbeddedAppId === 'vtf' && (
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center text-xs text-orange-400">
+                    Carregando Editor de Imagens VTF…
+                  </div>
+                }
+              >
+                <VtfEditorWindow onDirtyChange={handleEmbeddedDirty} />
+              </Suspense>
+            )}
+            {activeEmbeddedAppId === 'bspsrc' && (
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center text-xs text-amber-400">
+                    Carregando BSPSRC (Descompilador BSP)…
+                  </div>
+                }
+              >
+                <BspSrcWindow />
               </Suspense>
             )}
             {activeEmbeddedAppId === 'cad' && (

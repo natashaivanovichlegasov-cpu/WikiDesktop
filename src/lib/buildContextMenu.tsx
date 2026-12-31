@@ -8,6 +8,8 @@ import {
   DraftingCompass,
   StickyNote,
   SlidersHorizontal,
+  Flame,
+  Hammer,
   Radio,
   Bookmark,
   BookOpen,
@@ -941,6 +943,16 @@ export function buildContextMenuEntries(deps: ContextMenuBuilderDeps): ContextMe
     label: 'Personalização & Aparência',
     icon: <SlidersHorizontal className="h-3.5 w-3.5 text-sky-500" />,
     onSelect: () => deps.onOpenWindow('appearance'),
+  });
+  act({
+    label: 'Editor de Imagens VTF',
+    icon: <Flame className="h-3.5 w-3.5 text-orange-500" />,
+    onSelect: () => deps.onOpenWindow('vtf'),
+  });
+  act({
+    label: 'BSPSRC (Descompilador BSP)',
+    icon: <Hammer className="h-3.5 w-3.5 text-amber-500" />,
+    onSelect: () => deps.onOpenWindow('bspsrc'),
   });
   act({
     label: 'CAD Studio (DWG / DXF)',

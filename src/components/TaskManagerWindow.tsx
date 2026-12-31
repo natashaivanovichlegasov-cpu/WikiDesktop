@@ -24,6 +24,8 @@ import {
   DraftingCompass,
   StickyNote,
   SlidersHorizontal,
+  Flame,
+  Hammer,
   Radio,
   BookOpen,
   Compass,
@@ -143,6 +145,8 @@ const WINDOW_KIND_LABELS: Record<WindowKind, string> = {
   ytlive: 'livrewww V0.1 (Beta)',
   notepad: 'Bloco de Notas',
   appearance: 'Personalização & Aparência',
+  vtf: 'Editor de Imagens VTF',
+  bspsrc: 'BSPSRC (Descompilador BSP)',
 };
 
 const WINDOW_BASE_WEIGHT_MB: Record<WindowKind, number> = {
@@ -179,6 +183,8 @@ const WINDOW_BASE_WEIGHT_MB: Record<WindowKind, number> = {
   ytlive: 22.0,
   notepad: 2.9,
   appearance: 3.1,
+  vtf: 9.5,
+  bspsrc: 11.0,
 };
 
 function renderWindowKindIcon(kind: WindowKind) {
@@ -219,6 +225,10 @@ function renderWindowKindIcon(kind: WindowKind) {
       return <StickyNote className="h-3.5 w-3.5 text-amber-500" />;
     case 'appearance':
       return <SlidersHorizontal className="h-3.5 w-3.5 text-sky-500" />;
+    case 'vtf':
+      return <Flame className="h-3.5 w-3.5 text-orange-500" />;
+    case 'bspsrc':
+      return <Hammer className="h-3.5 w-3.5 text-amber-500" />;
     case 'cad':
       return <DraftingCompass className="h-3.5 w-3.5 text-sky-500" />;
     case 'inventor3d':

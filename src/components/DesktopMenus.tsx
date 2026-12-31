@@ -4,6 +4,8 @@ import {
   DraftingCompass,
   StickyNote,
   SlidersHorizontal,
+  Flame,
+  Hammer,
   Radio,
   BookOpen,
   Compass,
@@ -335,6 +337,22 @@ export function DesktopMenus({
             >
               <SlidersHorizontal className="h-4 w-4 text-sky-500" />
               <span>Personalização & Aparência</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('vtf')}
+              className={itemClass}
+            >
+              <Flame className="h-4 w-4 text-orange-500" />
+              <span>Editor de Imagens VTF</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('bspsrc')}
+              className={itemClass}
+            >
+              <Hammer className="h-4 w-4 text-amber-500" />
+              <span>BSPSRC (Descompilador BSP)</span>
             </button>
             <button
               type="button"
@@ -763,6 +781,22 @@ export function DesktopMenus({
             >
               <SlidersHorizontal className="h-4 w-4 text-sky-500" />
               <span>Personalização & Aparência</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('vtf')}
+              className={itemClass}
+            >
+              <Flame className="h-4 w-4 text-orange-500" />
+              <span>Editor de Imagens VTF</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('bspsrc')}
+              className={itemClass}
+            >
+              <Hammer className="h-4 w-4 text-amber-500" />
+              <span>BSPSRC (Descompilador BSP)</span>
             </button>
             <button
               type="button"
