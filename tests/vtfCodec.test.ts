@@ -18,6 +18,13 @@ import {
   VTF_FLAGS,
   VtfImageFormat,
 } from '../src/lib/vtf/vtfCodec';
+import {
+  generateGmodAddonJson,
+  generateL4d2AddonInfoTxt,
+  getSourceGameProfile,
+  hexToSourceColor2,
+  SOURCE_GAME_PROFILES,
+} from '../src/lib/vtf/sourceGames';
 
 function makeSolidGradientRgba(width: number, height: number, alpha = 255): Uint8ClampedArray {
   const out = new Uint8ClampedArray(width * height * 4);
@@ -462,5 +469,182 @@ describe('vtfCodec', () => {
     // Check payload text is present verbatim in STORE archive
     expect(new TextDecoder().decode(zip)).toContain('materials/wzzm/teste.vtf');
     expect(new TextDecoder().decode(zip)).toContain('materials/wzzm/teste.vmt');
+  });
+
+  it('provides valid Source Engine game profiles and addon metadata helpers', () => {
+    expect(SOURCE_GAME_PROFILES.length).toBeGreaterThanOrEqual(12);
+    const universal = getSourceGameProfile('universal');
+    expect(universal.recommendedVersion).toBe('7.2');
+    expect(universal.supportedVersions).toEqual(['7.1', '7.2']);
+
+    const gmod = getSourceGameProfile('gmod');
+    expect(gmod.addonFormat).toBe('gmod-json');
+    expect(gmod.supportedVersions).toContain('7.5');
+
+    const l4d2 = getSourceGameProfile('l4d2');
+    expect(l4d2.addonFormat).toBe('l4d2-txt');
+    expect(l4d2.recommendedVersion).toBe('7.5');
+
+    const portal2 = getSourceGameProfile('portal2');
+    expect(portal2.supportsNoPortal).toBe(true);
+
+    const gmodJson = JSON.parse(generateGmodAddonJson('Meu "Addon" Source'));
+    expect(gmodJson.title).toBe("Meu 'Addon' Source");
+    expect(gmodJson.type).toBe('effects');
+    expect(Array.isArray(gmodJson.tags)).toBe(true);
+
+    const l4d2Txt = generateL4d2AddonInfoTxt('Parede Custom', 'Textura para "L4D2"');
+    expect(l4d2Txt).toContain('"AddonInfo"');
+    expect(l4d2Txt).toContain('addontitle\t\t"Parede Custom"');
+    expect(l4d2Txt).toContain('addonDescription\t"Textura para \'L4D2\'"');
+    expect(l4d2Txt).toContain('addonContent_Skin\t1');
+
+    expect(hexToSourceColor2('#ff8000')).toBe('{1.00 0.50 0.00}');
+    expect(hexToSourceColor2('invalid')).toBeNull();
+  });
+
+  it('emits extended VMT shader parameters and TextureScroll alongside AnimatedTexture', () => {
+    const vmt = generateVmtContent({
+      shader: 'VertexLitGeneric',
+      texturePath: 'materials/models/custom/prop.vtf',
+      bumpMapPath: 'materials/models/custom/prop_normal.vtf',
+      translucent: false,
+      alphaTest: true,
+      alphaTestReference: 0.35,
+      noCull: true,
+      noDecal: false,
+      decal: true,
+      model: true,
+      ignoreZ: false,
+      additive: false,
+      selfIllum: true,
+      envMap: true,
+      noPortal: true,
+      phong: true,
+      phongExponent: 32,
+      phongBoost: 1.5,
+      color2: '{1.00 0.50 0.25}',
+      surfaceProp: 'metal',
+      keywords: 'custom, prop, "source"',
+      animatedFrameCount: 4,
+      animatedFps: 8,
+      scrollRate: 0.25,
+      scrollAngle: 90,
+    });
+
+    expect(vmt).toContain('"VertexLitGeneric"');
+    expect(vmt).toContain('"$basetexture" "models/custom/prop"');
+    expect(vmt).toContain('"$bumpmap" "models/custom/prop_normal"');
+    expect(vmt).toContain('"$alphatest" "1"');
+    expect(vmt).toContain('"$alphatestreference" "0.35"');
+    expect(vmt).toContain('"$decal" "1"');
+    expect(vmt).toContain('"$model" "1"');
+    expect(vmt).toContain('"$selfillum" "1"');
+    expect(vmt).toContain('"$envmap" "env_cubemap"');
+    expect(vmt).toContain('"%noportal" "1"');
+    expect(vmt).toContain('"$phong" "1"');
+    expect(vmt).toContain('"$phongexponent" "32"');
+    expect(vmt).toContain('"$phongboost" "1.5"');
+    expect(vmt).toContain('"$color2" "{1.00 0.50 0.25}"');
+    expect(vmt).toContain('"%keywords" "custom, prop, source"');
+    expect(vmt).toContain('"AnimatedTexture"');
+    expect(vmt).toContain('"TextureScroll"');
+    expect(vmt).toContain('"textureScrollRate" "0.25"');
+    expect(vmt).toContain('"textureScrollAngle" "90"');
+  });
+
+  it('validates multi-game Source constraints accurately in diagnostics', () => {
+    const opaqueStats = analyzeRgbaAlpha(new Uint8ClampedArray([100, 120, 140, 255]));
+    const universal = getSourceGameProfile('universal');
+    const gmod = getSourceGameProfile('gmod');
+    const l4d2 = getSourceGameProfile('l4d2');
+
+    const universalIssues = runVtfDiagnostics({
+      fileName: 'prop_grande',
+      width: 2048,
+      height: 2048,
+      format: VtfImageFormat.DXT1,
+      version: '7.5',
+      flags: VTF_FLAGS.SRGB,
+      frameCount: 1,
+      generateMipmaps: true,
+      estimatedBytes: 2 * 1024 * 1024,
+      vmtShader: 'LightmappedGeneric',
+      vmtPath: 'custom/prop_grande',
+      vmtTranslucent: false,
+      vmtAlphaTest: false,
+      vmtPhong: true,
+      vmtModel: true,
+      vmtNoPortal: true,
+      includeAnimatedProxy: false,
+      alphaStats: opaqueStats,
+      gameName: universal.shortName,
+      recommendedVersion: universal.recommendedVersion,
+      supportedVersions: universal.supportedVersions,
+      maxRecommendedDim: universal.maxRecommendedDim,
+      sprayLimitBytes: universal.sprayLimitBytes,
+      supportsNoPortal: Boolean(universal.supportsNoPortal),
+    });
+
+    const ids = universalIssues.map((i) => i.id);
+    expect(ids).toContain('dim-over-limit');
+    expect(ids).toContain('phong-shader');
+    expect(ids).toContain('model-shader');
+    expect(ids).toContain('noportal-game');
+    expect(ids).toContain('version-compat');
+
+    const gmodClean = runVtfDiagnostics({
+      fileName: 'prop_gmod',
+      width: 2048,
+      height: 2048,
+      format: VtfImageFormat.DXT1,
+      version: '7.4',
+      flags: VTF_FLAGS.SRGB,
+      frameCount: 1,
+      generateMipmaps: true,
+      estimatedBytes: 2 * 1024 * 1024,
+      vmtShader: 'VertexLitGeneric',
+      vmtPath: 'models/custom/prop_gmod',
+      vmtTranslucent: false,
+      vmtAlphaTest: false,
+      vmtPhong: true,
+      vmtModel: true,
+      includeAnimatedProxy: false,
+      alphaStats: opaqueStats,
+      gameName: gmod.shortName,
+      recommendedVersion: gmod.recommendedVersion,
+      supportedVersions: gmod.supportedVersions,
+      maxRecommendedDim: gmod.maxRecommendedDim,
+      sprayLimitBytes: gmod.sprayLimitBytes,
+      supportsNoPortal: Boolean(gmod.supportsNoPortal),
+    });
+    expect(gmodClean).toHaveLength(1);
+    expect(gmodClean[0].severity).toBe('ok');
+
+    const l4d2Clean = runVtfDiagnostics({
+      fileName: 'parede_l4d2',
+      width: 1024,
+      height: 1024,
+      format: VtfImageFormat.DXT1,
+      version: '7.5',
+      flags: VTF_FLAGS.SRGB,
+      frameCount: 1,
+      generateMipmaps: true,
+      estimatedBytes: 700 * 1024,
+      vmtShader: 'LightmappedGeneric',
+      vmtPath: 'custom/parede_l4d2',
+      vmtTranslucent: false,
+      vmtAlphaTest: false,
+      includeAnimatedProxy: false,
+      alphaStats: opaqueStats,
+      gameName: l4d2.shortName,
+      recommendedVersion: l4d2.recommendedVersion,
+      supportedVersions: l4d2.supportedVersions,
+      maxRecommendedDim: l4d2.maxRecommendedDim,
+      sprayLimitBytes: l4d2.sprayLimitBytes,
+      supportsNoPortal: Boolean(l4d2.supportsNoPortal),
+    });
+    expect(l4d2Clean).toHaveLength(1);
+    expect(l4d2Clean[0].severity).toBe('ok');
   });
 });

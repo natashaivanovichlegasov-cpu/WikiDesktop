@@ -1708,22 +1708,55 @@ export function decodeVtf(input: Uint8Array): DecodedVtf {
   };
 }
 
-export type VmtShaderKind = 'UnlitGeneric' | 'LightmappedGeneric' | 'VertexLitGeneric';
+export type VmtShaderKind =
+  | 'UnlitGeneric'
+  | 'LightmappedGeneric'
+  | 'VertexLitGeneric'
+  | 'WorldVertexTransition'
+  | 'DecalModulate'
+  | 'Modulate'
+  | 'Sprite'
+  | 'Cable';
 
 export interface VmtOptions {
   shader: VmtShaderKind;
   texturePath: string;
   translucent: boolean;
   alphaTest: boolean;
+  alphaTestReference?: number;
   noCull: boolean;
   noDecal: boolean;
   ignoreZ: boolean;
   additive: boolean;
   surfaceProp?: string;
+  /** Optional Hammer Texture Browser search keywords (comma-separated). */
+  keywords?: string;
+  /** Optional paired normal/bump map path (e.g. "custom/parede_normal"). */
+  bumpMapPath?: string;
+  /** Emit "$envmap" "env_cubemap" reflection parameter. */
+  envMap?: boolean;
+  /** Emit "$selfillum" "1" glowing mask parameter. */
+  selfIllum?: boolean;
+  /** Emit "$decal" "1" for world decals. */
+  decal?: boolean;
+  /** Emit "$model" "1" for prop/model materials. */
+  model?: boolean;
+  /** Emit Portal 2 "%noportal" "1". */
+  noPortal?: boolean;
+  /** Emit "$phong" "1" (+ exponent/boost) for VertexLitGeneric. */
+  phong?: boolean;
+  phongExponent?: number;
+  phongBoost?: number;
+  /** Optional Source "$color2" tint, e.g. "{255 200 120}" or "{1.00 0.80 0.50}". */
+  color2?: string;
   /** When > 1, emits an AnimatedTexture proxy matching TF2/Source conventions. */
   animatedFrameCount?: number;
   /** Playback rate in frames per second for AnimatedTexture proxy. */
   animatedFps?: number;
+  /** Optional TextureScroll proxy rate (0 disables). */
+  scrollRate?: number;
+  /** Optional TextureScroll proxy angle in degrees (0..360). */
+  scrollAngle?: number;
 }
 
 export function normalizeVmtTexturePath(rawPath: string, fallback = 'custom/textura'): string {
@@ -1747,26 +1780,71 @@ export function generateVmtContent(opts: VmtOptions): string {
     '{',
     `\t"$basetexture" "${cleanPath}"`,
   ];
+  if (opts.bumpMapPath && opts.bumpMapPath.trim()) {
+    const cleanBump = normalizeVmtTexturePath(opts.bumpMapPath, '');
+    if (cleanBump) lines.push(`\t"$bumpmap" "${cleanBump}"`);
+  }
   if (opts.translucent) lines.push('\t"$translucent" "1"');
-  if (opts.alphaTest) lines.push('\t"$alphatest" "1"');
+  if (opts.alphaTest) {
+    lines.push('\t"$alphatest" "1"');
+    if (opts.alphaTestReference !== undefined && Number.isFinite(opts.alphaTestReference)) {
+      const ref = Math.max(0.05, Math.min(0.95, opts.alphaTestReference)).toFixed(2);
+      if (ref !== '0.50') lines.push(`\t"$alphatestreference" "${ref}"`);
+    }
+  }
   if (opts.noCull) lines.push('\t"$nocull" "1"');
   if (opts.noDecal) lines.push('\t"$nodecal" "1"');
+  if (opts.decal) lines.push('\t"$decal" "1"');
+  if (opts.model) lines.push('\t"$model" "1"');
   if (opts.ignoreZ) lines.push('\t"$ignorez" "1"');
   if (opts.additive) lines.push('\t"$additive" "1"');
+  if (opts.selfIllum) lines.push('\t"$selfillum" "1"');
+  if (opts.envMap) lines.push('\t"$envmap" "env_cubemap"');
+  if (opts.noPortal) lines.push('\t"%noportal" "1"');
+  if (opts.color2 && opts.color2.trim()) {
+    const safeColor = opts.color2.trim().replace(/[^0-9.\s{}]/g, '');
+    if (safeColor) lines.push(`\t"$color2" "${safeColor}"`);
+  }
+  if (opts.phong) {
+    lines.push('\t"$phong" "1"');
+    const exp = Math.max(1, Math.min(150, Math.round(opts.phongExponent ?? 20)));
+    const boost = Math.max(0.1, Math.min(20, Number((opts.phongBoost ?? 1).toFixed(2))));
+    lines.push(`\t"$phongexponent" "${exp}"`);
+    lines.push(`\t"$phongboost" "${boost}"`);
+  }
   if (opts.surfaceProp && opts.surfaceProp.trim()) {
     const safeProp = opts.surfaceProp.trim().replace(/[^a-zA-Z0-9_-]/g, '');
     if (safeProp) lines.push(`\t"$surfaceprop" "${safeProp}"`);
   }
-  if (opts.animatedFrameCount && opts.animatedFrameCount > 1) {
-    const fps = Math.max(1, Math.min(60, Math.round(opts.animatedFps ?? 10)));
+  if (opts.keywords && opts.keywords.trim()) {
+    const safeKw = opts.keywords.trim().replace(/["\r\n]/g, '').slice(0, 80);
+    if (safeKw) lines.push(`\t"%keywords" "${safeKw}"`);
+  }
+
+  const hasAnimProxy = Boolean(opts.animatedFrameCount && opts.animatedFrameCount > 1);
+  const hasScrollProxy = Boolean(opts.scrollRate && Math.abs(opts.scrollRate) > 0.001);
+  if (hasAnimProxy || hasScrollProxy) {
     lines.push('\t"Proxies"');
     lines.push('\t{');
-    lines.push('\t\t"AnimatedTexture"');
-    lines.push('\t\t{');
-    lines.push('\t\t\t"animatedTextureVar" "$basetexture"');
-    lines.push('\t\t\t"animatedTextureFrameNumVar" "$frame"');
-    lines.push(`\t\t\t"animatedTextureFrameRate" "${fps}"`);
-    lines.push('\t\t}');
+    if (hasAnimProxy) {
+      const fps = Math.max(1, Math.min(60, Math.round(opts.animatedFps ?? 10)));
+      lines.push('\t\t"AnimatedTexture"');
+      lines.push('\t\t{');
+      lines.push('\t\t\t"animatedTextureVar" "$basetexture"');
+      lines.push('\t\t\t"animatedTextureFrameNumVar" "$frame"');
+      lines.push(`\t\t\t"animatedTextureFrameRate" "${fps}"`);
+      lines.push('\t\t}');
+    }
+    if (hasScrollProxy) {
+      const rate = Number((opts.scrollRate ?? 0).toFixed(2));
+      const angle = Math.round(opts.scrollAngle ?? 0);
+      lines.push('\t\t"TextureScroll"');
+      lines.push('\t\t{');
+      lines.push('\t\t\t"textureScrollVar" "$basetexturetransform"');
+      lines.push(`\t\t\t"textureScrollRate" "${rate}"`);
+      lines.push(`\t\t\t"textureScrollAngle" "${angle}"`);
+      lines.push('\t\t}');
+    }
     lines.push('\t}');
   }
   lines.push('}');
@@ -1847,12 +1925,27 @@ export interface VtfDiagnosticsInput {
   vmtPath: string;
   vmtTranslucent: boolean;
   vmtAlphaTest: boolean;
+  vmtPhong?: boolean;
+  vmtModel?: boolean;
+  vmtNoPortal?: boolean;
   includeAnimatedProxy: boolean;
   alphaStats: RgbaAlphaStats;
+  /** Optional target Source game constraints for multi-game validation. */
+  gameName?: string;
+  recommendedVersion?: VtfVersionString;
+  supportedVersions?: VtfVersionString[];
+  maxRecommendedDim?: number;
+  sprayLimitBytes?: number | null;
+  supportsNoPortal?: boolean;
 }
 
 export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssue[] {
   const issues: VtfDiagnosticIssue[] = [];
+  const gameLabel = input.gameName ?? 'TF2 / Hammer';
+  const recVersion = input.recommendedVersion ?? '7.2';
+  const supportedVersions = input.supportedVersions ?? ['7.1', '7.2'];
+  const maxDim = input.maxRecommendedDim ?? 2048;
+  const sprayLimit = input.sprayLimitBytes !== undefined ? input.sprayLimitBytes : 512 * 1024;
   const cleanBaseName =
     input.fileName.trim().replace(/\.vtf$/i, '').replace(/[^a-zA-Z0-9_\-]/g, '_') || 'textura';
   const normalizedPath = normalizeVmtTexturePath(input.vmtPath, '');
@@ -1864,7 +1957,7 @@ export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssu
       id: 'blank-image',
       severity: 'error',
       title: 'Imagem completamente transparente',
-      detail: 'Todos os pixels possuem alfa 0 — ficará invisível no TF2/Hammer.',
+      detail: `Todos os pixels possuem alfa 0 — ficará invisível em ${gameLabel}.`,
     });
   } else if (input.alphaStats.allWhite) {
     issues.push({
@@ -1881,6 +1974,13 @@ export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssu
       severity: 'error',
       title: 'Dimensão não é potência de 2',
       detail: `O Source Engine exige potências de 2 (ex.: 256×256, 512×512). Atual: ${input.width}×${input.height}.`,
+    });
+  } else if (input.width > maxDim || input.height > maxDim) {
+    issues.push({
+      id: 'dim-over-limit',
+      severity: 'warn',
+      title: `Resolução acima do recomendado para ${gameLabel}`,
+      detail: `Dimensão atual ${input.width}×${input.height} supera o limite recomendado (${maxDim}×${maxDim}).`,
     });
   }
 
@@ -1905,7 +2005,7 @@ export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssu
         id: 'vmt-spaces',
         severity: 'error',
         title: 'Espaços no caminho do material',
-        detail: 'Evite espaços no nome da pasta ou arquivo .vtf/.vmt para compatibilidade com TF2 e Hammer.',
+        detail: `Evite espaços no nome da pasta ou arquivo .vtf/.vmt para compatibilidade com ${gameLabel}.`,
       });
     }
     if (pathBaseName && pathBaseName.toLowerCase() !== cleanBaseName.toLowerCase()) {
@@ -1921,7 +2021,7 @@ export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssu
         id: 'hammer-logos-path',
         severity: 'warn',
         title: 'Shader LightmappedGeneric apontando para vgui/logos/',
-        detail: 'Se a textura for colocada em tf/materials/wzzm/ ou custom/, altere a pasta do .VMT para corresponder exatamente à pasta real.',
+        detail: 'Para texturas de mapa no Hammer, use uma pasta própria (ex.: custom/ ou wzzm/) igual ao diretório real.',
       });
     }
   }
@@ -1967,6 +2067,33 @@ export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssu
     });
   }
 
+  if (input.vmtPhong && input.vmtShader !== 'VertexLitGeneric') {
+    issues.push({
+      id: 'phong-shader',
+      severity: 'warn',
+      title: '$phong exige VertexLitGeneric',
+      detail: 'Troque o shader para VertexLitGeneric (ou desative $phong) para reflexos especulares funcionarem em modelos.',
+    });
+  }
+
+  if (input.vmtModel && input.vmtShader !== 'VertexLitGeneric') {
+    issues.push({
+      id: 'model-shader',
+      severity: 'warn',
+      title: '$model "1" com shader de mapa',
+      detail: 'Use VertexLitGeneric para props/modelos no GMod, SFM ou TF2.',
+    });
+  }
+
+  if (input.vmtNoPortal && input.supportsNoPortal === false) {
+    issues.push({
+      id: 'noportal-game',
+      severity: 'warn',
+      title: '%noportal é exclusivo de Portal / Portal 2',
+      detail: `Ignorado ou desnecessário em ${gameLabel}.`,
+    });
+  }
+
   if (
     (!input.generateMipmaps || (input.flags & VTF_FLAGS.NOMIP) !== 0) &&
     (input.flags & VTF_FLAGS.TRILINEAR) !== 0
@@ -1975,7 +2102,7 @@ export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssu
       id: 'nomip-trilinear',
       severity: 'warn',
       title: 'TRILINEAR ativo sem Mipmaps',
-      detail: 'Ative mipmaps ou desmarque TRILINEAR para evitar filtragem inconsistente no TF2.',
+      detail: `Ative mipmaps ou desmarque TRILINEAR para evitar filtragem inconsistente em ${gameLabel}.`,
     });
   }
 
@@ -1984,25 +2111,29 @@ export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssu
       id: 'anim-no-proxy',
       severity: 'warn',
       title: 'Textura animada sem proxy no .VMT',
-      detail: 'Para animar os quadros no Hammer/TF2, ative o proxy "AnimatedTexture" no gerador .VMT.',
+      detail: 'Para animar os quadros no jogo/Hammer, ative o proxy "AnimatedTexture" no gerador .VMT.',
     });
   }
 
-  if (input.version !== '7.2' && input.version !== '7.1') {
+  if (!supportedVersions.includes(input.version)) {
     issues.push({
       id: 'version-compat',
       severity: 'warn',
-      title: `Versão VTF ${input.version} usa tabela de recursos`,
-      detail: 'Para máxima compatibilidade com TF2, Hammer e VTFEdit clássico, recomenda-se VTF v7.2.',
+      title: `Versão VTF ${input.version} não é ideal para ${gameLabel}`,
+      detail: `Recomendado VTF v${recVersion} (suportadas: ${supportedVersions.join(', ')}).`,
     });
   }
 
-  if (input.estimatedBytes > 512 * 1024 && normalizedPath.toLowerCase().startsWith('vgui/logos/')) {
+  if (
+    sprayLimit !== null &&
+    input.estimatedBytes > sprayLimit &&
+    normalizedPath.toLowerCase().startsWith('vgui/logos/')
+  ) {
     issues.push({
       id: 'spray-size',
       severity: 'warn',
-      title: 'Acima do limite de 512 KB para sprays TF2',
-      detail: `Tamanho estimado: ${formatVtfBytes(input.estimatedBytes)}. Reduza para 256×256 ou use DXT1 para sprays.`,
+      title: `Acima do limite de ${formatVtfBytes(sprayLimit)} para sprays`,
+      detail: `Tamanho estimado: ${formatVtfBytes(input.estimatedBytes)}. Reduza para 256×256 ou use DXT1.`,
     });
   }
 
@@ -2010,8 +2141,8 @@ export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssu
     issues.push({
       id: 'all-good',
       severity: 'ok',
-      title: 'Pronto para TF2 / Hammer / VTFEdit',
-      detail: 'Cabeçalho v7.2, dimensões, flags e caminho $basetexture consistentes.',
+      title: `Pronto para ${gameLabel}`,
+      detail: `Cabeçalho v${input.version}, dimensões, flags e caminho $basetexture consistentes.`,
     });
   }
 
