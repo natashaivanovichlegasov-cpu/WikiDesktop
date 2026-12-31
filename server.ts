@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response as ExpressResponse } from 'express';
+import helmet from 'helmet';
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
@@ -508,11 +509,40 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '100kb' }));
 
-  // Minimal security headers without blocking AI Studio iframe embedding
+  // HTTP security headers via Helmet (iframe-safe for preview & popup-safe for Google Sign-In)
+  app.use(
+    helmet({
+      frameguard: false,
+      crossOriginEmbedderPolicy: false,
+      crossOriginResourcePolicy: { policy: 'cross-origin' },
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+      dnsPrefetchControl: { allow: false },
+      hsts: IS_PROD ? { maxAge: 15552000, includeSubDomains: true } : false,
+      contentSecurityPolicy: {
+        useDefaults: true,
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "'wasm-unsafe-eval'", 'https:'],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https:'],
+          imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+          fontSrc: ["'self'", 'data:', 'https:'],
+          mediaSrc: ["'self'", 'data:', 'blob:', 'https:'],
+          connectSrc: ["'self'", 'https:', 'wss:', 'ws:', 'blob:', 'data:'],
+          workerSrc: ["'self'", 'blob:'],
+          childSrc: ["'self'", 'blob:', 'https:'],
+          frameSrc: ["'self'", 'https:'],
+          frameAncestors: ['*'],
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          upgradeInsecureRequests: IS_PROD ? [] : null,
+        },
+      },
+    })
+  );
+
+  // Additional header not managed by Helmet
   app.use((_req, res, next) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    res.setHeader('X-DNS-Prefetch-Control', 'off');
     res.setHeader(
       'Permissions-Policy',
       'camera=(self), microphone=(self), display-capture=(self), geolocation=(), payment=(), usb=()'
@@ -520,9 +550,9 @@ async function startServer() {
     next();
   });
 
-  // Hide security rules, blueprints, config, env, keys, and server source from public HTTP access
+  // Hide security rules, blueprints, config, env, keys, tests, and server source from public HTTP access
   const SENSITIVE_SEGMENT_RE =
-    /(?:^|\/)(?:\.env(?:\.[^/]*)?|\.git|\.aistudio|\.npmrc|\.htpasswd|server|firestore\.rules|draft_firestore\.rules|firebase-blueprint\.json|firebase-applet-config\.json|security_spec\.md|package\.json|package-lock\.json|bun\.lockb?|tsconfig\.json|eslint\.config\.[^/]+|vite\.config\.[^/]+|metadata\.json|server\.ts)(?:\/|$)/i;
+    /(?:^|\/)(?:\.env(?:\.[^/]*)?|\.git|\.aistudio|\.npmrc|\.htpasswd|server|tests|e2e|firestore\.rules|draft_firestore\.rules|firebase-blueprint\.json|firebase-applet-config\.json|security_spec\.md|package\.json|package-lock\.json|bun\.lockb?|tsconfig\.json|eslint\.config\.[^/]+|vite\.config\.[^/]+|vitest\.config\.[^/]+|playwright\.config\.[^/]+|lighthouserc\.json|metadata\.json|server\.ts)(?:\/|$)/i;
   const SENSITIVE_EXT_RE = /\.(?:rules|pem|key|p12|pfx|crt|cer|bak|swp|log|sql|sqlite3?)$/i;
 
   app.use((req, res, next) => {
@@ -626,6 +656,14 @@ async function startServer() {
       return;
     }
     next();
+  });
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      status: 'ok',
+      uptimeSec: Math.round(process.uptime()),
+      timestamp: new Date().toISOString(),
+    });
   });
 
   app.get('/api/news/sources', (_req, res) => {

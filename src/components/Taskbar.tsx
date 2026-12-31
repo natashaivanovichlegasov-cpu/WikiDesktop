@@ -65,7 +65,7 @@ export function Taskbar({
   return (
     <footer
       data-ctx-taskbar="true"
-      className="taskbar fixed right-0 bottom-0 left-0 z-[900] flex h-12 items-center justify-between gap-2 border-t border-slate-300/70 bg-slate-100/90 px-2.5 text-slate-800 backdrop-blur-xl dark:border-slate-800/90 dark:bg-slate-950/90 dark:text-slate-100"
+      className="taskbar os-taskbar fixed right-0 bottom-0 left-0 z-[900] flex items-center justify-between gap-2 border-t border-slate-300/70 bg-slate-100/90 px-2.5 text-slate-800 backdrop-blur-xl dark:border-slate-800/90 dark:bg-slate-950/90 dark:text-slate-100"
     >
       <div className="taskbar-left flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
         <button

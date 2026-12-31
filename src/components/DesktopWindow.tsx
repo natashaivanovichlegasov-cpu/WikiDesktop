@@ -131,7 +131,9 @@ export function DesktopWindow({
       aria-label={win.title}
       onMouseDown={() => onFocus(win.id)}
       className={`fixed flex flex-col overflow-hidden border bg-white/95 text-slate-900 transition-shadow duration-150 dark:bg-slate-900/95 dark:text-slate-100 ${
-        win.maximized ? 'rounded-none border-b border-slate-200 dark:border-slate-800' : 'rounded-xl'
+        win.maximized
+          ? 'os-window-frame-maximized border-b border-slate-200 dark:border-slate-800'
+          : 'os-window-frame'
       } ${
         isActive
           ? 'border-sky-500/40 shadow-[0_24px_60px_-12px_rgba(2,6,23,0.65)] dark:border-sky-400/35'
@@ -145,7 +147,7 @@ export function DesktopWindow({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onDoubleClick={() => onToggleMaximize(win.id)}
-        className={`flex h-10 shrink-0 select-none items-center justify-between border-b px-3 ${
+        className={`os-window-titlebar flex shrink-0 select-none items-center justify-between border-b px-3 ${
           isActive
             ? 'border-slate-200 bg-slate-100/95 dark:border-slate-800 dark:bg-slate-900'
             : 'border-slate-200/80 bg-slate-100/70 text-slate-600 dark:border-slate-800/80 dark:bg-slate-950/80 dark:text-slate-400'

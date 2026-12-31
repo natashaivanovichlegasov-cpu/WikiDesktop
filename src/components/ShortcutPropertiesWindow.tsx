@@ -137,6 +137,8 @@ const ACTION_KIND_LABELS: Record<DesktopShortcutDef['actionKind'], string> = {
   cad: 'CAD Studio (DWG / DXF)',
   inventor3d: 'CAD WAZ (Paramétrico 3D)',
   ytlive: 'livrewww V0.1 (Beta — YouTube Live)',
+  notepad: 'Bloco de Notas',
+  appearance: 'Personalização & Aparência',
 };
 
 function renderLargeIcon(kind: DesktopShortcutDef['icon']) {

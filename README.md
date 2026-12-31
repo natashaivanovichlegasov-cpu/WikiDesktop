@@ -29,7 +29,7 @@ Plataforma colaborativa de wiki em formato de sistema operacional desktop (**Med
 - Sistema completo de revisões, comentários, favoritos, verificação de páginas, patrulhamento de mudanças recentes, lixeira e restauração.
 - **Resiliência de conexão com Firestore**: long polling forçado com cache persistente multi-abas (fallback automático para memória), retentativas automáticas em erros transitórios de rede e botão de reconexão na inicialização.
 
-### 2. Suíte de Aplicativos Integrados (20 apps em `/aplicativos`)
+### 2. Suíte de Aplicativos Integrados (22 apps em `/aplicativos`)
 Todos os aplicativos abrem dentro do **Navegador de Arquivos Unificado** (`/aplicativos/<app>`) e também podem ser executados em janela independente:
 
 - **Alpha Player V1.007474 (Editor de Vídeo + recursos Sony Vegas Pro)** (`/aplicativos/alphaPlayerV1`): editor multipista completo com linha do tempo interativa, prévias animadas em tempo real e exportação real em **MP4 (H.264/AAC via WebCodecs + `mp4-muxer`, com fallback MediaRecorder)** e **WebM**.
@@ -62,6 +62,8 @@ Todos os aplicativos abrem dentro do **Navegador de Arquivos Unificado** (`/apli
 - **Editor MIDI & Sintetizador** (`/aplicativos/midi`): Piano Roll multifixas, rack de sintetizador avançado (`SynthRackPanel`, presets em `synthPresets`), teclado virtual (`PianoKeyboardDock`), sequenciador, importação/exportação `.mid` e renderização/exportação de áudio **MP3/WAV** (`@breezystack/lamejs`).
 - **Calculadora** (`/aplicativos/calculator`): inspirada na Calculadora do Windows, com modos Padrão, Científica, Programador (64-bit), Cálculo de Data e conversores de unidades (`calculatorEngine`).
 - **Dicionário da Língua Portuguesa** (`/aplicativos/dictionary`): acervo editorial curado com **194 verbetes em português**, definições, divisão e contagem silábica/letras, tonicidade (com filtro), transcrição IPA, pronúncia em áudio (`pt-BR`), sinônimos/antônimos e **família lexical** clicáveis, **expressões comuns**, **traduções de referência (EN/ES)**, **regência**, dicas do **Acordo Ortográfico**, etimologia, **Palavra do Dia**, **Guia da Língua Portuguesa** (Acentuação, Uso do Hífen, Dúvidas Frequentes e Figuras de Linguagem), favoritos/histórico locais, cópia em **Wikitext** e consulta online ao **Dicionário Aberto** (`/api/dictionary`).
+- **Bloco de Notas** (`/aplicativos/notepad` · aliases: `notepad`, `notas`, `nota`, `bloco`, `bloco-de-notas`, `txt`): editor rápido de notas em **múltiplas abas** com barra lateral recolhível (busca em tempo real, filtro por fixadas/formato, ordenação, tags, fixar no topo, duplicar e renomear inline), **salvamento automático local** (`wazzima-notepad-notes-v1` / `wazzima-notepad-prefs-v1`, visível também no monitor **Sincronizados** do Console), **Localizar e Substituir** (`Ctrl+F` / `Ctrl+H`) com suporte a maiúsculas/minúsculas e **Regex**, **Ir para linha** (`Ctrl+G`), números de linha sincronizados com a rolagem, quebra de linha automática, **fontes** (*Mono*, *Sans*, *Serif*), **4 temas** (*Escuro*, *Sépia*, *Claro*, *Matrix*), **transformações de texto** (MAIÚSCULAS, minúsculas, Título, ordenar linhas A–Z/Z–A, remover duplicadas, remover espaços finais e converter tabs), inserção rápida de data/hora (`F5`), tarefas `[ ]` e separadores, **prévia Markdown segura em React** (modo Editar, Dividir ou Prévia), abertura de arquivos locais (`.txt`, `.md`, `.log`, `.json`, `.csv`, `.js`, `.ts`, `.html`, `.css`, `.xml`, `.ini`, `.wikitext`), exportação (`.txt`, `.md`, `.log`, `.wikitext`, `.json`, `.html` seguro), **backup/importação JSON de todas as notas**, cópia em **Wikitext**, impressão e barra de status com linha/coluna, seleção, palavras, caracteres, linhas, tempo estimado de leitura e codificação `UTF-8 · LF`.
+- **Personalização & Aparência** (`/aplicativos/appearance` · aliases: `appearance`, `aparencia`, `aparência`, `personalizacao`, `personalização`, `visual`, `tamanho`, `tamanhos`): estúdio de customização visual com prévia ao vivo em 6 abas (**Presets**, **Tamanhos**, **Cores & Vidro**, **Papel de Parede**, **Ícones & Barra** e **Acessibilidade**), 6 presets prontos, escala tipográfica, dimensões de ícones/barra/título/raio de janelas, cor de destaque, desfoque e opacidade de vidro, filtros de papel de parede, modo alto contraste e movimento reduzido, persistidos em `wazzima-appearance-v1` com importação/exportação `.json`.
 - **CAD Studio Pro (DWG / DXF)** (`/aplicativos/cad`): visualizador e modelador CAD estilo AutoCAD com **múltiplas abas (MDI)** e autosave local, alimentado por **`@mlightcad/libredwg-web` (LibreDWG WASM)** em `/wasm/` para abertura nativa de `.dwg` e `.dxf`, **Visualizador Multi-Ângulo 3D** (`Ângulos 3D` / CLI `3D`, `ORBIT`, `QUAD`, `ISO`) com **Órbita 360°**, **4 Vistas simultâneas** (*Topo, Frontal, Lateral, Órbita 3D*), **comparação 4 ISO** (*NE/NO/SE/SO*), **10 ângulos predefinidos**, **Extrusão Z automática por camada** (paredes, portas, janelas), projeção **Perspectiva/Ortográfica**, rotação 360° automática e exportação PNG, ferramentas de desenho (**Linha, Polilinha, Parede dupla/MLine com cantos chanfrados e hachura opcional, Retângulo, Polígono regular, Círculo, Arco, Elipse, Spline, Hachura ANSI31/Cruzado/Grade/Pontos/Sólido, Nuvem de revisão, Chamada/Seta Leader, Linha auxiliar XLine, Tabela técnica, Escada paramétrica, Gerador de Eixos Estruturais com bolhas, Texto, Cota Linear, Cota de Raio/Diâmetro, Cota Angular/DAN, Cota Rápida/QDIM, Marca de Centro/CM, Ponto**), **Biblioteca de Blocos CAD** (12 símbolos arquitetônicos/mobiliário/elétricos/mecânicos + criação de blocos personalizados), **Dynamic Input HUD perto do cursor (`F12`)**, **prévia fantasma multi-entidades** (Mover, Copiar, Rotacionar, Espelhar, Alinhar e MLine), **Localizar e Substituir texto (`Ctrl+F` / `FIND`)**, **Seleção Rápida (`QS` / `QSELECT`)**, **Vistas Salvas (`VIEW`)**, medição (**Distância e Área/Perímetro ao vivo**), operações de engenharia (**Mover, Copiar, Rotacionar, Escala, Espelhar, Alinhar 2 pontos, Alinhar & Distribuir limites, Ordem de desenho FRONT/BACK, Offset, Fillet, Chamfer, Trim, Extend, Quebrar/Break, Dividir/Divide, Copiar Propriedades/MatchProp, Matriz Retangular/Polar, Explodir, Unir, Selecionar Similares, Isolar/Restaurar camadas LAYISO/LAYUNISO, Zoom na Seleção/ZS, Limpar XLines/CLRXL**), **CLI com distância direta (DDE) e execução em lote (`;`)**, **OSNAP com Interseção**, **Rastreamento Polar (45°)**, **réguas técnicas**, **minimapa clicável**, modo **monocromático CTB**, **Quantitativo / BOM (CSV)**, **Purge/Auditoria** e exportação em **DXF R2000**, **WBlock DXF (seleção)**, **SVG**, **PNG**, **JSON** e **Prancha ABNT (A4–A1 com carimbo técnico)**.
 - **CAD WAZ v6 (Modelagem Paramétrica 3D)** (`/aplicativos/cadwaz` · `/aplicativos/inventor3d`): CAD mecânico 3D em **Three.js PBR** com **34 peças paramétricas** (*Engrenagem Cilíndrica, Engrenagem Cônica, Rosca Sem-Fim, Cremalheira Linear, Polia em V, Polia Dentada GT2, Coroa de Corrente ASA, Acoplamento de Garras, Cubo Chavetado DIN 6885, Came Excêntrico, Flange PCD, Suporte em L, Mancal de Pedestal, Volante de Válvula, Dissipador Aletado, Dobradiça Industrial, Anel O-Ring ISO 3601, Eixo Escalonado, Fuso Roscado, Guia Linear CNC, Rolamento de Esferas, Parafuso Sextavado, Parafuso Allen, Porca Sextavada, Arruela Lisa, Espaçador Sextavado, Curva 90°, Conexão T, Mola Helicoidal, Bocal Cônico, Viga I, Perfil U, Perfil T-Slot 4040 e Bloco Extrudado*), **12 montagens prontas** (incluindo *Pórtico CNC Perfil T-Slot 4040* e *Transmissão Sincronizada GT2 & Corrente*), **14 materiais de engenharia** (incluindo *Bronze SAE 660*, *Nylon PA12*, *Delrin POM*, *PTFE/Teflon* e *Borracha NBR 70*) com **comparador rápido de peso e custo (1 clique)**, **biblioteca local de projetos salvos**, **notas técnicas e tolerâncias por peça**, **escala uniforme rápida (`0.5×`–`2×`)**, **foco na peça selecionada (`Z`)**, **inversão do plano de corte (`Flip`)**, **controles em lote**, **3 presets de iluminação de estúdio**, **Turntable 360° (`R`)**, **gizmo 3D com Snap (`G`)**, **espelhamento de cópia X/Y/Z**, **leitura `Box3` em tempo real**, **calculadora de engrenagens e torque com aplicação direta da distância entre centros (`a`)**, **tabela ISO M3–M24**, **medição 3D**, **detector de interferências**, **mapa σ/SF**, **Prancha Técnica 2D (IDW / ABNT SVG)**, **Relatório Técnico imprimível (`.html`)**, **BOM CSV Excel (UTF-8 BOM)** e exportação completa em **STL Binário/ASCII**, **STL da peça selecionada**, **glTF 2.0 (`.glb`)**, **OBJ**, **SVG**, **HTML**, **CSV**, **JSON** e **PNG**.
 - **livrewww V0.1 (Beta — Transmissão ao Vivo YouTube)** (`/aplicativos/ytlive` · aliases: `livrewww`, `livrewww-v0.1`, `livre`, `live`, `youtube`, `stream`, `rtmp`, `obs`): estúdio em fase **Beta** para transmissão ao vivo no **YouTube Live** via relay **RTMP/RTMPS** (`/api/livestream-ws` + `ffmpeg` `libx264`/`aac`), com captura simultânea de **câmera**, **microfone** (com cancelamento de eco e supressão de ruído), **janela fora do navegador** e **áudio do computador** (`getDisplayMedia`), **mixer Web Audio** com medidores VU e compressor, **5 cenas em `<canvas>`** (PiP, lado a lado, tela cheia, câmera cheia e câmera com janela em PiP), overlays editáveis (*AO VIVO*, nome do canal e *lower third*), controle de qualidade (`480p30`–`1080p30`), campo de **Servidor Relay RTMP externo** com guia rápido copiável e **gravação local em `.webm`** (funciona 100% no navegador, inclusive na Vercel). A chave de transmissão é mantida apenas em memória de sessão.
@@ -233,6 +235,8 @@ Sincronizados diretamente com `firebase-blueprint.json`:
   - `wazzima-alpha-player-v1` — estado persistido do projeto ativo no **Alpha Player V1** (incluindo faixas `/music/*.mp3` referenciadas por `sourceUrl`, marcadores, região de loop, `letterbox` e configurações de faixa).
   - `wazzima-alpha-player-projects-v1` — biblioteca local de múltiplos projetos salvos no **Alpha Player V1**.
   - `wazzima-dictionary-favorites-v1` e `wazzima-dictionary-history-v1` — palavras salvas e histórico de consultas do **Dicionário da Língua Portuguesa**.
+  - `wazzima-notepad-notes-v1` e `wazzima-notepad-prefs-v1` — notas salvas automaticamente e preferências do editor no **Bloco de Notas**.
+  - `wazzima-appearance-v1` — preferências de escala, tamanhos, cores, vidro, papel de parede e acessibilidade do app **Personalização & Aparência**.
   - `wazzima-cadwaz-autosave-v2` (legado: `wazzima-inventor3d-autosave-v1`) e `wazzima-cadwaz-projects-v1` — autosave da montagem ativa e biblioteca local de projetos salvos do **CAD WAZ v6**.
   - `wazzima-cad-autosave-v1` e `wazzima-cad-custom-blocks-v1` — autosave das abas abertas e blocos personalizados do **CAD Studio Pro**.
   - `wazzima-ytlive-overlay-v1` e `wazzima-ytlive-relay-v1` — preferências de overlay visual e URL do servidor relay RTMP do **livrewww V0.1 (Beta)** (a chave de transmissão **nunca** é salva no navegador).
@@ -276,7 +280,7 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 │   ├── contexts/
 │   │   └── WikiImagesContext.tsx      # Cache e recompilação sob demanda de imagens JSON
 │   ├── components/
-│   │   ├── UnifiedFileExplorerWindow.tsx # Navegador de arquivos unificado (Wiki, 20 Apps, Config, Usuário, Firebase)
+│   │   ├── UnifiedFileExplorerWindow.tsx # Navegador de arquivos unificado (Wiki, 22 Apps, Config, Usuário, Firebase)
 │   │   ├── OsExplorerChrome.tsx       # Barra de endereço editável, árvore lateral e inspetor do explorador
 │   │   ├── OsFileExplorerWindow.tsx   # Visualização auxiliar de arquivos do sistema
 │   │   ├── AlphaPlayerV1Window.tsx    # Editor de vídeo multipista (Alpha Player V1 + Sony Vegas Pro + MP3 repo)
@@ -297,6 +301,8 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 │   │   ├── PianoKeyboardDock.tsx      # Teclado virtual interativo do estúdio MIDI
 │   │   ├── CalculatorWindow.tsx       # Calculadora (Padrão, Científica, Programador, Data, Conversores)
 │   │   ├── DictionaryWindow.tsx       # Dicionário da Língua Portuguesa (194 verbetes + Guia + Dicionário Aberto)
+│   │   ├── NotepadWindow.tsx          # Bloco de Notas (abas, auto-save, localizar/substituir Regex, prévia MD, backup JSON)
+│   │   ├── AppearanceWindow.tsx       # Personalização & Aparência (escala, tamanhos, vidro, cores, papel de parede e presets)
 │   │   ├── CadStudioWindow.tsx        # CAD Studio Pro DWG/DXF (multi-abas, Offset/Fillet/Trim/Array, ABNT)
 │   │   ├── CadModals.tsx              # Modais de Matriz (Array), Prancha ABNT (Plot) e Texto do CAD Studio
 │   │   ├── CadPowerModals.tsx         # Biblioteca de Blocos, Tabela Técnica e Quantitativo/Purge do CAD Studio
@@ -393,6 +399,7 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 │   │   ├── gifEncoder.ts              # Exportação GIF no Editor de Imagens
 │   │   ├── assets.ts                  # 18 atalhos padrão e papéis de parede
 │   │   ├── privacyCompliance.ts       # Preferências de consentimento e privacidade
+│   │   ├── appearanceStore.ts         # Engine de aparência (wazzima-appearance-v1, sanitização e CSS vars --os-*)
 │   │   └── validation.ts              # Sanitização, slugs e limites do blueprint
 │   ├── services/
 │   │   ├── repoExplorerService.ts     # Tipos, operadores, citações e importação científica
@@ -415,6 +422,11 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 ├── firebase-applet-config.json        # Configuração não secreta de conexão do projeto Firebase
 ├── index.html                         # Entrada HTML, SEO (OG/Twitter/JSON-LD) e Google Fonts
 ├── package.json                       # Scripts e dependências (React 19, Vite 8.3, Express, Firebase, Three.js)
+├── tests/                             # Testes unitários Vitest (appearanceStore, promptwLogger, validation, mp4Metadata)
+├── e2e/                               # Smoke tests end-to-end Playwright (saúde da API, Helmet, bloqueio e boot)
+├── vitest.config.ts                   # Configuração do Vitest (Node)
+├── playwright.config.ts               # Configuração do Playwright (Chromium)
+├── lighthouserc.json                  # Configuração e metas do Lighthouse CI (performance, a11y, SEO, boas práticas)
 ├── tsconfig.json                      # Configuração TypeScript (ES2022, bundler, alias @/*)
 └── vite.config.ts                     # Plugins, HMR condicional, assets e bloqueio server.fs.deny
 ```
@@ -425,6 +437,7 @@ Sincronizados diretamente com `firebase-blueprint.json`:
 
 | Rota | Método | Descrição |
 | --- | --- | --- |
+| `/api/health` | `GET` | Health check leve do servidor Express (`status`, `uptimeSec`, `timestamp`) |
 | `/api/news/sources` | `GET` | Lista as 10 fontes RSS públicas em português |
 | `/api/news` | `GET` | Retorna notícias agregadas (`source`, `q`, `limit`, `fresh`) |
 | `/api/repos/sources` | `GET` | Lista os 55 repositórios científicos ativos e seus metadados |
@@ -464,6 +477,18 @@ npm run clean
 
 # Verificar tipagem TypeScript
 npm run lint
+
+# Executar testes unitários com Vitest
+npm test
+
+# Executar testes unitários em modo observador
+npm run test:watch
+
+# Executar smoke tests E2E com Playwright
+npm run test:e2e
+
+# Executar auditoria Lighthouse CI sobre ./dist
+npm run lhci
 ```
 
 ---
@@ -491,7 +516,7 @@ Como hospedagens estáticas (como a **Vercel**) não mantêm processos persisten
 ## Segurança e Boas Práticas
 - **Lista fixa de destinos externos**: tanto os feeds RSS quanto os 55 repositórios acadêmicos são consultados exclusivamente a partir de listas estáticas no servidor, impedindo redirecionamento arbitrário de requisições.
 - **Confinamento estrito da pasta `/music`**: o middleware `/music/*.mp3` valida extensão `.mp3`, bloqueia arquivos ocultos e caminhos com `..` e confirma o caminho físico (`realpath`) dentro de `public/music/`.
-- **Cabeçalhos de segurança e bloqueio de arquivos sensíveis**: o servidor aplica `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `X-DNS-Prefetch-Control: off`, `Permissions-Policy`, `Cache-Control: no-store` em `/api/*`, *rate limiting* (`90 req/min` em `/api` e `12 req/min` em `?fresh=1`) e bloqueia o acesso direto a arquivos como `.env`, `firestore.rules`, `server.ts`, `firebase-blueprint.json` e `firebase-applet-config.json`.
+- **Cabeçalhos de segurança com Helmet e bloqueio de arquivos sensíveis**: o servidor aplica `helmet` (CSP compatível com WASM e iframe de prévia via `frame-ancestors *`, `Cross-Origin-Opener-Policy: same-origin-allow-popups` para preservar o popup do Google Sign-In, `Cross-Origin-Resource-Policy: cross-origin`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `X-DNS-Prefetch-Control: off` e `HSTS` em produção), além de `Permissions-Policy`, `Cache-Control: no-store` em `/api/*`, *rate limiting* (`90 req/min` em `/api` e `12 req/min` em `?fresh=1`) e bloqueio de acesso direto a arquivos como `.env`, `firestore.rules`, `server.ts`, `firebase-blueprint.json`, `firebase-applet-config.json`, `tests/`, `e2e/` e `lighthouserc.json`.
 - **Validação rigorosa de entrada**: grupos, campos de busca, idiomas, tipos de documento, ordenação, anos e limites numéricos são validados no servidor antes de executar consultas.
 - **Execução segura no Console e coleta privada no `promptw`**: o comando `calc` utiliza parser aritmético recursivo próprio (sem `eval` ou `new Function`), ações administrativas/staff verificam permissões do usuário, operações destrutivas exigem a flag `--confirm`, e o daemon `promptw.exe` oculta automaticamente parâmetros sensíveis (tokens, chaves, senhas) e **nunca** registra valores de `localStorage` ou texto digitado em campos de formulário.
 - **Sanitização de texto, imagens e links**: metadados externos e documentos HTML (como no Editor de Texto) têm conteúdo sanitizado com segurança, URLs aceitam apenas `http:` e `https:`, e uploads de imagem (incluindo SVG) são rasterizados em `<canvas>` antes de gravar no formato JSON (`< 1 MB`), impedindo injeção de scripts.
@@ -499,3 +524,11 @@ Como hospedagens estáticas (como a **Vercel**) não mantêm processos persisten
 - **Concorrência controlada e cache em memória**: buscas amplas (como `Todos os repositórios`) usam limite de concorrência, timeout por repositório e cache de 5 minutos para manter resposta estável.
 - **Proteção do relay RTMP (`livrewww V0.1 Beta`)**: apenas endpoints oficiais do YouTube Live (`rtmp(s)://a|b.rtmp.youtube.com/live2`) são aceitos, a chave de transmissão é validada por expressão regular e nunca é gravada/logada (nem mesmo em mensagens de erro), e o relay suporta restrição de origens via `ALLOWED_ORIGINS` e limite de transmissões via `MAX_ACTIVE_STREAMS`.
 - **Firestore protegido**: todas as gravações de artigos, imagens JSON e governança respeitam `firestore.rules` e o controle de papéis/status da conta autenticada.
+
+---
+
+## Qualidade, Segurança & Testes
+- **Helmet (`server.ts`)**: cabeçalhos HTTP de segurança configurados sem bloquear o iframe de prévia nem o popup de login do Google.
+- **Vitest (`tests/`)**: suíte rápida de testes unitários para sanitização de aparência, monitor de sincronização e mascaramento de segredos do `promptw`, validadores de URL/ID e injetor de metadados MP4 (`npm test`).
+- **Playwright (`e2e/`)**: smoke tests ponta a ponta validando `GET /api/health`, headers de segurança, bloqueio de arquivos sensíveis e inicialização do shell principal (`npm run test:e2e`).
+- **Lighthouse CI (`lighthouserc.json`)**: orçamento automatizado de performance, acessibilidade, boas práticas e SEO sobre o build estático em `./dist` (`npm run lhci`).

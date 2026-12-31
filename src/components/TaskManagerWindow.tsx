@@ -22,6 +22,8 @@ import {
   BookA,
   Box,
   DraftingCompass,
+  StickyNote,
+  SlidersHorizontal,
   Radio,
   BookOpen,
   Compass,
@@ -139,6 +141,8 @@ const WINDOW_KIND_LABELS: Record<WindowKind, string> = {
   cad: 'CAD Studio (DWG / DXF)',
   inventor3d: 'CAD WAZ (Paramétrico 3D)',
   ytlive: 'livrewww V0.1 (Beta)',
+  notepad: 'Bloco de Notas',
+  appearance: 'Personalização & Aparência',
 };
 
 const WINDOW_BASE_WEIGHT_MB: Record<WindowKind, number> = {
@@ -173,6 +177,8 @@ const WINDOW_BASE_WEIGHT_MB: Record<WindowKind, number> = {
   cad: 21.0,
   inventor3d: 26.0,
   ytlive: 22.0,
+  notepad: 2.9,
+  appearance: 3.1,
 };
 
 function renderWindowKindIcon(kind: WindowKind) {
@@ -209,6 +215,10 @@ function renderWindowKindIcon(kind: WindowKind) {
       return <Clapperboard className="h-3.5 w-3.5 text-violet-500" />;
     case 'dictionary':
       return <BookA className="h-3.5 w-3.5 text-amber-500" />;
+    case 'notepad':
+      return <StickyNote className="h-3.5 w-3.5 text-amber-500" />;
+    case 'appearance':
+      return <SlidersHorizontal className="h-3.5 w-3.5 text-sky-500" />;
     case 'cad':
       return <DraftingCompass className="h-3.5 w-3.5 text-sky-500" />;
     case 'inventor3d':

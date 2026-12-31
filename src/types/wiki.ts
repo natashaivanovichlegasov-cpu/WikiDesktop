@@ -301,7 +301,9 @@ export type WindowKind =
   | 'dictionary'
   | 'cad'
   | 'inventor3d'
-  | 'ytlive';
+  | 'ytlive'
+  | 'notepad'
+  | 'appearance';
 
 export interface DesktopWindowState {
   id: string;

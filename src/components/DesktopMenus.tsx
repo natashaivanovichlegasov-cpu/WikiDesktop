@@ -2,6 +2,8 @@ import {
   BookA,
   Box,
   DraftingCompass,
+  StickyNote,
+  SlidersHorizontal,
   Radio,
   BookOpen,
   Compass,
@@ -317,6 +319,22 @@ export function DesktopMenus({
             >
               <BookA className="h-4 w-4 text-amber-500" />
               <span>Dicionário (Português)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('notepad')}
+              className={itemClass}
+            >
+              <StickyNote className="h-4 w-4 text-amber-500" />
+              <span>Bloco de Notas</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('appearance')}
+              className={itemClass}
+            >
+              <SlidersHorizontal className="h-4 w-4 text-sky-500" />
+              <span>Personalização & Aparência</span>
             </button>
             <button
               type="button"
@@ -729,6 +747,22 @@ export function DesktopMenus({
             >
               <BookA className="h-4 w-4 text-amber-500" />
               <span>Dicionário (Português)</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('notepad')}
+              className={itemClass}
+            >
+              <StickyNote className="h-4 w-4 text-amber-500" />
+              <span>Bloco de Notas</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => launch('appearance')}
+              className={itemClass}
+            >
+              <SlidersHorizontal className="h-4 w-4 text-sky-500" />
+              <span>Personalização & Aparência</span>
             </button>
             <button
               type="button"

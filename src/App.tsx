@@ -9,6 +9,8 @@ import {
   BookA,
   Box,
   DraftingCompass,
+  StickyNote,
+  SlidersHorizontal,
   Radio,
   BookOpen,
   Compass,
@@ -50,6 +52,7 @@ import {
 } from './lib/firebase';
 import { DEFAULT_DESKTOP_SHORTCUTS, WALLPAPERS } from './lib/assets';
 import { parseWikiDeepLink } from './lib/wikiDiff';
+import { useAppearancePrefs } from './lib/appearanceStore';
 import {
   seedInitialExtensionsIfMissing,
   subscribeExtensions,
@@ -194,6 +197,16 @@ const DictionaryWindow = lazy(() =>
     default: m.DictionaryWindow,
   }))
 );
+const NotepadWindow = lazy(() =>
+  import('./components/NotepadWindow').then((m) => ({
+    default: m.NotepadWindow,
+  }))
+);
+const AppearanceWindow = lazy(() =>
+  import('./components/AppearanceWindow').then((m) => ({
+    default: m.AppearanceWindow,
+  }))
+);
 const CadStudioWindow = lazy(() => import('./components/CadStudioWindow'));
 const Inventor3DWindow = lazy(() => import('./components/Inventor3DWindow'));
 const YouTubeLiveWindow = lazy(() => import('./components/YouTubeLiveWindow'));
@@ -332,6 +345,10 @@ function windowIcon(kind: WindowKind) {
       return <Box className="h-3.5 w-3.5 text-amber-400" />;
     case 'ytlive':
       return <Radio className="h-3.5 w-3.5 text-red-400" />;
+    case 'notepad':
+      return <StickyNote className="h-3.5 w-3.5 text-amber-400" />;
+    case 'appearance':
+      return <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />;
   }
 }
 
@@ -357,6 +374,7 @@ function DesktopOSApp() {
   const [privateUser, setPrivateUser] = useState<PrivateUser | null>(null);
   const [wallpaper, setWallpaper] = useState<WallpaperId>('horizon');
   const [theme, setTheme] = useState<ThemeMode>('dark');
+  const appearance = useAppearancePrefs();
 
   const [pages, setPages] = useState<WikiPage[]>([]);
   const [drafts, setDrafts] = useState<WikiPage[]>([]);
@@ -770,6 +788,8 @@ function DesktopOSApp() {
         'sourcegame',
         'alphaPlayerV1',
         'dictionary',
+        'notepad',
+        'appearance',
         'cad',
         'inventor3d',
         'ytlive',
@@ -924,6 +944,8 @@ function DesktopOSApp() {
           sourcegame: { title: 'Source Engine — Half-Life 2 Arena', w: Math.min(1260, vw - 36), h: Math.min(780, vh - 32) },
           alphaPlayerV1: { title: 'Alpha Player V1.007474 — Editor de Vídeo', w: Math.min(1280, vw - 36), h: Math.min(800, vh - 32) },
           dictionary: { title: 'Dicionário da Língua Portuguesa', w: Math.min(1040, vw - 64), h: Math.min(680, vh - 48) },
+          notepad: { title: 'Bloco de Notas', w: Math.min(1080, vw - 56), h: Math.min(700, vh - 44) },
+          appearance: { title: 'Personalização & Aparência', w: Math.min(1060, vw - 56), h: Math.min(720, vh - 44) },
           cad: { title: 'CAD Studio — DWG / DXF (LibreDWG)', w: Math.min(1280, vw - 36), h: Math.min(780, vh - 36) },
           inventor3d: { title: 'CAD WAZ — Modelagem Paramétrica 3D', w: Math.min(1280, vw - 36), h: Math.min(780, vh - 36) },
           ytlive: { title: 'livrewww V0.1 (Beta) — Transmissão YouTube', w: Math.min(1260, vw - 36), h: Math.min(780, vh - 36) },
@@ -1501,13 +1523,13 @@ function DesktopOSApp() {
           src={wp.image}
           alt={wp.label}
           referrerPolicy="no-referrer"
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+          className="os-wallpaper-img pointer-events-none absolute inset-0 h-full w-full object-cover"
         />
       )}
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-slate-950/25 via-transparent to-slate-950/45" />
+      <div className="os-wallpaper-scrim pointer-events-none absolute inset-0" />
 
       {/* Desktop Shortcut Icons Area */}
-      <main id="desktop-area" className="desktop-area relative h-[calc(100%-48px)] w-full">
+      <main id="desktop-area" className="desktop-area os-desktop-area relative w-full">
         {!desktopIconsHidden && DEFAULT_DESKTOP_SHORTCUTS.filter(
           (s) => s.actionKind !== 'usermgmt' || canManageUsers
         ).map((s) => {
@@ -1526,13 +1548,13 @@ function DesktopOSApp() {
               onKeyDown={(e) => {
                 if (e.key === 'Enter') launchShortcut(s);
               }}
-              className={`absolute flex w-24 flex-col items-center gap-1.5 rounded-xl p-2 text-center transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
+              className={`os-shortcut-tile absolute flex flex-col items-center gap-1.5 rounded-xl p-2 text-center transition-colors focus-visible:outline-2 focus-visible:outline-sky-400 ${
                 selected
                   ? 'bg-sky-500/25 ring-1 ring-sky-400/50'
                   : 'hover:bg-white/10'
               }`}
             >
-              <div className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl border border-white/15 bg-slate-900/65 p-1 shadow-lg backdrop-blur-md">
+              <div className="os-shortcut-box flex items-center justify-center overflow-hidden border border-white/15 bg-slate-900/65 p-1 shadow-lg backdrop-blur-md">
                 <ShortcutIconGraphic
                   customImageId={customIconByShortcut[s.id]?.imageId}
                   alt=""
@@ -1540,9 +1562,11 @@ function DesktopOSApp() {
                   fallback={shortcutIcon(s.icon)}
                 />
               </div>
-              <span className="line-clamp-2 text-[11px] font-medium leading-tight text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
-                {s.label}
-              </span>
+              {appearance.showIconLabels && (
+                <span className="os-shortcut-label line-clamp-2 font-medium leading-tight text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)]">
+                  {s.label}
+                </span>
+              )}
             </button>
           );
         })}
@@ -1718,6 +1742,23 @@ function DesktopOSApp() {
             {win.kind === 'dictionary' && (
               <Suspense fallback={<WindowChunkFallback label="Carregando Dicionário da Língua Portuguesa…" />}>
                 <DictionaryWindow />
+              </Suspense>
+            )}
+
+            {win.kind === 'notepad' && (
+              <Suspense fallback={<WindowChunkFallback label="Carregando Bloco de Notas…" />}>
+                <NotepadWindow onDirtyChange={getDirtyCallback(win.id)} />
+              </Suspense>
+            )}
+
+            {win.kind === 'appearance' && (
+              <Suspense fallback={<WindowChunkFallback label="Carregando Personalização & Aparência…" />}>
+                <AppearanceWindow
+                  theme={theme}
+                  wallpaper={wallpaper}
+                  onChangeTheme={(t) => void handleChangeTheme(t)}
+                  onChangeWallpaper={(wpId) => void handleChangeWallpaper(wpId)}
+                />
               </Suspense>
             )}
 

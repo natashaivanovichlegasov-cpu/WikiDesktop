@@ -41,6 +41,8 @@ import {
   BookA,
   Box,
   DraftingCompass,
+  StickyNote,
+  SlidersHorizontal,
   Radio,
   BookOpen,
   FilePlus,
@@ -161,6 +163,12 @@ const AlphaPlayerV1Window = lazy(() =>
 const DictionaryWindow = lazy(() =>
   import('./DictionaryWindow').then((m) => ({ default: m.DictionaryWindow }))
 );
+const NotepadWindow = lazy(() =>
+  import('./NotepadWindow').then((m) => ({ default: m.NotepadWindow }))
+);
+const AppearanceWindow = lazy(() =>
+  import('./AppearanceWindow').then((m) => ({ default: m.AppearanceWindow }))
+);
 const CadStudioWindow = lazy(() => import('./CadStudioWindow'));
 const Inventor3DWindow = lazy(() => import('./Inventor3DWindow'));
 const YouTubeLiveWindow = lazy(() => import('./YouTubeLiveWindow'));
@@ -197,6 +205,8 @@ type EmbeddedAppId =
   | 'sourcegame'
   | 'alphaPlayerV1'
   | 'dictionary'
+  | 'notepad'
+  | 'appearance'
   | 'cad'
   | 'inventor3d'
   | 'ytlive';
@@ -401,6 +411,28 @@ const UNIFIED_APPS: UnifiedAppDef[] = [
     description:
       'Definições, divisão silábica, pronúncia (IPA e áudio), sinônimos, antônimos, etimologia e consulta online ao Dicionário Aberto.',
     icon: <BookA className="h-4 w-4 text-amber-500" />,
+  },
+  {
+    id: 'notepad',
+    name: 'Bloco de Notas',
+    shortName: 'Bloco de Notas',
+    group: 'editores',
+    groupLabel: 'Editores & Criação',
+    sizeLabel: 'TXT/MD/LOG · Auto-Save',
+    description:
+      'Editor leve de notas em abas com salvamento automático, localizar/substituir (Regex), transformações de texto, prévia Markdown segura, temas e backup JSON.',
+    icon: <StickyNote className="h-4 w-4 text-amber-500" />,
+  },
+  {
+    id: 'appearance',
+    name: 'Personalização & Aparência',
+    shortName: 'Aparência',
+    group: 'utilitarios',
+    groupLabel: 'Utilitários & Sistema',
+    sizeLabel: 'Tamanhos · Cores · Vidro',
+    description:
+      'Customize em tempo real o tamanho dos ícones, escala da fonte, altura da barra, raio das janelas, cor de destaque, desfoque, papel de parede e acessibilidade.',
+    icon: <SlidersHorizontal className="h-4 w-4 text-sky-500" />,
   },
   {
     id: 'cad',
@@ -1893,6 +1925,21 @@ export function UnifiedFileExplorerWindow({
       dic: 'dictionary',
       palavras: 'dictionary',
       verbete: 'dictionary',
+      notepad: 'notepad',
+      notas: 'notepad',
+      nota: 'notepad',
+      bloco: 'notepad',
+      'bloco-de-notas': 'notepad',
+      blocodenotas: 'notepad',
+      txt: 'notepad',
+      appearance: 'appearance',
+      aparencia: 'appearance',
+      'aparência': 'appearance',
+      personalizacao: 'appearance',
+      'personalização': 'appearance',
+      visual: 'appearance',
+      tamanho: 'appearance',
+      tamanhos: 'appearance',
       cad: 'cad',
       dwg: 'cad',
       dxf: 'cad',
@@ -3891,6 +3938,28 @@ export function UnifiedFileExplorerWindow({
                 }
               >
                 <DictionaryWindow />
+              </Suspense>
+            )}
+            {activeEmbeddedAppId === 'notepad' && (
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center text-xs text-amber-500">
+                    Carregando Bloco de Notas…
+                  </div>
+                }
+              >
+                <NotepadWindow onDirtyChange={handleEmbeddedDirty} />
+              </Suspense>
+            )}
+            {activeEmbeddedAppId === 'appearance' && (
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center text-xs text-sky-500">
+                    Carregando Personalização & Aparência…
+                  </div>
+                }
+              >
+                <AppearanceWindow />
               </Suspense>
             )}
             {activeEmbeddedAppId === 'cad' && (

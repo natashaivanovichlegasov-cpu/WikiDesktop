@@ -84,3 +84,142 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Live Desktop OS Appearance Variables */
+:root {
+  --os-icon-size: 48px;
+  --os-icon-tile-width: 96px;
+  --os-icon-font-size: 11px;
+  --os-taskbar-height: 48px;
+  --os-window-radius: 12px;
+  --os-titlebar-height: 40px;
+  --os-accent: #0ea5e9;
+  --os-window-opacity: 0.95;
+  --os-window-blur: 8px;
+  --os-taskbar-opacity: 0.9;
+  --os-wp-brightness: 100%;
+  --os-wp-blur: 0px;
+  --os-wp-saturate: 100%;
+  --os-wp-contrast: 100%;
+  --os-wp-overlay: 0.35;
+  --os-wp-zoom: 1;
+}
+
+.os-desktop-area {
+  height: calc(100% - var(--os-taskbar-height));
+}
+
+.os-wallpaper-img {
+  filter: brightness(var(--os-wp-brightness)) blur(var(--os-wp-blur)) saturate(var(--os-wp-saturate)) contrast(var(--os-wp-contrast));
+  transform: scale(var(--os-wp-zoom));
+  transform-origin: center;
+}
+
+.os-wallpaper-scrim {
+  background: linear-gradient(
+    to bottom,
+    rgba(2, 6, 23, calc(var(--os-wp-overlay) * 0.7)),
+    rgba(2, 6, 23, calc(var(--os-wp-overlay) * 0.25)),
+    rgba(2, 6, 23, var(--os-wp-overlay))
+  );
+}
+
+.os-shortcut-tile {
+  width: var(--os-icon-tile-width);
+}
+
+.os-shortcut-box {
+  width: var(--os-icon-size);
+  height: var(--os-icon-size);
+  border-radius: calc(var(--os-window-radius) * 0.9);
+}
+
+.os-shortcut-label {
+  font-size: var(--os-icon-font-size);
+}
+
+.os-window-frame {
+  border-radius: var(--os-window-radius);
+  opacity: var(--os-window-opacity);
+  backdrop-filter: blur(var(--os-window-blur));
+}
+
+.os-window-frame-maximized {
+  border-radius: 0;
+  height: calc(100% - var(--os-taskbar-height)) !important;
+  opacity: 1;
+}
+
+.os-window-titlebar {
+  height: var(--os-titlebar-height);
+}
+
+.os-taskbar {
+  height: var(--os-taskbar-height);
+  opacity: var(--os-taskbar-opacity);
+}
+
+[data-os-taskbar-style="solid"] .os-taskbar {
+  backdrop-filter: none;
+  opacity: 1;
+}
+
+[data-os-taskbar-style="floating"] .os-taskbar {
+  left: 12px;
+  right: 12px;
+  bottom: 8px;
+  border-radius: var(--os-window-radius);
+  border-width: 1px;
+  box-shadow: 0 18px 40px -12px rgba(2, 6, 23, 0.55);
+}
+
+[data-os-icon-style="solid"] .os-shortcut-box {
+  background-color: rgba(15, 23, 42, 0.92);
+  border-color: rgba(148, 163, 184, 0.35);
+  backdrop-filter: none;
+}
+
+[data-os-icon-style="minimal"] .os-shortcut-box {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+
+[data-os-border="subtle"] .os-window-frame {
+  border-color: rgba(148, 163, 184, 0.16);
+}
+
+[data-os-border="strong"] .os-window-frame {
+  border-width: 2px;
+  border-color: var(--os-accent);
+}
+
+[data-os-high-contrast="true"] .os-window-frame {
+  border-width: 2px;
+  border-color: var(--os-accent);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), 0 24px 60px -12px rgba(0, 0, 0, 0.85);
+}
+
+[data-os-reduced-motion="true"] *,
+[data-os-reduced-motion="true"] *::before,
+[data-os-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+[data-os-cursor="default"] html,
+[data-os-cursor="default"] body,
+[data-os-cursor="default"] #root,
+[data-os-cursor="default"] * {
+  cursor: auto !important;
+}
+
+[data-os-cursor="default"] a[href],
+[data-os-cursor="default"] button:not(:disabled),
+[data-os-cursor="default"] [role="button"]:not([aria-disabled="true"]),
+[data-os-cursor="default"] .cursor-pointer {
+  cursor: pointer !important;
+}
+
