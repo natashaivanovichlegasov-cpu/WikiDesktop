@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   analyzeRgbaAlpha,
+  buildVmtTexturePath,
   computeAverageReflectivity,
   computeImageByteSize,
   computeMipmapCount,
@@ -462,5 +463,78 @@ describe('vtfCodec', () => {
     // Check payload text is present verbatim in STORE archive
     expect(new TextDecoder().decode(zip)).toContain('materials/wzzm/teste.vtf');
     expect(new TextDecoder().decode(zip)).toContain('materials/wzzm/teste.vmt');
+  });
+
+  it('builds root and subfolder VMT paths without locking textures to custom/', () => {
+    expect(buildVmtTexturePath('', 'meu_spray')).toBe('meu_spray');
+    expect(buildVmtTexturePath('/', 'meu_spray.vtf')).toBe('meu_spray');
+    expect(buildVmtTexturePath('.', 'parede.vmt')).toBe('parede');
+    expect(buildVmtTexturePath('wzzm', 'parede')).toBe('wzzm/parede');
+    expect(buildVmtTexturePath('D:\\TF2\\tf\\materials\\mapas\\parede\\', 'tijolo')).toBe(
+      'mapas/parede/tijolo'
+    );
+    expect(normalizeVmtTexturePath('', 'padrao')).toBe('padrao');
+
+    const rootVmt = generateVmtContent({
+      shader: 'LightmappedGeneric',
+      texturePath: 'parede_livre',
+      translucent: false,
+      alphaTest: false,
+      noCull: false,
+      noDecal: false,
+      ignoreZ: false,
+      additive: false,
+    });
+    expect(rootVmt).toContain('"$basetexture" "parede_livre"');
+    expect(rootVmt).not.toContain('custom/');
+
+    const opaqueStats = analyzeRgbaAlpha(new Uint8ClampedArray([100, 120, 140, 255]));
+    const customLocked = runVtfDiagnostics({
+      fileName: 'parede',
+      width: 512,
+      height: 512,
+      format: VtfImageFormat.DXT1,
+      version: '7.2',
+      flags: VTF_FLAGS.TRILINEAR | VTF_FLAGS.SRGB,
+      frameCount: 1,
+      generateMipmaps: true,
+      estimatedBytes: 174900,
+      vmtShader: 'LightmappedGeneric',
+      vmtPath: 'custom/parede',
+      vmtTranslucent: false,
+      vmtAlphaTest: false,
+      includeAnimatedProxy: false,
+      alphaStats: opaqueStats,
+    });
+    expect(customLocked.map((i) => i.id)).toContain('locked-custom-folder');
+
+    const rootClean = runVtfDiagnostics({
+      fileName: 'parede',
+      width: 512,
+      height: 512,
+      format: VtfImageFormat.DXT1,
+      version: '7.2',
+      flags: VTF_FLAGS.TRILINEAR | VTF_FLAGS.SRGB,
+      frameCount: 1,
+      generateMipmaps: true,
+      estimatedBytes: 174900,
+      vmtShader: 'LightmappedGeneric',
+      vmtPath: 'parede',
+      vmtTranslucent: false,
+      vmtAlphaTest: false,
+      includeAnimatedProxy: false,
+      alphaStats: opaqueStats,
+    });
+    expect(rootClean).toHaveLength(1);
+    expect(rootClean[0].severity).toBe('ok');
+
+    const rootZip = createZipArchive([
+      { name: 'materials/parede.vtf', data: new Uint8Array([0x56, 0x54, 0x46, 0x00]) },
+      { name: 'materials/parede.vmt', data: new TextEncoder().encode(rootVmt) },
+    ]);
+    const zipText = new TextDecoder().decode(rootZip);
+    expect(zipText).toContain('materials/parede.vtf');
+    expect(zipText).toContain('materials/parede.vmt');
+    expect(zipText).not.toContain('materials/custom/');
   });
 });

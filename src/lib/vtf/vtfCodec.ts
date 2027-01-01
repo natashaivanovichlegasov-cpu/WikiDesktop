@@ -1726,11 +1726,12 @@ export interface VmtOptions {
   animatedFps?: number;
 }
 
-export function normalizeVmtTexturePath(rawPath: string, fallback = 'custom/textura'): string {
+export function normalizeVmtTexturePath(rawPath: string, fallback = 'textura'): string {
   const cleaned = rawPath
     .trim()
     .replace(/\\/g, '/')
     .replace(/\.vtf$/i, '')
+    .replace(/\.vmt$/i, '')
     .replace(/^.*\/materials\//i, '')
     .replace(/^materials\//i, '')
     .replace(/^\/+|\/+$/g, '')
@@ -1739,8 +1740,29 @@ export function normalizeVmtTexturePath(rawPath: string, fallback = 'custom/text
   return cleaned || fallback;
 }
 
+/**
+ * Builds a Source Engine $basetexture path relative to materials/.
+ * When folder is empty (""), returns just "baseName" so the texture works
+ * directly in any game's materials/ root or inside any mount folder without
+ * forcing a hardcoded "custom/" subdirectory.
+ */
+export function buildVmtTexturePath(folder: string, baseName: string): string {
+  const cleanBase =
+    baseName
+      .trim()
+      .replace(/\.vtf$/i, '')
+      .replace(/\.vmt$/i, '')
+      .replace(/[^a-zA-Z0-9_\-]/g, '_') || 'textura';
+  const rawFolder = folder.trim().replace(/\\/g, '/').replace(/^\.\/+/, '');
+  const cleanFolder =
+    rawFolder === '' || rawFolder === '/' || rawFolder === '.'
+      ? ''
+      : normalizeVmtTexturePath(rawFolder, '');
+  return cleanFolder ? `${cleanFolder}/${cleanBase}` : cleanBase;
+}
+
 export function generateVmtContent(opts: VmtOptions): string {
-  const cleanPath = normalizeVmtTexturePath(opts.texturePath, 'custom/meu_spray');
+  const cleanPath = normalizeVmtTexturePath(opts.texturePath, 'meu_spray');
 
   const lines: string[] = [
     `"${opts.shader}"`,
@@ -1921,7 +1943,15 @@ export function runVtfDiagnostics(input: VtfDiagnosticsInput): VtfDiagnosticIssu
         id: 'hammer-logos-path',
         severity: 'warn',
         title: 'Shader LightmappedGeneric apontando para vgui/logos/',
-        detail: 'Se a textura for colocada em tf/materials/wzzm/ ou custom/, altere a pasta do .VMT para corresponder exatamente à pasta real.',
+        detail: 'Para texturas de mapa no Hammer, deixe a pasta vazia (raiz materials/) ou use a pasta real do seu mapa.',
+      });
+    }
+    if (normalizedPath.toLowerCase().startsWith('custom/')) {
+      issues.push({
+        id: 'locked-custom-folder',
+        severity: 'warn',
+        title: 'Caminho preso em materials/custom/',
+        detail: 'Se mover os arquivos para fora de materials/custom/, o jogo mostrará xadrez preto e rosa. Limpe o campo Pasta para usar na raiz ou informe a pasta desejada.',
       });
     }
   }

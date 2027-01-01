@@ -37,6 +37,7 @@ import {
 } from 'lucide-react';
 import {
   analyzeRgbaAlpha,
+  buildVmtTexturePath,
   computeAverageReflectivity,
   computeMipmapCount,
   computeMipmapSize,
@@ -283,8 +284,8 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
 
   // VMT Generator state
   const [vmtShader, setVmtShader] = useState<VmtShaderKind>('UnlitGeneric');
-  const [vmtFolder, setVmtFolder] = useState('custom');
-  const [vmtPath, setVmtPath] = useState('custom/meu_spray');
+  const [vmtFolder, setVmtFolder] = useState('');
+  const [vmtPath, setVmtPath] = useState('meu_spray');
   const [vmtTranslucent, setVmtTranslucent] = useState(true);
   const [vmtAlphaTest, setVmtAlphaTest] = useState(false);
   const [vmtNoCull, setVmtNoCull] = useState(true);
@@ -648,9 +649,9 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
       setVmtTranslucent(false);
       setVmtAlphaTest(false);
       setVmtNoCull(false);
-      const nextFolder = vmtFolder === 'vgui/logos' ? 'custom' : vmtFolder || 'custom';
+      const nextFolder = vmtFolder === 'vgui/logos' || vmtFolder === 'custom' ? '' : vmtFolder;
       setVmtFolder(nextFolder);
-      setVmtPath(normalizeVmtTexturePath(`${nextFolder}/${cleanBase}`));
+      setVmtPath(buildVmtTexturePath(nextFolder, cleanBase));
     } else {
       setVmtShader('UnlitGeneric');
       setVmtTranslucent(activeAlphaStats.mode === 'smooth');
@@ -721,7 +722,7 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
           : '7.2') as VtfVersionString;
 
         setFileName(baseName);
-        setVmtPath(normalizeVmtTexturePath(`${vmtFolder || 'custom'}/${baseName}`));
+        setVmtPath(buildVmtTexturePath(vmtFolder, baseName));
         setVersion(safeVersion);
         setWidth(h.width);
         setHeight(h.height);
@@ -850,7 +851,7 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
         if (replaceAll) {
           const baseName = files[0].name.replace(/\.[^.]+$/, '').replace(/[^a-zA-Z0-9_\-]/g, '_') || 'meu_spray';
           setFileName(baseName);
-          setVmtPath(normalizeVmtTexturePath(`${vmtFolder || 'custom'}/${baseName}`));
+          setVmtPath(buildVmtTexturePath(vmtFolder, baseName));
           setFrames(imported);
           setActiveFrameIdx(0);
           setActiveMipLevel(0);
@@ -1067,8 +1068,9 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
 
   const handleAutoFixForTf2 = () => {
     const cleanBase = fileName.trim().replace(/\.vtf$/i, '').replace(/[^a-zA-Z0-9_\-]/g, '_') || 'textura';
-    const cleanFolder = normalizeVmtTexturePath(vmtFolder || 'custom', 'custom');
-    const syncedPath = `${cleanFolder}/${cleanBase}`;
+    const rawFolder = vmtFolder.trim().replace(/\\/g, '/').replace(/^\.\/+/, '');
+    const cleanFolder = rawFolder.toLowerCase() === 'custom' ? '' : normalizeVmtTexturePath(rawFolder, '');
+    const syncedPath = buildVmtTexturePath(cleanFolder, cleanBase);
     setFileName(cleanBase);
     setVmtFolder(cleanFolder);
     setVmtPath(syncedPath);
@@ -1105,8 +1107,8 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
       try {
         const cleanBase =
           fileName.trim().replace(/\.vtf$/i, '').replace(/[^a-zA-Z0-9_\-]/g, '_') || 'textura';
-        const cleanFolder = normalizeVmtTexturePath(vmtFolder || 'custom', 'custom');
-        const syncedPath = `${cleanFolder}/${cleanBase}`;
+        const cleanFolder = normalizeVmtTexturePath(vmtFolder, '');
+        const syncedPath = buildVmtTexturePath(cleanFolder, cleanBase);
         const vtfBytes = encodeVtf({
           version,
           width,
@@ -1140,11 +1142,13 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
           animatedFps,
         });
         const readmeText =
-          `Extraia a pasta "materials/" dentro de:\r\n` +
-          `Team Fortress 2\\tf\\\r\n\r\n` +
+          `Extraia a pasta "materials/" dentro da pasta do seu jogo Source (ex.: Team Fortress 2\\tf\\):\r\n` +
+          `Funciona direto em materials/ (fora de custom/) ou dentro de qualquer addon em custom\\<nome>\\materials\\.\r\n\r\n` +
           `Arquivos incluidos:\r\n` +
           `- materials/${syncedPath}.vtf (${width}x${height}, VTF v${version}, ${getVtfFormatLabel(format)})\r\n` +
-          `- materials/${syncedPath}.vmt ($basetexture "${syncedPath}")\r\n`;
+          `- materials/${syncedPath}.vmt ($basetexture "${syncedPath}")\r\n\r\n` +
+          `Se voce mover os arquivos para OUTRA subpasta dentro de materials/ (ex.: materials/minha_pasta/),\r\n` +
+          `basta trocar "$basetexture" no .vmt para "minha_pasta/${cleanBase}".\r\n`;
         const enc = new TextEncoder();
         const zipBytes = createZipArchive([
           { name: `materials/${syncedPath}.vtf`, data: vtfBytes },
@@ -1156,7 +1160,7 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
         setDirty(false);
         setStatus({
           tone: 'ok',
-          text: `Pacote ${cleanBase}_tf2.zip baixado (materials/${syncedPath}.vtf + .vmt verificados)!`,
+          text: `Pacote ${cleanBase}_tf2.zip baixado (materials/${syncedPath}.vtf + .vmt prontos fora de custom/)!`,
         });
       } catch (err) {
         setStatus({
@@ -1318,8 +1322,7 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
           onChange={(e) => {
             const v = e.target.value;
             setFileName(v);
-            const cleanFolder = normalizeVmtTexturePath(vmtFolder || 'custom', 'custom');
-            setVmtPath(normalizeVmtTexturePath(`${cleanFolder}/${v.trim() || 'textura'}`));
+            setVmtPath(buildVmtTexturePath(vmtFolder, v.trim() || 'textura'));
           }}
           placeholder="nome_do_arquivo"
           className="w-36 rounded-md border border-slate-700 bg-slate-950 px-2 py-1 text-xs font-mono text-slate-100 focus:border-orange-500 focus:outline-none"
@@ -2399,17 +2402,17 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
                     />
                   </div>
                   <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[10px] text-slate-400">
-                      <span>Pasta dentro de tf/materials/</span>
-                      <div className="flex gap-1">
-                        {(['custom', 'wzzm', 'vgui/logos', 'decals'] as const).map((dir) => (
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-400">
+                      <span>Subpasta em materials/ (vazio = raiz)</span>
+                      <div className="flex flex-wrap gap-1">
+                        {(['', 'wzzm', 'vgui/logos', 'decals', 'props'] as const).map((dir) => (
                           <button
-                            key={dir}
+                            key={dir || 'root'}
                             type="button"
                             onClick={() => {
                               setVmtFolder(dir);
                               const base = fileName.trim().replace(/\.vtf$/i, '') || 'textura';
-                              setVmtPath(normalizeVmtTexturePath(`${dir}/${base}`));
+                              setVmtPath(buildVmtTexturePath(dir, base));
                             }}
                             className={`rounded border px-1 py-0.5 font-mono text-[9px] ${
                               vmtFolder === dir
@@ -2417,7 +2420,7 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
                                 : 'border-slate-700 bg-slate-950 text-slate-400 hover:text-slate-200'
                             }`}
                           >
-                            {dir}
+                            {dir || 'Raiz'}
                           </button>
                         ))}
                       </div>
@@ -2429,19 +2432,19 @@ export function VtfEditorWindow({ onDirtyChange }: VtfEditorWindowProps) {
                         const f = e.target.value;
                         setVmtFolder(f);
                         const base = fileName.trim().replace(/\.vtf$/i, '') || 'textura';
-                        setVmtPath(normalizeVmtTexturePath(`${f}/${base}`));
+                        setVmtPath(buildVmtTexturePath(f, base));
                       }}
-                      placeholder="ex: wzzm ou custom"
+                      placeholder="(vazio = materials/ raiz) ou ex: minha_pasta"
                       className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[10px]"
                     />
                   </div>
                   <label className="block space-y-0.5">
-                    <span className="text-[10px] text-slate-400">$basetexture (automático)</span>
+                    <span className="text-[10px] text-slate-400">$basetexture (relativo a materials/)</span>
                     <input
                       type="text"
                       value={vmtPath}
                       onChange={(e) => setVmtPath(e.target.value)}
-                      placeholder="pasta/nome_do_arquivo"
+                      placeholder="nome_do_arquivo ou pasta/nome_do_arquivo"
                       className="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 font-mono text-[10px]"
                     />
                   </label>
